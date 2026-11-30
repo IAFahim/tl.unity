@@ -1,13 +1,15 @@
 name: installer
 # The one-line Linux installer from IAFahim/tl, run as a new user runs it: a fresh URP project on the newest Unity 7,
 # com.tl.unity and the packs from their git URLs (main), every demo imported and built, every demo's PlayMode test and numbers.
-# Runs on demand, on each release tag and when this file changes.
+# Runs on demand, on each release tag, when this file or a sample changes, and every Wednesday (tl's installer lives in another repo).
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
     branches: ['**']
-    paths: ['.github/workflows/installer.yml']
+    paths: ['.github/workflows/installer.yml', 'com.tl.unity/Samples~/**']
+  schedule:
+    - cron: '0 7 * * 3'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
