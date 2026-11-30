@@ -89,6 +89,14 @@ def editor():
     return chosen.as_posix() if chosen else None
 
 
+def latest():
+    try:
+        install()
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f'could not install the newest Unity 7 ({error}); using the newest installed editor', file=sys.stderr)
+    return editor()
+
+
 def version():
     chosen = editor()
     return pathlib.Path(chosen).parent.parent.name if chosen else None
@@ -105,9 +113,9 @@ def mono():
 
 if __name__ == '__main__':
     kind = sys.argv[1] if len(sys.argv) > 1 else ''
-    finders = {'version': version, 'editor': editor, 'mono': mono, 'cli': cli}
+    finders = {'version': version, 'editor': editor, 'latest': latest, 'mono': mono, 'cli': cli}
     if kind not in finders:
-        raise SystemExit('Use version, editor, mono or cli.')
+        raise SystemExit('Use version, editor, latest, mono or cli.')
     found = finders[kind]()
     if not found:
         raise SystemExit(f'No Unity {kind} found. Install the Unity CLI, or set UNITY, TL_UNITY_EDITORS, TL_MONO or TL_UNITY_CLI.')

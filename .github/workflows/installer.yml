@@ -22,7 +22,9 @@ jobs:
       - name: Newest Unity 7 editor, installed by name when missing
         run: |
           command -v unity >/dev/null || [ -x ~/.local/bin/unity ] || curl -fsSL https://unity.com/install.sh | bash
-          echo "UNITY=$(python3 eng/unity_editor.py editor)" >> "$GITHUB_ENV"
+          editor="$(python3 eng/unity_editor.py editor)"
+          echo "UNITY=$editor" >> "$GITHUB_ENV"
+          ls "$(dirname "$editor")/Data/Resources/PackageManager/ProjectTemplates" || true
       - name: Run install/unity.sh from tl main on a new project
         env:
           TL_HOME: ${{ runner.temp }}/tl-home
