@@ -68,7 +68,11 @@ def install():
     tool = cli()
     if not tool:
         return
-    subprocess.run([tool, '--no-banner', 'install', '7', '--yes', '--accept-eula', '--non-interactive', '--module', module], check=True, stdout=sys.stderr)
+    result = subprocess.run([tool, '--no-banner', 'install', '7', '--yes', '--accept-eula', '--non-interactive', '--module', module], capture_output=True, text=True)
+    if result.returncode == 0 or 'already installed' in (result.stdout + result.stderr).lower():
+        return
+    sys.stderr.write(result.stdout + result.stderr)
+    raise subprocess.CalledProcessError(result.returncode, result.args)
 
 
 def newest():

@@ -17,7 +17,7 @@ jobs:
     runs-on: [self-hosted, unity]
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {submodules: recursive}
       - name: Newest Unity 7 editor, installed by name when missing
         run: |
@@ -25,21 +25,26 @@ jobs:
           editor="$(python3 eng/unity_editor.py editor)"
           echo "UNITY=$editor" >> "$GITHUB_ENV"
           ls "$(dirname "$editor")/Data/Resources/PackageManager/ProjectTemplates" || true
-      - name: Run install/unity.sh from tl main on a new project
+      - name: Run tl's install/unity.sh on a new project
         env:
           TL_HOME: ${{ runner.temp }}/tl-home
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           project="$RUNNER_TEMP/TlInstallerCheck"
           rm -rf "$project" "$TL_HOME"
-          curl -fsSL https://raw.githubusercontent.com/IAFahim/tl/main/install/unity.sh -o "$RUNNER_TEMP/unity.sh"
+          # A tl branch with this branch's name tests installer changes before they merge; otherwise tl main.
+          ref=main
+          if [ "$GITHUB_REF_TYPE" = branch ] && git ls-remote --exit-code --heads https://github.com/IAFahim/tl.git "$BRANCH" >/dev/null 2>&1; then ref="$BRANCH"; fi
+          echo "installer from tl $ref"
+          curl -fsSL "https://raw.githubusercontent.com/IAFahim/tl/$ref/install/unity.sh" -o "$RUNNER_TEMP/unity.sh"
           bash "$RUNNER_TEMP/unity.sh" "$project" 2>&1 | tee "$RUNNER_TEMP/installer.out"
           for demo in Force Control Events Motion Stats Inventory Crowd; do
             grep -Eq "^ +ok +$demo " "$RUNNER_TEMP/installer.out" || { echo "no ok line for $demo" >&2; exit 1; }
           done
           bash "$RUNNER_TEMP/unity.sh" "$project" --no-tests 2>&1 | tee "$RUNNER_TEMP/installer-again.out"
           grep -q 'Unity project exists, adding to it' "$RUNNER_TEMP/installer-again.out"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: installer-logs

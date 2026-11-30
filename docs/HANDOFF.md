@@ -14,7 +14,7 @@ Everything needed to continue is on GitHub. Nothing depends on a particular mach
 | Crowd demo with a 55-line second host | `tl/demos/crowd` (+ `Server`) |
 | Old work kept as branches (never merged) | tl: `chore/backup-dispatch-benchmark`, `feat/150-handle-interning`, `feat/155-ushort-value-pools`; tl.unity: `chore/backup-verbs-old` |
 
-Install for users: Package Manager > Install package from git URL `https://github.com/IAFahim/tl.unity.git?path=/com.tl.unity#main`, newest Unity 7 (tested 7000.0.0a16), **Universal 3D (URP)** project. The installer in `tl/install/unity.ps1` builds a whole project, imports every demo and runs each demo's test (7 `ok` lines, `PlayMode tests: passed 9`).
+Install for users: Package Manager > Install package from git URL `https://github.com/IAFahim/tl.unity.git?path=/com.tl.unity#main`, newest Unity 7 (7000.0.0a22 or newer; CI installs and tests the newest alpha every week), **Universal 3D (URP)** project. The installer in `tl/install/unity.ps1` builds a whole project, imports every demo and runs each demo's test (7 `ok` lines, `PlayMode tests: passed 9`).
 
 ## How to check that main is healthy
 
