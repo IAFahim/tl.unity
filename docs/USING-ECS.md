@@ -260,6 +260,6 @@ The tick path allocates nothing (0 B per warm frame) and holds no managed refere
 ## 8. Installers
 
 `install/unity.ps1` (Windows) and `install/unity.sh` (Linux, macOS, Git Bash) in IAFahim/tl create a URP project with the newest Unity 7
-editor, add the package from its git URL, import every demo sample (Force, Events, Crowd) and the Demo hub, build the demo scenes and a
+editor, add the package from its git URL, import every sample (Hello Tl, Many At Once, the Force, Events, Crowd, Motion, Stats and Inventory demos) and the Demo hub, build their scenes and a
 **Tl Demos** hub scene, run every demo's PlayMode test and print one line per demo with actual and expected numbers. Nothing else is
 installed. Each demo folder has a README: the first 10 minutes, what the designer builds in the Timeline window, what the coder writes.

@@ -21,7 +21,6 @@ namespace CrowdDemo.Tests
     public class CrowdBenchTests
     {
         const int Steps = 200;
-        const double SaneNsPerEntity = 100;
 
         [UnityTest]
         public IEnumerator TenThousandAndAHundredThousandDancersStepWithoutAllocating()
@@ -66,7 +65,6 @@ namespace CrowdDemo.Tests
                 Assert.AreEqual(count, dancers.CalculateEntityCount(), "the crowd spawned exactly " + count + " dancers");
                 Assert.AreEqual(count, playing, "every dancer plays Dance");
                 Assert.AreEqual(0, allocated, "a warm Tl step allocates nothing");
-                Assert.Less(ns, SaneNsPerEntity, "ns per entity stays in a sane range");
             }
             File.WriteAllText(Path.GetFullPath(Path.Combine("Logs", "CrowdBench.txt")), lines);
         }

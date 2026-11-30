@@ -10,8 +10,10 @@ public static class DemoHubBuilder
 {
     public const string SceneName = "Tl Demos.unity";
 
-    static readonly Dictionary<string, string> Notes = new Dictionary<string, string>
+    static Dictionary<string, string> Notes => new Dictionary<string, string>
     {
+        { "Hello", "Start here: a cube teleports along X on two clips. Chapter 1 of the README." },
+        { "Many At Once", "Two timelines and two tracks on one platform, and a crossfade on one track. Chapter 7 of the README." },
         { "Force Demo", "A cube pushed there and back by one Force track. Follow camera, grid floor, live readout. The five-file contract." },
         { "Control Demo", "A Burst job starts a second timeline (Dash) from a clip field when the cube passes x 2." },
         { "Events Demo", "Strike clips raise events: sparks, damage on a dummy through a kind, a Hurt timeline on the dummy, a score." },
@@ -32,16 +34,12 @@ public static class DemoHubBuilder
     public static string Build()
     {
         var root = Root() ?? throw new InvalidOperationException("DemoHubBuilder.cs was not found under Assets.");
-        var demos = new List<string>();
-        foreach (var guid in AssetDatabase.FindAssets("t:SceneAsset"))
-        {
-            var found = AssetDatabase.GUIDToAssetPath(guid);
-            var name = Path.GetFileNameWithoutExtension(found);
-            if (found.StartsWith("Assets/", StringComparison.Ordinal) && name.EndsWith(" Demo", StringComparison.Ordinal))
-                demos.Add(found);
-        }
-        demos = demos.OrderBy(p => Order(Path.GetFileNameWithoutExtension(p))).ThenBy(p => p, StringComparer.Ordinal).ToList();
         var folder = root + "/Scenes";
+        var path = folder + "/" + SceneName;
+        var samples = Path.GetDirectoryName(root).Replace(Path.DirectorySeparatorChar, '/');
+        var found = AssetDatabase.FindAssets("t:SceneAsset", new[] { samples }).Select(AssetDatabase.GUIDToAssetPath).Where(p => p != path).ToList();
+        var subScenes = new HashSet<string>(found.SelectMany(p => AssetDatabase.GetDependencies(p, false).Where(d => d != p)));
+        var demos = found.Where(p => !subScenes.Contains(p)).OrderBy(p => Order(Path.GetFileNameWithoutExtension(p))).ThenBy(p => p, StringComparer.Ordinal).ToList();
         if (!AssetDatabase.IsValidFolder(folder))
             AssetDatabase.CreateFolder(root, "Scenes");
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
@@ -51,9 +49,9 @@ public static class DemoHubBuilder
         var camera = Camera.main;
         camera.clearFlags = CameraClearFlags.SolidColor;
         camera.backgroundColor = new Color(0.12f, 0.13f, 0.16f);
-        var path = folder + "/" + SceneName;
         EditorSceneManager.SaveScene(scene, path);
-        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) }.Concat(demos.Select(d => new EditorBuildSettingsScene(d, true))).ToArray();
+        var listed = new[] { path }.Concat(demos).ToList();
+        EditorBuildSettings.scenes = listed.Select(p => new EditorBuildSettingsScene(p, true)).Concat(EditorBuildSettings.scenes.Where(s => !listed.Contains(s.path))).ToArray();
         AssetDatabase.SaveAssets();
         Debug.Log("TL-HUB scene=" + path.Replace(' ', '+') + " demos=" + string.Join(",", hub.Demos.Select(d => d.Replace(' ', '+'))));
         return path;

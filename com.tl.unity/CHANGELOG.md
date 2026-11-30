@@ -4,6 +4,11 @@ Newest first. Taken from the commit history since the zero-config plan started (
 
 ## Unreleased
 
+### Fixed
+- Demo hub: lists every scene of the imported Tl samples except SubScene sources, so Hello Tl and Many At Once get a button (it listed only scenes named `* Demo`), and keeps the scenes the project already had in the build list after the hub and the demos (it replaced the list). IAFahim/tl#691.
+- Crowd demo test: no ns/entity limit; it failed on a busy machine (111 and 178 ns at 10k dancers) before the 100k row ran. The counts and the 0 B warm step are still asserted, and the installer prints both rows. IAFahim/tl#691.
+- No compiler warnings from the samples: `DemoHubBuilder` keeps no static field (UAL0010/UAL0013), the Force demo test uses `FindAnyObjectByType` (CS0618).
+
 ## 0.3.0-preview.1
 
 Everything since `0.2.0-preview.1`. Pins tl main `9379e1ad` (the tl `4.0.0-preview.2` source).

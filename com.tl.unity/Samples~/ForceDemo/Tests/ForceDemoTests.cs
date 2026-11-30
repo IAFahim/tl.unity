@@ -175,7 +175,7 @@ namespace ForceDemo.Tests
                 yield return null;
             Assert.IsFalse(query.IsEmpty, "the Cube entity with Force appears after the SubScene loads");
             var entity = query.GetSingletonEntity();
-            var panel = UnityEngine.Object.FindFirstObjectByType<TlPanel>();
+            var panel = UnityEngine.Object.FindAnyObjectByType<TlPanel>();
             Assert.IsNotNull(panel, "the Force demo scene has a Tl Panel");
             while (entities.GetComponentData<LocalTransform>(entity).Position.x < 1.5f && Time.realtimeSinceStartup < deadline)
                 yield return null;
@@ -202,7 +202,7 @@ namespace ForceDemo.Tests
                 yield return null;
             Assert.IsFalse(query.IsEmpty, "the Cube entity with Force appears after the SubScene loads");
             var entity = query.GetSingletonEntity();
-            var panel = UnityEngine.Object.FindFirstObjectByType<TlPanel>();
+            var panel = UnityEngine.Object.FindAnyObjectByType<TlPanel>();
             Assert.IsNotNull(panel, "the Force demo scene has a Tl Panel");
             while (entities.GetComponentData<LocalTransform>(entity).Position.x < 1.5f && Time.realtimeSinceStartup < deadline)
                 yield return null;

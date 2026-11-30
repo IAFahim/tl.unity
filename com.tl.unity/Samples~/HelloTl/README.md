@@ -3,7 +3,7 @@
 The smallest complete Tl program: a player that teleports along X on a timeline. Start here, then read the main README (chapter 1).
 
 1. Menu **Tl Hello > Build Scene**. It builds the timeline, a Player cube in a SubScene and a camera, and opens `Hello.unity`.
-2. Press **Play**. The top left shows the player's x and the timeline tick. The Console prints a line each time x changes:
+2. Press **Play**. The top left shows the player's x and the timeline tick. The Console prints a line at x = 0, then one each time x changes:
 
 ```
 Hello Tl: the player is at x = 5 (timeline tick 30)

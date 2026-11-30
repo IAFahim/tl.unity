@@ -28,6 +28,7 @@ fi
 helper="$project/Assets/TlCheck/Editor/TlCheckSamples.cs"
 cat > "$helper" <<'CS'
 using System;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.PackageManager.UI;
@@ -47,15 +48,18 @@ public static class TlCheckSamples
 
     public static void Build()
     {
-        var builders = "ForceDemoBuilder|Build;ForceDemoBuilder|BuildControl;EventsDemoBuilder|Build;CrowdDemoBuilder|Build;ManyAtOnceBuilder|Build";
-        if (Environment.GetEnvironmentVariable("TL_UNITY_PACKS") == "1")
-            builders += ";MotionDemoBuilder|Build;StatsDemoBuilder|Build;InventoryDemoBuilder|Build";
-        foreach (var name in (builders + ";DemoHubBuilder|Build").Split(';'))
-        {
-            var parts = name.Split('|');
-            var builder = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(parts[0])).FirstOrDefault(t => t != null) ?? throw new InvalidOperationException(parts[0] + " did not compile");
-            builder.GetMethod(parts[1]).Invoke(null, null);
-        }
+        var assets = Path.GetFullPath(Application.dataPath);
+        var folders = Sample.FindByPackage("com.tl.unity", null).Where(s => s.isImported).Select(s => Path.GetFullPath(s.importPath)).Where(p => p.StartsWith(assets, StringComparison.OrdinalIgnoreCase)).Select(p => "Assets" + p.Substring(assets.Length).Replace('\\', '/')).ToArray();
+        var builders = AssetDatabase.FindAssets("t:MonoScript", folders).Select(g => AssetDatabase.LoadAssetAtPath<MonoScript>(AssetDatabase.GUIDToAssetPath(g)).GetClass()).Where(t => t != null && t.IsAbstract && t.IsSealed && t.Name != "DemoHubBuilder");
+        foreach (var builder in builders.Distinct().OrderBy(t => t.Name, StringComparer.Ordinal))
+            foreach (var name in new[] { "Build", "BuildControl" })
+            {
+                var method = builder.GetMethod(name, Type.EmptyTypes);
+                if (method != null && method.ReturnType == typeof(string))
+                    Debug.Log("TL-CHECK scene " + method.Invoke(null, null));
+            }
+        var hub = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("DemoHubBuilder")).FirstOrDefault(t => t != null) ?? throw new InvalidOperationException("DemoHubBuilder did not compile");
+        hub.GetMethod("Build").Invoke(null, null);
         Debug.Log("TL-CHECK built");
     }
 }
