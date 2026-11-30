@@ -45,15 +45,15 @@ With Tl the programmer writes **one small file once** (chapter 1). After that th
 
 ## 1. Run your first timeline (10 minutes)
 
-**Setup:** the newest Unity 7 editor (7000.0.0a20 or newer; CI runs 7000.0.0a22), project from the **Universal 3D (URP)** template. Package Manager > **+** > **Install package from git URL**:
+**Setup:** the newest Unity 7 editor (7000.0.0a22 or newer, the version CI runs), project from the **Universal 3D (URP)** template. Package Manager > **+** > **Install package from git URL**:
 
 ```
 https://github.com/IAFahim/tl.unity.git?path=/com.tl.unity#main
 ```
 
 > **Use the newest Unity 7 editor.** Unity 7 is an alpha, so the Unity Hub does not offer it in its normal list; install it with the
-> Unity CLI (`unity install 7`), then check **Help > About Unity** says `7000.0.0a20` or newer. Editors before a20 fail to compile the
-> generated type registration (192 `CS0234` errors, #44), and the package manifest asks for a20.
+> Unity CLI (`unity install 7`), then check **Help > About Unity** says `7000.0.0a22` or newer. Editors before a20 fail to compile the
+> generated type registration (192 `CS0234` errors, #44), and the package manifest asks for a22, the alpha CI tests.
 > Entities 7 and Entities Graphics 7 are built into that editor. Unity 6 (6000.x, what the Hub recommends) has no such packages
 > (the registry stops at Entities Graphics 1.x), and installing Tl there fails with
 > `com.unity.entities.graphics: Dependency was not resolved`. If you see that line, you are on the wrong editor.

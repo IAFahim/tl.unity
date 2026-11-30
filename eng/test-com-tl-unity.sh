@@ -66,6 +66,7 @@ for mode in "$@"; do
     status=1
     grep -o '<test-case [^>]*result="Failed"[^>]*>' "$xml" 2>/dev/null | sed -n 's/.* fullname="\([^"]*\)".*/failed: \1/p' | head -10 >&2
     grep -E 'error CS|Failed|Exception' "$log" | sort -u | head -20 >&2
+    if [ "$total" -eq 0 ]; then echo "last lines of $log:" >&2; sed '/^[[:space:]]*$/d' "$log" 2>/dev/null | tail -n 25 >&2; fi
   fi
 done
 exit $status

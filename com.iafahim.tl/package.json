@@ -1,8 +1,8 @@
 {
   "name": "com.iafahim.tl",
   "version": "1.0.0-preview.1",
-  "displayName": "Tl Runtime",
-  "description": "Data-authored timeline runtime for Unity ECS and Burst.",
+  "displayName": "Tl Runtime (deprecated, use com.tl.unity)",
+  "description": "Deprecated and frozen: the tl 3 data-authored runtime, kept only for this repository's old parity tests. It gets no fixes. Use com.tl.unity instead: https://github.com/IAFahim/tl.unity.git?path=/com.tl.unity",
   "unity": "7000.0",
   "author": {
     "name": "IAFahim",

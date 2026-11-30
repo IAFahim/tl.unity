@@ -6,7 +6,7 @@ The Unity jobs (`com.tl.unity EditMode + PlayMode` and `Unity Mono + EditMode + 
 |---|---|
 | Runner name | `tl-unity-licensed-linux` |
 | Labels | `self-hosted`, `Linux`, `X64`, `unity` |
-| Host | the owner's Linux desktop (hostname `os`, user `os`), the one with the licensed Unity 7000.0.0a16 under `~/Unity/Hub/Editor` |
+| Host | the owner's Linux desktop (hostname `os`, user `os`), the one with the licensed Unity editors under `~/Unity/Hub/Editor` (CI installs the newest Unity 7 there and uses it) |
 | Runner folder | `~/actions-runner-tl-unity` |
 | Service | `actions.runner.IAFahim-tl.unity.tl-unity-licensed-linux.service` (systemd, runs as `os`, starts on boot) |
 | Environment | `~/actions-runner-tl-unity/.env` and `.path` (`DOTNET_ROOT=$HOME/.dotnet` and `~/.dotnet` first on `PATH`: the mise `dotnet` wrapper finds no SDK and the v3 gate fails with "No .NET SDKs were found") |
