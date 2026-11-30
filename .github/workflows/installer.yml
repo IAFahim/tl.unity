@@ -1,0 +1,46 @@
+name: installer
+# The one-line Linux installer from IAFahim/tl, run as a new user runs it: a fresh URP project on the newest Unity 7,
+# com.tl.unity and the packs from their git URLs (main), every demo imported and built, every demo's PlayMode test and numbers.
+# Runs on demand, on each release tag and when this file changes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: ['**']
+    paths: ['.github/workflows/installer.yml']
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    name: tl's Linux installer, every demo
+    runs-on: [self-hosted, unity]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {submodules: recursive}
+      - name: Newest Unity 7 editor, installed by name when missing
+        run: |
+          command -v unity >/dev/null || [ -x ~/.local/bin/unity ] || curl -fsSL https://unity.com/install.sh | bash
+          echo "UNITY=$(python3 eng/unity_editor.py editor)" >> "$GITHUB_ENV"
+      - name: Run install/unity.sh from tl main on a new project
+        env:
+          TL_HOME: ${{ runner.temp }}/tl-home
+        run: |
+          set -euo pipefail
+          project="$RUNNER_TEMP/TlInstallerCheck"
+          rm -rf "$project" "$TL_HOME"
+          curl -fsSL https://raw.githubusercontent.com/IAFahim/tl/main/install/unity.sh -o "$RUNNER_TEMP/unity.sh"
+          bash "$RUNNER_TEMP/unity.sh" "$project" 2>&1 | tee "$RUNNER_TEMP/installer.out"
+          for demo in Force Control Events Motion Stats Inventory Crowd; do
+            grep -Eq "^ +ok +$demo " "$RUNNER_TEMP/installer.out" || { echo "no ok line for $demo" >&2; exit 1; }
+          done
+          bash "$RUNNER_TEMP/unity.sh" "$project" --no-tests 2>&1 | tee "$RUNNER_TEMP/installer-again.out"
+          grep -q 'Unity project exists, adding to it' "$RUNNER_TEMP/installer-again.out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-logs
+          path: |
+            ${{ runner.temp }}/tl-home/logs
+            ${{ runner.temp }}/installer*.out

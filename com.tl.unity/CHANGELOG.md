@@ -9,6 +9,7 @@ Newest first. Taken from the commit history since the zero-config plan started (
 Everything since `0.2.0-preview.1`. Pins tl main `9379e1ad` (the tl `4.0.0-preview.2` source).
 
 ### Changed
+- The old `com.iafahim.tl` package (the tl 3 runtime at `/com.iafahim.tl`) is deprecated and frozen: its Package Manager name and description now say so and point to `com.tl.unity`. It stays in the repository only for the old parity tests and gets no fixes.
 - The package asks for Unity 7000.0.0a20 or newer (`unityRelease` was `0a16`), and the setup guides say to use the newest Unity 7: editors before a20 cannot compile the generated type registration (#44). CI runs 7000.0.0a22.
 - The pin is tl main `d286cdbb` (was `06a1c710`): Core gains `PlaybackImage` and `PlaybackTable.Save`/`Restore` (IAFahim/tl#681), which the Plain and .NET hosts use for exact rewind with kinds; the ECS tick does not use them. Core, Bake tools, the parity fixture and both generators resynced.
 - The pin was tl main `06a1c710` (was `d87d1998`): dense kind picks, lazy-table stepping, the kind tick on `TlWorkers`, the Clock pack and the primary-constructor structs. Core, Bake tools, the parity fixture and both generators resynced; sv can move its vendored plain generator to the same commit (sv issue 0512).
