@@ -1249,7 +1249,7 @@ $env:TL_PROJECT='C:\path\MyGame'; irm https://raw.githubusercontent.com/IAFahim/
 curl -sSL https://raw.githubusercontent.com/IAFahim/tl/main/install/unity.sh | bash -s -- <project-path>
 ```
 
-(This version was verified with the bash installer on Linux. The PowerShell installer has not finished a run on it.)
+(Both installers were run on this version: bash on Linux, PowerShell on Windows 11.)
 
 **Demos** (Package Manager > Tl Unity Playback > Samples). Each has its own README with the first ten minutes:
 
