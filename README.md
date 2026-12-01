@@ -1111,7 +1111,7 @@ Honest list. Some of these are design decisions still to be made.
 - **Per-tick sums come back one tick short** on rewind (chapter 10). Pulses are exact.
 - **Kind `Order` across different groups or assemblies, and `Order` in Unity,** are not covered by tests here.
 - **Version:** preview. Tested on the newest Unity 7 (CI: 7000.0.0a22), Entities 7.0.0, URP, Windows. The EditMode and PlayMode suites also run on Linux in CI (the runner is described in `docs/CI-RUNNER.md`: who hosts it and how to restart it). The Linux and macOS players and the macOS editor have not been run. IL2CPP and CoreCLR Windows players were run for the scenes and sample listed in chapter 11.
-- **Install** is by git URL. `#main` moves; pin a release tag such as `#v0.3.0-preview.1` to stay on one version.
+- **Install** is by git URL. `#main` moves; pin a release tag such as `#v0.3.0-preview.2` to stay on one version.
 - **Floats:** the Motion pack's float results matched bit for bit between .NET and Burst in tests. Other CPUs and compilers are untested.
 
 ---
