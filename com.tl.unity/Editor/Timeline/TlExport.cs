@@ -66,7 +66,75 @@ namespace Tl.Unity.Editor
             var files = names.OrderBy(n => n, StringComparer.Ordinal).Select(n => n + ".json").ToList();
             var project = Tl.Gen.Tlb.TlJson.ExportProject(files, Enumerable.Range(1, channels).Select(c => TlProjectSettings.instance.ChannelName(c)).ToList(), rate);
             File.WriteAllText(Path.Combine(directory, "tl.project.json"), WithParams(project, chained));
+            WarnUnchained(chained);
             return names;
+        }
+
+        public static Func<string, string> ParamSource;
+
+        [MenuItem("Tl/Export Params Guide")]
+        static void ExportGuide()
+        {
+            var timelines = AssetDatabase.FindAssets("t:TimelineAsset").Select(g => AssetDatabase.LoadAssetAtPath<TimelineAsset>(AssetDatabase.GUIDToAssetPath(g))).Where(t => t != null).ToList();
+            var path = EditorUtility.SaveFilePanel("Export Params Guide", "", "tl-params.md", "md");
+            if (string.IsNullOrEmpty(path))
+                return;
+            File.WriteAllText(path, ParamsGuide(timelines));
+            Debug.Log("Tl wrote the params guide for " + timelines.Count + " timelines to " + path);
+        }
+
+        public static string ParamsGuide(IEnumerable<TimelineAsset> timelines)
+        {
+            var settings = TlProjectSettings.instance;
+            var uses = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var param in settings.Params)
+                uses[param.Name] = new List<string>();
+            var chains = new List<TlClipChain>();
+            foreach (var timeline in timelines.OrderBy(t => t.name, StringComparer.Ordinal))
+                foreach (var track in timeline.GetOutputTracks().OfType<TlTrack>())
+                    foreach (var clip in track.GetClips())
+                    {
+                        if (!(clip.asset is TlClip asset) || asset.Data == null)
+                            continue;
+                        chains.Clear();
+                        asset.Data.Chains(chains);
+                        foreach (var chain in chains)
+                        {
+                            if (!uses.TryGetValue(chain.Param, out var list))
+                                uses[chain.Param] = list = new List<string>();
+                            var value = asset.Data.GetType().GetField(chain.Field)?.GetValue(asset.Data);
+                            list.Add(timeline.name + " / " + track.name + " / " + TlMenu.ShortName(asset.Data.MenuName) + "." + chain.Field + " at " + clip.start.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " s, default " + Shown(value));
+                        }
+                    }
+            var text = new System.Text.StringBuilder("# Tl params\n\n");
+            text.Append(ParamSource == null ? "| Param | Type | Chained by |\n|---|---|---|\n" : "| Param | Type | Chained by | Source |\n|---|---|---|---|\n");
+            foreach (var pair in uses)
+            {
+                var type = settings.TryParamType(pair.Key, out var declared) ? TypeName(declared) : "not in Project Settings > Tl, so these clips play their baked values";
+                var by = pair.Value.Count == 0 ? "no clip, so a source for it changes nothing" : string.Join("<br>", pair.Value);
+                text.Append("| ").Append(Cell(pair.Key)).Append(" | ").Append(type).Append(" | ").Append(Cell(by));
+                if (ParamSource != null)
+                    text.Append(" | ").Append(Cell(ParamSource(pair.Key) ?? "no source, every entity plays the default"));
+                text.Append(" |\n");
+            }
+            return text.ToString();
+        }
+
+        static string Cell(string text) => text.Replace("|", "\\|").Replace("\n", " ");
+
+        static string Shown(object value) => value switch
+        {
+            null => "none",
+            float f => f.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+            bool b => b ? "true" : "false",
+            _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        static void WarnUnchained(ICollection<string> chained)
+        {
+            foreach (var param in TlProjectSettings.instance.Params)
+                if (!chained.Contains(param.Name))
+                    Debug.LogWarning("Tl: param '" + param.Name + "' is in Project Settings > Tl, but no clip in these timelines chains it, so a source for it changes nothing.");
         }
 
         static string WithParams(string project, SortedSet<string> chained)
@@ -413,6 +481,11 @@ namespace Tl.Unity.Editor
                 if (!library.Add(blobs, errors))
                     throw new InvalidOperationException(errors.Count > 0 ? errors[0] : "Tl: nothing to export.");
                 File.WriteAllBytes(path, library.Bytes);
+                var chained = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var blob in blobs)
+                    for (var i = 0; i < blob.Value.Params.Length; i++)
+                        chained.Add(blob.Value.Params[i].Name.ToString());
+                WarnUnchained(chained);
                 var names = new List<string>();
                 foreach (var pair in library.Ids.OrderBy(p => p.Value))
                     foreach (var blob in blobs)

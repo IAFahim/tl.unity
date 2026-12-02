@@ -261,7 +261,9 @@ namespace ParamsGame
                 clip.duration = 0.5;
                 var data = new global::Tl.Generated.ParamsGame_WalkClip_TlData { Speed = 2.5f, Priority = 1 };
                 ((TlClip)clip.asset).Data = data;
+                LogAssert.Expect(LogType.Warning, "Tl: param 'walk_speed' is in Project Settings > Tl, but no clip in these timelines chains it, so a source for it changes nothing.");
                 TlExport.ExportJson(new[] { timeline }, plain);
+                StringAssert.Contains("| walk_speed | float | no clip, so a source for it changes nothing |", TlExport.ParamsGuide(new[] { timeline }));
                 Assert.IsNull(System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(plain, "tl.project.json")))["params"], "a project without chains stays readable by the plain tl tools");
 
                 data.Speed_Param = "walk_speed";
@@ -272,6 +274,12 @@ namespace ParamsGame
                 var declared = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(first, "tl.project.json")))["params"][0];
                 Assert.AreEqual("walk_speed", (string)declared["name"]);
                 Assert.AreEqual("float", (string)declared["type"]);
+                var guide = TlExport.ParamsGuide(new[] { timeline });
+                StringAssert.Contains("| walk_speed | float | stride / walk / ", guide);
+                StringAssert.Contains(".Speed at 0 s, default 2.5 |", guide);
+                TlExport.ParamSource = name => name == "walk_speed" ? "player: 2 x MoveSpeed + 0.5" : null;
+                StringAssert.Contains(", default 2.5 | player: 2 x MoveSpeed + 0.5 |", TlExport.ParamsGuide(new[] { timeline }), "a host fills the source column");
+                TlExport.ParamSource = null;
                 TlExport.Export(new[] { timeline }, library);
                 using (var exported = new ParamWorld(1, System.IO.File.ReadAllBytes(library)))
                     Assert.AreEqual(0, exported.Index.ParamOf("walk_speed"), "Tl > Export Library keeps the chain for the .NET host");
@@ -310,6 +318,7 @@ namespace ParamsGame
                         System.IO.Directory.Delete(directory, true);
                 if (System.IO.File.Exists(library))
                     System.IO.File.Delete(library);
+                TlExport.ParamSource = null;
                 if (added && settings.TryParamType("walk_speed", out _))
                     settings.RemoveParam("walk_speed");
             }
