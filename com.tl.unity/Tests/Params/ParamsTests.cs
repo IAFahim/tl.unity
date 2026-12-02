@@ -237,6 +237,68 @@ namespace ParamsGame
         }
 
         [Test]
+        public void AChainSurvivesExportAndImportAsAParamWithItsDefault()
+        {
+            var settings = TlProjectSettings.instance;
+            var added = !settings.TryParamType("walk_speed", out _);
+            if (added)
+                Assert.IsTrue(settings.TryAddParam("walk_speed", global::Tl.ParamType.Float, out _));
+            var made = new List<UnityEngine.Object>();
+            var first = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tl-chain-" + Guid.NewGuid().ToString("N"));
+            var second = first + "-again";
+            var plain = first + "-plain";
+            try
+            {
+                var timeline = ScriptableObject.CreateInstance<UnityEngine.Timeline.TimelineAsset>();
+                timeline.name = "stride";
+                made.Add(timeline);
+                var track = timeline.CreateTrack<TlTrack>(null, "walk");
+                track.Template = new global::Tl.Generated.ParamsGame_WalkClip_TlData();
+                var clip = track.CreateClip<TlClip>();
+                clip.start = 0.0;
+                clip.duration = 0.5;
+                var data = new global::Tl.Generated.ParamsGame_WalkClip_TlData { Speed = 2.5f, Priority = 1 };
+                ((TlClip)clip.asset).Data = data;
+                TlExport.ExportJson(new[] { timeline }, plain);
+                Assert.IsNull(System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(plain, "tl.project.json")))["params"], "a project without chains stays readable by the plain tl tools");
+
+                data.Speed_Param = "walk_speed";
+                TlExport.ExportJson(new[] { timeline }, first);
+                var speed = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(first, "stride.json")))["tracks"][0]["clips"][0]["data"]["Speed"];
+                Assert.AreEqual("walk_speed", (string)speed["param"]);
+                Assert.AreEqual(2.5, (double)speed["default"], 1e-9);
+                var declared = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(first, "tl.project.json")))["params"][0];
+                Assert.AreEqual("walk_speed", (string)declared["name"]);
+                Assert.AreEqual("float", (string)declared["type"]);
+
+                if (added)
+                    settings.RemoveParam("walk_speed");
+                var imported = TlExport.ImportJson(System.IO.Path.Combine(first, "tl.project.json"));
+                made.AddRange(imported);
+                Assert.IsTrue(settings.TryParamType("walk_speed", out var type), "the import declares the project's params");
+                Assert.AreEqual(global::Tl.ParamType.Float, type);
+                var back = (global::Tl.Generated.ParamsGame_WalkClip_TlData)((TlClip)System.Linq.Enumerable.First(System.Linq.Enumerable.First(System.Linq.Enumerable.OfType<TlTrack>(imported[0].GetOutputTracks())).GetClips()).asset).Data;
+                Assert.AreEqual(2.5f, back.Speed);
+                Assert.AreEqual("walk_speed", back.Speed_Param);
+
+                TlExport.ExportJson(imported, second);
+                foreach (var file in new[] { "stride.json", "tl.project.json" })
+                    Assert.AreEqual(System.IO.File.ReadAllText(System.IO.Path.Combine(first, file)), System.IO.File.ReadAllText(System.IO.Path.Combine(second, file)), file + " exports the same after an import");
+            }
+            finally
+            {
+                foreach (var item in made)
+                    if (item != null)
+                        UnityEngine.Object.DestroyImmediate(item);
+                foreach (var directory in new[] { first, second, plain })
+                    if (System.IO.Directory.Exists(directory))
+                        System.IO.Directory.Delete(directory, true);
+                if (added && settings.TryParamType("walk_speed", out _))
+                    settings.RemoveParam("walk_speed");
+            }
+        }
+
+        [Test]
         public void ParamNamesAreCheckedWhenTheyAreAdded()
         {
             Assert.AreEqual("A param needs a name.", TlProjectSettings.ParamNameProblem(""));

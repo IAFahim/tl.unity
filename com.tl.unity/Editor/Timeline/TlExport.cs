@@ -48,6 +48,7 @@ namespace Tl.Unity.Editor
             var rate = TlProjectSettings.instance.TicksPerSecond;
             var baker = new TlBaker(null, Entity.Null, new HashSet<ComponentType>(), null);
             var names = new List<string>();
+            var chained = new SortedSet<string>(StringComparer.Ordinal);
             var channels = 0;
             Directory.CreateDirectory(directory);
             foreach (var timeline in TlInspectorModel.Closure(timelines))
@@ -56,15 +57,83 @@ namespace Tl.Unity.Editor
                     continue;
                 if (names.Contains(timeline.name))
                     throw new InvalidOperationException("Tl: two timelines are named " + timeline.name + "; rename one before exporting.");
-                File.WriteAllText(Path.Combine(directory, timeline.name + ".json"), TlTimelinePacker.Json(timeline, rate, ref baker, out var count));
+                File.WriteAllText(Path.Combine(directory, timeline.name + ".json"), TlTimelinePacker.Json(timeline, rate, ref baker, out var count, chained));
                 channels = Math.Max(channels, count);
                 names.Add(timeline.name);
             }
             if (names.Count == 0)
                 throw new InvalidOperationException("Tl: nothing to export.");
             var files = names.OrderBy(n => n, StringComparer.Ordinal).Select(n => n + ".json").ToList();
-            File.WriteAllText(Path.Combine(directory, "tl.project.json"), Tl.Gen.Tlb.TlJson.ExportProject(files, Enumerable.Range(1, channels).Select(c => TlProjectSettings.instance.ChannelName(c)).ToList(), rate));
+            var project = Tl.Gen.Tlb.TlJson.ExportProject(files, Enumerable.Range(1, channels).Select(c => TlProjectSettings.instance.ChannelName(c)).ToList(), rate);
+            File.WriteAllText(Path.Combine(directory, "tl.project.json"), WithParams(project, chained));
             return names;
+        }
+
+        static string WithParams(string project, SortedSet<string> chained)
+        {
+            if (chained.Count == 0)
+                return project;
+            var root = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(project);
+            var list = new System.Text.Json.Nodes.JsonArray();
+            foreach (var name in chained)
+            {
+                TlProjectSettings.instance.TryParamType(name, out var type);
+                list.Add(new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = TypeName(type) });
+            }
+            root["params"] = list;
+            return root.ToJsonString(TlTimelinePacker.JsonLayout);
+        }
+
+        static string TypeName(global::Tl.ParamType type) => type == global::Tl.ParamType.Float ? "float" : type == global::Tl.ParamType.Int ? "int" : "bool";
+
+        static byte[] WithoutParams(byte[] project, List<(string name, global::Tl.ParamType type)> declared)
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(project) as System.Text.Json.Nodes.JsonObject;
+            if (root == null || !(root["params"] is System.Text.Json.Nodes.JsonArray rows))
+                return project;
+            foreach (var row in rows)
+            {
+                var name = row?["name"]?.GetValue<string>() ?? "";
+                var type = row?["type"]?.GetValue<string>() ?? "";
+                if (type == "float" || type == "int" || type == "bool")
+                    declared.Add((name, type == "float" ? global::Tl.ParamType.Float : type == "int" ? global::Tl.ParamType.Int : global::Tl.ParamType.Bool));
+                else
+                    throw new InvalidOperationException("Tl: param '" + name + "' has type '" + type + "'; use float, int or bool.");
+            }
+            root.Remove("params");
+            return System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());
+        }
+
+        static string WithoutChains(string json, List<(int track, uint start, string field, string param)> chains)
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+            if (root == null || !(root["tracks"] is System.Text.Json.Nodes.JsonArray tracks))
+                return json;
+            var found = false;
+            for (var track = 0; track < tracks.Count; track++)
+            {
+                if (!(tracks[track]?["clips"] is System.Text.Json.Nodes.JsonArray clips))
+                    continue;
+                foreach (var clip in clips)
+                {
+                    if (!(clip?["data"] is System.Text.Json.Nodes.JsonObject data))
+                        continue;
+                    var start = clip["start"]?.GetValue<uint>() ?? 0u;
+                    foreach (var key in data.Select(pair => pair.Key).ToList())
+                    {
+                        if (!(data[key] is System.Text.Json.Nodes.JsonObject link) || !(link["param"] is System.Text.Json.Nodes.JsonValue param) || link.Any(pair => pair.Key != "param" && pair.Key != "default"))
+                            continue;
+                        chains.Add((track, start, key, param.GetValue<string>()));
+                        var fallback = link["default"]?.DeepClone();
+                        if (fallback == null)
+                            data.Remove(key);
+                        else
+                            data[key] = fallback;
+                        found = true;
+                    }
+                }
+            }
+            return found ? root.ToJsonString() : json;
         }
 
         [MenuItem("Tl/Import")]
@@ -95,7 +164,8 @@ namespace Tl.Unity.Editor
             var patterns = new List<string>();
             var channels = new List<string>();
             uint rate;
-            using (var project = Tl.Gen.Tlb.TlJson.ReadProject(File.ReadAllBytes(projectPath)))
+            var declared = new List<(string name, global::Tl.ParamType type)>();
+            using (var project = Tl.Gen.Tlb.TlJson.ReadProject(WithoutParams(File.ReadAllBytes(projectPath), declared)))
             {
                 var root = project.RootElement;
                 rate = root.TryGetProperty("tickRate", out var tick) ? tick.GetUInt32() : 60u;
@@ -107,14 +177,27 @@ namespace Tl.Unity.Editor
             }
             if (rate != TlProjectSettings.instance.TicksPerSecond)
                 Debug.LogWarning("Tl: " + projectPath + " runs at " + rate + " ticks per second and this project at " + TlProjectSettings.instance.TicksPerSecond + ". The timelines keep their times in seconds and export at this project's rate.");
+            foreach (var (name, type) in declared)
+            {
+                if (!TlProjectSettings.instance.TryParamType(name, out var have))
+                {
+                    if (!TlProjectSettings.instance.TryAddParam(name, type, out var problem))
+                        throw new InvalidOperationException("Tl: " + projectPath + " declares the param '" + name + "': " + problem);
+                }
+                else if (have != type)
+                    Debug.LogWarning("Tl: " + projectPath + " declares the param '" + name + "' as " + TypeName(type) + ", and Project Settings > Tl has it as " + TypeName(have) + ". The project setting is kept.");
+            }
             var sources = new List<(string name, string file, string json)>();
+            var chainsOf = new Dictionary<string, List<(int track, uint start, string field, string param)>>();
             foreach (var file in Files(directory, patterns))
             {
-                var json = File.ReadAllText(file);
+                var chains = new List<(int track, uint start, string field, string param)>();
+                var json = WithoutChains(File.ReadAllText(file), chains);
                 var name = NameOf(json, file);
                 if (sources.Any(s => s.name == name))
                     throw new InvalidOperationException("Tl: two timelines in " + projectPath + " are named " + name + ".");
                 sources.Add((name, file, json));
+                chainsOf[name] = chains;
             }
             if (sources.Count == 0)
                 throw new InvalidOperationException("Tl: " + projectPath + " names no timeline files.");
@@ -149,16 +232,17 @@ namespace Tl.Unity.Editor
                 made.Add(timeline);
             }
             for (var i = 0; i < made.Count; i++)
-                Build(made[i], typed[i], made, channels, rate, clips, markers);
+                Build(made[i], typed[i], made, channels, rate, clips, markers, chainsOf[sources[i].name]);
             return made;
         }
 
-        static void Build(TimelineAsset timeline, Tl.Gen.Tlb.TypedTimeline typed, List<TimelineAsset> made, List<string> channels, uint rate, Dictionary<Type, Type> clips, Dictionary<Type, Type> markers)
+        static void Build(TimelineAsset timeline, Tl.Gen.Tlb.TypedTimeline typed, List<TimelineAsset> made, List<string> channels, uint rate, Dictionary<Type, Type> clips, Dictionary<Type, Type> markers, List<(int track, uint start, string field, string param)> chains)
         {
             timeline.durationMode = TimelineAsset.DurationMode.FixedLength;
             timeline.fixedDuration = typed.Duration / (double)rate;
-            foreach (var track in typed.Tracks)
+            for (var trackIndex = 0; trackIndex < typed.Tracks.Count; trackIndex++)
             {
+                var track = typed.Tracks[trackIndex];
                 if (!track.Type.IsGenericType || track.Type.GetGenericTypeDefinition() != typeof(TlNoSettings<>))
                     Debug.LogWarning("Tl: the track " + (track.Name ?? track.Type.Name) + " in " + timeline.name + " has " + track.Type.Name + " settings, and a Unity Tl track has none. Its clips are imported without them.", timeline);
                 foreach (var group in track.Clips.GroupBy(c => c.Type))
@@ -180,6 +264,14 @@ namespace Tl.Unity.Editor
                             item.displayName = clip.Name;
                         var data = (TlClipData)Activator.CreateInstance(mirror);
                         Fill(data, Unpack(clip.Type, clip.Data), made, typed.Texts, timeline, "the clip at " + item.start.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s");
+                        foreach (var chain in chains.Where(c => c.track == trackIndex && c.start == clip.Start))
+                        {
+                            var link = mirror.GetField(chain.field + "_Param", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                            if (link == null || link.FieldType != typeof(string))
+                                Debug.LogWarning("Tl: " + chain.field + " on the clip at " + item.start.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s in " + timeline.name + " is chained to '" + chain.param + "', and the Unity clip cannot chain that field. It keeps its default.", timeline);
+                            else
+                                link.SetValue(data, chain.param);
+                        }
                         ((TlClip)item.asset).Data = data;
                         EditorUtility.SetDirty(item.asset);
                     }

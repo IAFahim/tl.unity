@@ -100,12 +100,50 @@ namespace Tl.Unity.Editor
         }
 
         public static string Json(TimelineAsset timeline, uint tickRate, ref TlBaker baker, out int channelCount)
+            => Json(timeline, tickRate, ref baker, out channelCount, null);
+
+        public static string Json(TimelineAsset timeline, uint tickRate, ref TlBaker baker, out int channelCount, ICollection<string> chained)
         {
             var typed = Typed(timeline, tickRate, ref baker, timeline, out var refs, out var channels, out var written);
             channelCount = channels.Length;
             var manifest = LibraryBake.Manifest(refs.Select(r => r.name).ToArray(), channels, tickRate);
             Fill(written, refs, 0, typed.Texts);
-            return TimelineJson.Export(typed, manifest);
+            return WithChains(TimelineJson.Export(typed, manifest), typed, written, timeline, chained);
+        }
+
+        public static readonly System.Text.Json.JsonSerializerOptions JsonLayout = new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        static string WithChains(string json, TypedTimeline typed, List<(object item, TlClipData data)> written, UnityEngine.Object context, ICollection<string> chained)
+        {
+            System.Text.Json.Nodes.JsonObject root = null;
+            var chains = new List<TlClipChain>();
+            for (var track = 0; track < typed.Tracks.Count; track++)
+                for (var clip = 0; clip < typed.Tracks[track].Clips.Count; clip++)
+                {
+                    var item = typed.Tracks[track].Clips[clip];
+                    var data = written.FirstOrDefault(w => ReferenceEquals(w.item, item)).data;
+                    if (data == null)
+                        continue;
+                    chains.Clear();
+                    data.Chains(chains);
+                    foreach (var chain in chains)
+                    {
+                        var problem = ChainProblem(data.ClipType, chain, track, out _);
+                        if (problem != null)
+                        {
+                            Debug.LogWarning(TlMenu.ShortName(data.MenuName) + "." + chain.Field + " on the clip at tick " + item.Start + " in " + typed.Name + " (" + NameOf(context) + ") " + problem + " It exports its baked value.", context);
+                            continue;
+                        }
+                        root ??= (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(json);
+                        var fields = (System.Text.Json.Nodes.JsonObject)root["tracks"][track]["clips"][clip]["data"];
+                        var link = new System.Text.Json.Nodes.JsonObject { ["param"] = chain.Param };
+                        if (fields[chain.Field] is System.Text.Json.Nodes.JsonNode value)
+                            link["default"] = value.DeepClone();
+                        fields[chain.Field] = link;
+                        chained?.Add(chain.Param);
+                    }
+                }
+            return root == null ? json : root.ToJsonString(JsonLayout);
         }
 
         static TypedTimeline Typed(TimelineAsset timeline, uint tickRate, ref TlBaker baker, UnityEngine.Object context, out List<TimelineAsset> refs, out string[] channels, out List<(object item, TlClipData data)> written)
