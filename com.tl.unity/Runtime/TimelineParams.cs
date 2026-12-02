@@ -5,9 +5,17 @@ namespace Tl.Unity
     public struct TimelineParams : IComponentData
     {
         public global::Tl.ParamRows Rows;
+        public uint Stamp;
 
-        public static global::Tl.ParamRows Of(EntityQuery query) =>
-            query.IsEmptyIgnoreFilter ? default : query.GetSingleton<TimelineParams>().Rows;
+        public static TimelineParams For(in KindIndex index, global::Tl.ParamRows rows) => new TimelineParams { Rows = rows, Stamp = index.Stamp };
+
+        public static global::Tl.ParamRows Of(EntityQuery query, in KindIndex index)
+        {
+            if (query.IsEmptyIgnoreFilter)
+                return default;
+            var found = query.GetSingleton<TimelineParams>();
+            return found.Stamp == index.Stamp ? found.Rows : default;
+        }
     }
 
     public struct TimelineParamRow : IComponentData

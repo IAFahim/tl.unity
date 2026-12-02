@@ -9,6 +9,16 @@ using Unity.Entities.LowLevel.Unsafe;
 
 namespace Tl.Unity
 {
+#if UNITY_7000_0_OR_NEWER
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
+    static class KindStamps
+    {
+        static int s_last;
+
+        public static uint Next() => (uint)System.Threading.Interlocked.Increment(ref s_last);
+    }
+
     public struct KindPulseHit
     {
         public ArchetypeChunk Chunk;
@@ -99,6 +109,7 @@ namespace Tl.Unity
         public int* OwnerIds;
         public int OwnerCount;
         public ulong ChainedKinds;
+        public uint Stamp;
         public int ParamCount;
         public ulong* ParamKeys;
         public byte* ParamTypes;
@@ -407,6 +418,7 @@ namespace Tl.Unity
         public static KindIndex Build(in global::Tl.LibraryView view, global::Tl.TimelineWorld world)
         {
             var index = default(KindIndex);
+            index.Stamp = KindStamps.Next();
             try
             {
                 index.TimelineCount = view.TimelineCount;

@@ -86,7 +86,7 @@ namespace ParamsGame
             public readonly ParamWorld World;
             readonly global::Tl.ParamTable _table;
 
-            public Weaved(bool attach)
+            public Weaved(bool attach, bool stale = false)
             {
                 World = new ParamWorld(4, Library(new[] { ("weave", Plain) }, true));
                 _table = new global::Tl.ParamTable(3, 3, 4);
@@ -101,7 +101,12 @@ namespace ParamsGame
                     World.Start(row, Weave);
                 }
                 if (attach)
-                    World.Entities.SetComponentData(World.Entities.CreateEntity(typeof(TimelineParams)), new TimelineParams { Rows = _table.Rows });
+                {
+                    var stamped = TimelineParams.For(World.Index, _table.Rows);
+                    if (stale)
+                        stamped.Stamp++;
+                    World.Entities.SetComponentData(World.Entities.CreateEntity(typeof(TimelineParams)), stamped);
+                }
             }
 
             unsafe void Write(int layout, int row, Values values)
@@ -201,7 +206,7 @@ namespace ParamsGame
                     weave.Entities.AddComponentData(weave.Rows[row], new TimelineParamRow { Value = row });
                     weave.Start(row, Weave);
                 }
-                weave.Entities.SetComponentData(weave.Entities.CreateEntity(typeof(TimelineParams)), new TimelineParams { Rows = table.Rows });
+                weave.Entities.SetComponentData(weave.Entities.CreateEntity(typeof(TimelineParams)), TimelineParams.For(weave.Index, table.Rows));
                 Assert.AreEqual(0, weave.Index.ParamOf("walk_speed"));
                 using var reference = Reference(Plain, WalkOnly);
                 Run(weave, reference);
@@ -229,6 +234,14 @@ namespace ParamsGame
         public void WithoutTimelineParamsEveryEntityPlaysTheBakedDefaults()
         {
             using var weave = new Weaved(false);
+            using var reference = Reference(Plain, Plain, Plain, Plain);
+            Run(weave.World, reference);
+        }
+
+        [Test]
+        public void ParamRowsStampedForAnotherLibraryBuildAreIgnoredSoEntitiesPlayTheBakedDefaults()
+        {
+            using var weave = new Weaved(true, stale: true);
             using var reference = Reference(Plain, Plain, Plain, Plain);
             Run(weave.World, reference);
         }
