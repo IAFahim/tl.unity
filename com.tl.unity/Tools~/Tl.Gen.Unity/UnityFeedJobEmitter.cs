@@ -78,6 +78,8 @@ namespace Tl.Gen.Unity
             W(writer, "[ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;");
             W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;");
             W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;");
+            W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;");
+            W(writer, "public global::Tl.ParamRows Params;");
             for (var i = 0; i < shape.Columns.Count; i++)
                 if (shape.UsedColumns[i])
                     W(writer, "[ReadOnly] public ComponentTypeHandle<" + ComponentName(model, shape.Columns[i]) + "> " + shape.Columns[i].Name + "Handle;");
@@ -119,6 +121,7 @@ namespace Tl.Gen.Unity
             handles.Add(("PlaybackHandle", "BufferTypeHandle<global::Tl.Unity.Playback>", "GetBufferTypeHandle<global::Tl.Unity.Playback>", true));
             handles.Add(("ClockHandle", "ComponentTypeHandle<global::Tl.Unity.TimelineClock>", "GetComponentTypeHandle<global::Tl.Unity.TimelineClock>", true));
             handles.Add(("PlayingHandle", "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", "GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", true));
+            handles.Add(("ParamRowHandle", "ComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", "GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", true));
             for (var i = 0; i < shape.Columns.Count; i++)
                 if (shape.UsedColumns[i])
                     handles.Add((shape.Columns[i].Name + "Handle", "ComponentTypeHandle<" + ComponentName(model, shape.Columns[i]) + ">", "GetComponentTypeHandle<" + ComponentName(model, shape.Columns[i]) + ">", true));
@@ -133,11 +136,13 @@ namespace Tl.Gen.Unity
             W(writer, "public struct " + name);
             W(writer, "{");
             W(writer, "EntityQuery _query;");
+            W(writer, "EntityQuery _params;");
             foreach (var handle in handles)
                 W(writer, handle.type + " _" + handle.field + ";");
             W(writer, "public static " + name + " Create(ref SystemState state)");
             W(writer, "{");
             W(writer, "var jobs = default(" + name + ");");
+            W(writer, "jobs._params = state.GetEntityQuery(ComponentType.ReadOnly<global::Tl.Unity.TimelineParams>());");
             W(writer, "var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>();");
             for (var i = 0; i < shape.Columns.Count; i++)
                 if (shape.UsedColumns[i])
@@ -152,7 +157,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             foreach (var handle in handles)
                 W(writer, "_" + handle.field + ".Update(ref state);");
-            W(writer, "var job = new " + name + "Job { View = view, Index = index, Forward = forward");
+            W(writer, "var job = new " + name + "Job { View = view, Index = index, Forward = forward, Params = global::Tl.Unity.TimelineParams.Of(_params)");
             foreach (var handle in handles)
                 W(writer, ", " + handle.field + " = _" + handle.field);
             foreach (var kind in kinds)

@@ -33,7 +33,7 @@ namespace Tl
 
     public unsafe struct LibraryView
     {
-        public const uint AbiVersion = 3u;
+        public const uint AbiVersion = 4u;
         public uint Version;
         public int TimelineCount;
         public LibraryTimeline* Timelines;
@@ -56,6 +56,7 @@ namespace Tl
         public int EventCount;
         public LibraryEvent* Events;
         public ulong* EventTickBits;
+        public ushort* Binds;
     }
 
     public unsafe struct LibraryStage
@@ -78,6 +79,8 @@ namespace Tl
         public ushort TrackValueIndex;
         public ushort FirstValueIndex;
         public ushort SecondValueIndex;
+        public ushort FirstBind;
+        public ushort SecondBind;
         public void* FoldLane;
         public void* FrameRow;
     }

@@ -1,0 +1,189 @@
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Tl.Gen.Tlb;
+using Tl.Unity;
+using Unity.Entities;
+
+namespace KindGame
+{
+    [TestFixture]
+    public class ParamsTests
+    {
+        const ushort Weave = 1;
+        const int Frames = 70;
+
+        struct Values
+        {
+            public float Speed;
+            public float Velocity;
+            public int Amount;
+        }
+
+        static readonly Values Plain = new Values { Speed = 5f, Velocity = 1f, Amount = 7 };
+        static readonly Values Full = new Values { Speed = 9f, Velocity = 2.5f, Amount = 11 };
+        static readonly Values WalkOnly = new Values { Speed = 9f, Velocity = 1f, Amount = 7 };
+
+        static unsafe byte[] Raw<T>(T value) where T : unmanaged
+        {
+            var bytes = new byte[sizeof(T)];
+            fixed (byte* at = bytes) *(T*)at = value;
+            return bytes;
+        }
+
+        static TypedTimeline Timeline(string name, Values values)
+        {
+            var walk = new TypedTrack { Type = typeof(WalkTrack), Data = Raw(new WalkTrack { Scale = 1f }) };
+            walk.Clips.Add(new TypedClip { Type = typeof(WalkClip), Start = 0, End = 12, Data = Raw(new WalkClip { Speed = values.Speed, Priority = 1 }) });
+            walk.Clips.Add(new TypedClip { Type = typeof(WalkClip), Start = 14, End = 20, Data = Raw(new WalkClip { Speed = 0.5f, Priority = 1 }) });
+            var jump = new TypedTrack { Type = typeof(ArcTrack), Data = Raw(new ArcTrack { Scale = 1f }) };
+            jump.Clips.Add(new TypedClip { Type = typeof(ArcClip), Start = 3, End = 15, Data = Raw(new ArcClip { Velocity = values.Velocity }) });
+            var hit = new TypedTrack { Type = typeof(HitTrack), Data = Raw(new HitTrack { Scale = 1f }) };
+            hit.Clips.Add(new TypedClip { Type = typeof(HitClip), Start = 2, End = 5, Data = Raw(new HitClip { Amount = values.Amount }) });
+            return new TypedTimeline { Name = name, Duration = 20, Loops = true, Tracks = { walk, jump, hit } };
+        }
+
+        static byte[] Library(IReadOnlyList<(string name, Values values)> timelines, bool chained)
+        {
+            var names = new List<string>();
+            foreach (var timeline in timelines) names.Add(timeline.name);
+            var manifest = LibraryBake.Manifest(names, new List<string>(), 60);
+            var kinds = LibraryBake.Kinds(new[] { typeof(Locomotion).Assembly });
+            var parts = new List<global::Tl.LibraryPart>();
+            foreach (var (name, values) in timelines)
+            {
+                var tlb = LibraryBake.BakeTyped(Timeline(name, values), manifest);
+                parts.Add(new global::Tl.LibraryPart
+                {
+                    Name = name,
+                    Tlb = tlb,
+                    Kinds = LibraryBake.KindPayload(name, tlb, kinds),
+                    Params = chained ? new[]
+                    {
+                        new global::Tl.LibraryParam { Name = "walk_speed", Track = 0, ClipStart = 0, FieldOffset = 0, Width = 4 },
+                        new global::Tl.LibraryParam { Name = "lift", Track = 1, ClipStart = 3, FieldOffset = 0, Width = 4 },
+                        new global::Tl.LibraryParam { Name = "hit", Track = 2, ClipStart = 2, FieldOffset = 0, Width = 4 },
+                    } : null,
+                });
+            }
+            var settings = global::Tl.LibrarySettings.Default;
+            if (chained)
+                settings.Params = new[]
+                {
+                    new global::Tl.LibraryParamDecl { Name = "walk_speed", Type = global::Tl.ParamType.Float },
+                    new global::Tl.LibraryParamDecl { Name = "lift", Type = global::Tl.ParamType.Float },
+                    new global::Tl.LibraryParamDecl { Name = "hit", Type = global::Tl.ParamType.Int },
+                };
+            return global::Tl.LibraryAssembler.Assemble(parts, 60, settings);
+        }
+
+        sealed class Weaved : IDisposable
+        {
+            public readonly KindWorld World;
+            readonly global::Tl.ParamTable _table;
+
+            public Weaved(bool attach)
+            {
+                World = new KindWorld(4, Library(new[] { ("weave", Plain) }, true));
+                _table = new global::Tl.ParamTable(3, 3, 4);
+                var full = _table.AddLayout(new ushort[] { 0, 1, 2 });
+                var walk = _table.AddLayout(new ushort[] { 0 });
+                Write(full, 1, Full);
+                Write(walk, 2, WalkOnly);
+                for (var row = 0; row < 4; row++)
+                {
+                    if (row != 0)
+                        World.Entities.AddComponentData(World.Rows[row], new TimelineParamRow { Value = row });
+                    World.Start(row, Weave);
+                }
+                if (attach)
+                    World.Entities.SetComponentData(World.Entities.CreateEntity(typeof(TimelineParams)), new TimelineParams { Rows = _table.Rows });
+            }
+
+            unsafe void Write(int layout, int row, Values values)
+            {
+                _table.SetLayout(row, layout);
+                var at = _table.ValuesOf(row);
+                at[0] = BitConverter.SingleToInt32Bits(values.Speed);
+                if (layout == 1)
+                {
+                    at[1] = BitConverter.SingleToInt32Bits(values.Velocity);
+                    at[2] = values.Amount;
+                }
+            }
+
+            public void Dispose()
+            {
+                World.Dispose();
+                _table.Dispose();
+            }
+        }
+
+        static KindWorld Reference(params Values[] rows)
+        {
+            var timelines = new List<(string, Values)>();
+            for (var i = 0; i < rows.Length; i++) timelines.Add(("row" + i, rows[i]));
+            var world = new KindWorld(rows.Length, Library(timelines, false));
+            for (var row = 0; row < rows.Length; row++) world.Start(row, (ushort)(row + 1));
+            return world;
+        }
+
+        static void Run(KindWorld weave, KindWorld reference)
+        {
+            for (var frame = 0; frame < Frames; frame++)
+            {
+                var forward = frame < 50 || frame >= 62;
+                weave.Step(forward);
+                reference.Step(forward);
+                weave.Entities.CompleteAllTrackedJobs();
+                reference.Entities.CompleteAllTrackedJobs();
+                for (var row = 0; row < weave.Rows.Length; row++)
+                {
+                    var a = weave.Motion(row);
+                    var b = reference.Motion(row);
+                    Assert.AreEqual(BitConverter.SingleToInt32Bits(b.X), BitConverter.SingleToInt32Bits(a.X), "frame " + frame + " row " + row + " Motion.X " + a.X + " vs " + b.X);
+                    Assert.AreEqual(BitConverter.SingleToInt32Bits(b.Y), BitConverter.SingleToInt32Bits(a.Y), "frame " + frame + " row " + row + " Motion.Y " + a.Y + " vs " + b.Y);
+                    Assert.AreEqual(reference.Health(row), weave.Health(row), "frame " + frame + " row " + row + " Health");
+                }
+            }
+        }
+
+        [Test]
+        public void EachEntityPlaysItsOwnParamValuesAndMatchesARebakedLibraryBitForBit()
+        {
+            using var weave = new Weaved(true);
+            using var reference = Reference(Plain, Full, WalkOnly, Plain);
+            Run(weave.World, reference);
+            Assert.AreNotEqual(reference.Motion(0).X, reference.Motion(1).X, "the rows must differ, or the test proves nothing");
+            Assert.AreNotEqual(reference.Health(0), reference.Health(1), "the pulse must differ, or the test proves nothing");
+        }
+
+        [Test]
+        public void WithoutTimelineParamsEveryEntityPlaysTheBakedDefaults()
+        {
+            using var weave = new Weaved(false);
+            using var reference = Reference(Plain, Plain, Plain, Plain);
+            Run(weave.World, reference);
+        }
+
+        [Test]
+        public void ChainedKindsLeaveTheSharedTables()
+        {
+            using var weave = new Weaved(true);
+            weave.World.Step();
+            weave.World.Entities.CompleteAllTrackedJobs();
+            using var query = weave.World.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = query.GetSingleton<TimelineLibrary>().Kinds;
+            foreach (var kind in new[] { "KindGame.Locomotion", "KindGame.Lift", "KindGame.Damage" })
+            {
+                var id = index.KindOf(KindIndex.IdOf(kind));
+                Assert.IsTrue(index.Chained(id), kind + " is fed by a chained field");
+                Assert.IsTrue(index.PerEntity(id), kind);
+                Assert.IsFalse(index.NeedsSpanValues(id), kind);
+                Assert.IsFalse(index.NeedsPulseValues(id), kind);
+            }
+            var stat = index.KindOf(KindIndex.IdOf("KindGame.StatChange"));
+            Assert.IsFalse(index.Chained(stat), "a kind no chained field feeds keeps its tables");
+        }
+    }
+}

@@ -79,6 +79,7 @@ public sealed unsafe partial class KindStore : IDisposable
     KindPulseValues* _pulseValues;
     ulong* _closedEntity;
     ulong _tablePulses;
+    ulong _boundKinds;
     ulong _tickTablePulses;
     ulong _slowPulseMask;
     bool _hasClosed;
@@ -230,7 +231,7 @@ public sealed unsafe partial class KindStore : IDisposable
 
     public KindValues* SpanValues<TFill>(int kind, int part, ref TFill fill) where TFill : struct, IKindFill
     {
-        if ((uint)kind >= (uint)_kindCount || !SpanValuesEnabled) return null;
+        if ((uint)kind >= (uint)_kindCount || !SpanValuesEnabled || (_boundKinds >> kind & 1) != 0) return null;
         var v = _values + kind;
         var ptr = Volatile.Read(ref *(nint*)&v->Data);
         if (ptr == default)
@@ -258,7 +259,7 @@ public sealed unsafe partial class KindStore : IDisposable
                             b.Fill(data, ref fill);
                             for (var r = 0; b.Split && r < b.Rows; r++) *(uint*)(data + half + (nuint)r * (nuint)b.Stride) = *(uint*)(data + (nuint)r * (nuint)b.Stride);
                             for (var k = 0; k < _kindCount; k++)
-                                if ((b.Kinds >> k & 1) != 0)
+                                if ((b.Kinds >> k & 1) != 0 && (_boundKinds >> k & 1) == 0)
                                 {
                                     views[k].Data = null;
                                     _values[k] = views[k];
@@ -298,7 +299,7 @@ public sealed unsafe partial class KindStore : IDisposable
             {
                 if (v->Data == null && v->Cells >= 0)
                 {
-                    if (PulseHitsEnabled && _routes[kind] != null && RowsAreEntities(kind) && !_feeding.Contains(_kindNames[kind]))
+                    if (PulseHitsEnabled && (_boundKinds >> kind & 1) == 0 && _routes[kind] != null && RowsAreEntities(kind) && !_feeding.Contains(_kindNames[kind]))
                     {
                         var steps = new Steps { Store = this };
                         var built = KindPulseValues.Build<T, TEval, Steps>(in _t, kind, part, _routes[kind], ref eval, ref steps);
@@ -921,6 +922,7 @@ public sealed unsafe partial class KindStore : IDisposable
         }
         _pairStart[_timelineCount] = pairs.Count;
         BuildSteps();
+        _boundKinds = BoundKinds();
         _pairs = (uint*)Zeroed((nuint)Math.Max(1, pairs.Count) * 4);
         for (var n = 0; n < pairs.Count; n++) _pairs[n] = pairs[n];
         _spanMeta = (uint*)Zeroed((nuint)Math.Max(1, _timelineCount) * 4);
@@ -1001,6 +1003,16 @@ public sealed unsafe partial class KindStore : IDisposable
         _score = KindScore.Build(in _t, ref steps);
         _kindRows = new Rows { Store = this, Tables = _tables, Mask = _mask, Offset = _offset, Row = _rows, Players = _players, Samples = _samples, EntityCount = entities };
     }
+
+    ulong BoundKinds()
+    {
+        var bound = 0ul;
+        for (var f = 0; f < _sec.FeederCount; f++)
+            if (_world.Chains(_sec.Feeders[f].SourceKey)) bound |= 1ul << _sec.Feeders[f].Kind;
+        return bound;
+    }
+
+    public bool FedByParams(int kind) => (uint)kind < (uint)_kindCount && (_boundKinds >> kind & 1) != 0;
 
     void BuildSteps()
     {

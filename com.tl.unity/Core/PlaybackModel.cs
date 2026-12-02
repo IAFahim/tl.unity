@@ -107,6 +107,7 @@ public sealed unsafe class PlaybackTable : IDisposable
     int _growGate;
     bool _disposed;
     internal ulong LibraryGeneration;
+    public ParamRows Params;
     internal readonly ushort* Next;
     readonly ushort* _due;
     ushort* _blockDue;

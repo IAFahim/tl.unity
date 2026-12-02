@@ -98,6 +98,10 @@ namespace Tl.Unity
         public int* OwnerKinds;
         public int* OwnerIds;
         public int OwnerCount;
+        public ulong ChainedKinds;
+        public int ParamCount;
+        public ulong* ParamKeys;
+        public byte* ParamTypes;
         public global::Tl.KindCalm Calm;
         public global::Tl.KindScore Score;
         public global::Tl.KindValues* Values;
@@ -138,7 +142,22 @@ namespace Tl.Unity
         public bool NeedsBufferScan(int kind) => (uint)kind >= (uint)KindCount || SlowCount == null || HeldBufferKinds == null || TickFastPulses == null || SlowCount[kind] != 0 || HeldBufferKinds[kind] != 0 || (*TickFastPulses >> kind & 1) == 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsSpanValues(int kind) => (uint)kind < (uint)KindCount && Values != null && Values[kind].Data == null;
+        public bool NeedsSpanValues(int kind) => (uint)kind < (uint)KindCount && Values != null && Values[kind].Data == null && !Chained(kind);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Chained(int kind) => (uint)kind < 64u && (ChainedKinds >> kind & 1) != 0;
+
+        public bool PerEntity(int kind) => Chained(kind) || HasForeign(kind);
+
+        public int ParamOf(string name)
+        {
+            var key = global::Tl.TlText.Of(name).Value;
+            for (var i = 0; i < ParamCount; i++)
+                if (ParamKeys[i] == key) return i;
+            return -1;
+        }
+
+        public global::Tl.ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (global::Tl.ParamType)ParamTypes[param] : global::Tl.ParamType.Float;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null && PulseValuesTable[kind].Data == null && PulseValuesTable[kind].Cells >= 0;
@@ -517,6 +536,16 @@ namespace Tl.Unity
                 *index.SampledCount = 1;
                 *index.PrevSampledCount = 1;
                 if (index.KindCount != 0) index.Dense = KindDense.Create(view.Timelines, count);
+                index.ParamCount = world == null ? 0 : world.ParamCount;
+                index.ParamKeys = Zeroed<ulong>(Math.Max(1, index.ParamCount));
+                index.ParamTypes = Zeroed<byte>(Math.Max(1, index.ParamCount));
+                for (var p = 0; p < index.ParamCount; p++)
+                {
+                    index.ParamKeys[p] = global::Tl.TlText.Of(world.ParamName(p)).Value;
+                    index.ParamTypes[p] = (byte)world.ParamTypeOf(p);
+                }
+                for (var f = 0; index.KindCount != 0 && world != null && f < index.Sec.FeederCount; f++)
+                    if (index.Sec.Feeders[f].Kind < 64 && world.Chains(index.Sec.Feeders[f].SourceKey)) index.ChainedKinds |= 1ul << index.Sec.Feeders[f].Kind;
                 return index;
             }
             catch
@@ -572,7 +601,7 @@ namespace Tl.Unity
                 if (kinds != 0)
                 {
                     for (var k = 0; k < KindCount; k++)
-                        if ((kinds >> k & 1) != 0)
+                        if ((kinds >> k & 1) != 0 && !Chained(k))
                             Values[k] = views[k];
                     if (Dense != null) Dense->TableEpoch++;
                     committed = true;
@@ -594,7 +623,7 @@ namespace Tl.Unity
             if ((uint)kind >= (uint)KindCount) return;
             var v = PulseValuesTable + kind;
             if (v->Data != null || v->Cells < 0) return;
-            if (HasForeign(kind)) { v->Cells = -1; return; }
+            if (PerEntity(kind)) { v->Cells = -1; return; }
             long cellsLong = 0;
             for (var tl = 0; tl < TimelineCount; tl++)
                 if (PulseBase[tl] >= 0)
@@ -762,6 +791,8 @@ namespace Tl.Unity
 
         public void Dispose()
         {
+            Free(ParamKeys);
+            Free(ParamTypes);
             Free(PairBloom);
             Free(Closure);
             Free(Pairs);
