@@ -546,6 +546,8 @@ namespace Tl.Unity
                 }
                 for (var f = 0; index.KindCount != 0 && world != null && f < index.Sec.FeederCount; f++)
                     if (index.Sec.Feeders[f].Kind < 64 && world.Chains(index.Sec.Feeders[f].SourceKey)) index.ChainedKinds |= 1ul << index.Sec.Feeders[f].Kind;
+                for (var k = 0; k < index.KindCount; k++)
+                    if (index.Chained(k)) index.PulseValuesTable[k].Cells = -1;
                 return index;
             }
             catch

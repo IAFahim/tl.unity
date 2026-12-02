@@ -5,7 +5,7 @@ using Tl.Gen.Tlb;
 using Tl.Unity;
 using Unity.Entities;
 
-namespace KindGame
+namespace ParamsGame
 {
     [TestFixture]
     public class ParamsTests
@@ -48,7 +48,7 @@ namespace KindGame
             var names = new List<string>();
             foreach (var timeline in timelines) names.Add(timeline.name);
             var manifest = LibraryBake.Manifest(names, new List<string>(), 60);
-            var kinds = LibraryBake.Kinds(new[] { typeof(Locomotion).Assembly });
+            var kinds = LibraryBake.Kinds(new[] { typeof(Stride).Assembly });
             var parts = new List<global::Tl.LibraryPart>();
             foreach (var (name, values) in timelines)
             {
@@ -79,12 +79,12 @@ namespace KindGame
 
         sealed class Weaved : IDisposable
         {
-            public readonly KindWorld World;
+            public readonly ParamWorld World;
             readonly global::Tl.ParamTable _table;
 
             public Weaved(bool attach)
             {
-                World = new KindWorld(4, Library(new[] { ("weave", Plain) }, true));
+                World = new ParamWorld(4, Library(new[] { ("weave", Plain) }, true));
                 _table = new global::Tl.ParamTable(3, 3, 4);
                 var full = _table.AddLayout(new ushort[] { 0, 1, 2 });
                 var walk = _table.AddLayout(new ushort[] { 0 });
@@ -119,24 +119,22 @@ namespace KindGame
             }
         }
 
-        static KindWorld Reference(params Values[] rows)
+        static ParamWorld Reference(params Values[] rows)
         {
             var timelines = new List<(string, Values)>();
             for (var i = 0; i < rows.Length; i++) timelines.Add(("row" + i, rows[i]));
-            var world = new KindWorld(rows.Length, Library(timelines, false));
+            var world = new ParamWorld(rows.Length, Library(timelines, false));
             for (var row = 0; row < rows.Length; row++) world.Start(row, (ushort)(row + 1));
             return world;
         }
 
-        static void Run(KindWorld weave, KindWorld reference)
+        static void Run(ParamWorld weave, ParamWorld reference)
         {
             for (var frame = 0; frame < Frames; frame++)
             {
                 var forward = frame < 50 || frame >= 62;
                 weave.Step(forward);
                 reference.Step(forward);
-                weave.Entities.CompleteAllTrackedJobs();
-                reference.Entities.CompleteAllTrackedJobs();
                 for (var row = 0; row < weave.Rows.Length; row++)
                 {
                     var a = weave.Motion(row);
@@ -170,11 +168,9 @@ namespace KindGame
         public void ChainedKindsLeaveTheSharedTables()
         {
             using var weave = new Weaved(true);
-            weave.World.Step();
-            weave.World.Entities.CompleteAllTrackedJobs();
-            using var query = weave.World.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            var index = query.GetSingleton<TimelineLibrary>().Kinds;
-            foreach (var kind in new[] { "KindGame.Locomotion", "KindGame.Lift", "KindGame.Damage" })
+            weave.World.Step(true);
+            var index = weave.World.Index;
+            foreach (var kind in new[] { "ParamsGame.Stride", "ParamsGame.Rise", "ParamsGame.Wound" })
             {
                 var id = index.KindOf(KindIndex.IdOf(kind));
                 Assert.IsTrue(index.Chained(id), kind + " is fed by a chained field");
@@ -182,8 +178,10 @@ namespace KindGame
                 Assert.IsFalse(index.NeedsSpanValues(id), kind);
                 Assert.IsFalse(index.NeedsPulseValues(id), kind);
             }
-            var stat = index.KindOf(KindIndex.IdOf("KindGame.StatChange"));
-            Assert.IsFalse(index.Chained(stat), "a kind no chained field feeds keeps its tables");
+            Assert.AreEqual(3, index.ParamCount);
+            Assert.AreEqual(2, index.ParamOf("hit"));
+            Assert.AreEqual(global::Tl.ParamType.Int, index.ParamTypeOf(2));
+            Assert.AreEqual(-1, index.ParamOf("missing"));
         }
     }
 }

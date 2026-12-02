@@ -1,11 +1,10 @@
 {
   "name": "Tl.Unity.Params.Tests",
-  "rootNamespace": "KindGame",
+  "rootNamespace": "ParamsGame",
   "references": [
     "Tl.Core",
     "Tl.Unity",
     "Tl.Unity.Bake",
-    "Tl.Unity.Kinds",
     "Unity.Burst",
     "Unity.Collections",
     "Unity.Entities",
