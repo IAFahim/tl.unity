@@ -5,5 +5,5 @@
   "defineConstraints": [
     "UNITY_INCLUDE_TESTS"
   ],
-  "noEngineReferences": true
+  "noEngineReferences": false
 }

@@ -135,7 +135,7 @@ namespace ParamsGame
 
         Entity Spawn()
         {
-            var types = new List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Weave_MotionData), typeof(Weave_HealthData) };
+            var types = new List<ComponentType> { typeof(global::Tl.Unity.Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Weave_MotionData), typeof(Weave_HealthData) };
             types.AddRange(StrideKind.Types);
             types.AddRange(RiseKind.Types);
             types.AddRange(WoundKind.Types);
