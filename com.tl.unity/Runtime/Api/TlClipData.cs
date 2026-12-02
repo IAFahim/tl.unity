@@ -2,6 +2,18 @@ using System;
 
 namespace Tl.Unity
 {
+    public readonly struct TlClipChain
+    {
+        public readonly string Field;
+        public readonly string Param;
+
+        public TlClipChain(string field, string param)
+        {
+            Field = field;
+            Param = param;
+        }
+    }
+
     [Serializable]
 #if UNITY_7000_0_OR_NEWER
     [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
@@ -18,6 +30,10 @@ namespace Tl.Unity
         public abstract TlClipData CreateDefault();
         public abstract void WriteClip(byte[] destination, int offset);
         public abstract void Bake(ref TlBaker baker);
+
+        public virtual void Chains(System.Collections.Generic.List<TlClipChain> chains)
+        {
+        }
 
         public static TlTimeline TimelineOf(UnityEngine.Object timeline)
         {

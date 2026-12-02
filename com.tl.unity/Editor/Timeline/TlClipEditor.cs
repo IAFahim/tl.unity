@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEditor;
+using UnityEngine;
 
 namespace Tl.Unity.Editor
 {
@@ -6,6 +8,7 @@ namespace Tl.Unity.Editor
     public sealed class TlClipEditor : UnityEditor.Editor
     {
         public const string MissingType = "This clip's code was not found (a compile error, or the clip type was renamed or removed). Its values are kept; fix the code to edit them.";
+        public const string Unchained = "Baked value";
 
         public override void OnInspectorGUI()
         {
@@ -22,9 +25,53 @@ namespace Tl.Unity.Editor
             while (field.NextVisible(enter) && !SerializedProperty.EqualContents(field, end))
             {
                 enter = false;
-                EditorGUILayout.PropertyField(field, true);
+                var chain = data.FindPropertyRelative(field.name + "_Param");
+                if (chain == null || chain.propertyType != SerializedPropertyType.String)
+                {
+                    EditorGUILayout.PropertyField(field, true);
+                    continue;
+                }
+                DrawChained(field, chain);
             }
             serializedObject.ApplyModifiedProperties();
         }
+
+        static void DrawChained(SerializedProperty field, SerializedProperty chain)
+        {
+            var wanted = TypeOf(field);
+            var names = new List<string> { Unchained };
+            foreach (var param in TlProjectSettings.instance.Params)
+                if (param.Type == wanted)
+                    names.Add(param.Name);
+            var current = chain.stringValue;
+            var chained = !string.IsNullOrEmpty(current);
+            var index = chained ? names.IndexOf(current) : 0;
+            if (index < 0)
+            {
+                names.Add(current);
+                index = names.Count - 1;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var label = new GUIContent(field.displayName + (chained ? " (default)" : ""), chained ? "Plays the value of param " + current + " for each entity; this number is used when the entity has no value for it." : field.tooltip);
+                EditorGUILayout.PropertyField(field, label, true);
+                var picked = EditorGUILayout.Popup(index, names.ToArray(), GUILayout.Width(120));
+                if (picked != index)
+                    chain.stringValue = picked == 0 ? string.Empty : names[picked];
+            }
+            if (!chained)
+                return;
+            if (!TlProjectSettings.instance.TryParamType(current, out var type))
+                EditorGUILayout.HelpBox("'" + current + "' is not a param in Project Settings > Tl, so the clip plays its baked value. Add it there or pick another.", MessageType.Warning);
+            else if (type != wanted)
+                EditorGUILayout.HelpBox("'" + current + "' is a " + type + " param but " + field.displayName + " needs a " + wanted + " one, so the clip plays its baked value.", MessageType.Warning);
+        }
+
+        static global::Tl.ParamType TypeOf(SerializedProperty field) => field.propertyType switch
+        {
+            SerializedPropertyType.Float => global::Tl.ParamType.Float,
+            SerializedPropertyType.Boolean => global::Tl.ParamType.Bool,
+            _ => global::Tl.ParamType.Int,
+        };
     }
 }

@@ -10,6 +10,7 @@ namespace ParamsGame
     public struct Motion { public float X, Y; }
     public struct Health { public int Value; }
 
+    [TlClip("Params/Walk")]
     public struct WalkClip { public float Speed; public byte Priority; }
     public struct WalkTrack : IBlend<WalkClip>
     {

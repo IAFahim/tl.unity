@@ -40,7 +40,63 @@ namespace Tl.Unity.Editor
             if (written.Any(w => TlDirectorTimelines.IdFields(w.data).Any()))
                 sites = Sites(timelineBytes, Bake(typed, manifest, written, refs, Marker), refs.Count);
             kindMask = LibraryBake.KindMask(name, timelineBytes, catalog);
-            return TlTimelineBlobs.Create(AssetOf(timeline), tickRate, name, timelineBytes, LibraryBake.KindPayload(name, timelineBytes, catalog), refs.Select(AssetOf).ToArray(), sites);
+            return TlTimelineBlobs.Create(AssetOf(timeline), tickRate, name, timelineBytes, LibraryBake.KindPayload(name, timelineBytes, catalog), refs.Select(AssetOf).ToArray(), sites, Params(typed, written, context));
+        }
+
+        public static TlTimelineParam[] Params(TypedTimeline typed, List<(object item, TlClipData data)> written, UnityEngine.Object context)
+        {
+            var result = new List<TlTimelineParam>();
+            var chains = new List<TlClipChain>();
+            for (var track = 0; track < typed.Tracks.Count; track++)
+                foreach (var clip in typed.Tracks[track].Clips)
+                {
+                    var data = written.FirstOrDefault(w => ReferenceEquals(w.item, clip)).data;
+                    if (data == null)
+                        continue;
+                    chains.Clear();
+                    data.Chains(chains);
+                    foreach (var chain in chains)
+                    {
+                        var where = TlMenu.ShortName(data.MenuName) + "." + chain.Field + " on the clip at tick " + clip.Start + " in " + typed.Name + " (" + NameOf(context) + ")";
+                        var problem = ChainProblem(data.ClipType, chain, track, out var param);
+                        if (problem != null)
+                        {
+                            Debug.LogWarning(where + " " + problem + " It plays its baked value.", context);
+                            continue;
+                        }
+                        param.ClipStart = clip.Start;
+                        result.Add(param);
+                    }
+                }
+            return result.ToArray();
+        }
+
+        public static string ChainProblem(Type clipType, TlClipChain chain, int track, out TlTimelineParam param)
+        {
+            param = default;
+            if (!TlProjectSettings.instance.TryParamType(chain.Param, out var type))
+                return "is chained to '" + chain.Param + "', which is not a param in Project Settings > Tl.";
+            var field = clipType.GetField(chain.Field);
+            if (field == null)
+                return "is chained to '" + chain.Param + "' but the field is gone.";
+            var fieldType = field.FieldType.IsEnum ? Enum.GetUnderlyingType(field.FieldType) : field.FieldType;
+            var fits = type == global::Tl.ParamType.Float ? fieldType == typeof(float)
+                : type == global::Tl.ParamType.Bool ? fieldType == typeof(bool)
+                : fieldType == typeof(int) || fieldType == typeof(uint) || fieldType == typeof(short) || fieldType == typeof(ushort) || fieldType == typeof(sbyte) || fieldType == typeof(byte);
+            if (!fits)
+                return "is a " + field.FieldType.Name + " but '" + chain.Param + "' is a " + type + " param.";
+            var offset = global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.GetFieldOffset(field);
+            if (track > byte.MaxValue || offset > ushort.MaxValue)
+                return "is too far into the timeline or the clip to chain.";
+            param = new TlTimelineParam
+            {
+                Name = new global::Unity.Collections.FixedString64Bytes(chain.Param),
+                Type = type,
+                Track = (byte)track,
+                Width = (byte)global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.SizeOf(fieldType),
+                FieldOffset = (ushort)offset,
+            };
+            return null;
         }
 
         public static string Json(TimelineAsset timeline, uint tickRate, ref TlBaker baker, out int channelCount)

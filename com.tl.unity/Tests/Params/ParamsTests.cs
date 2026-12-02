@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Tl.Gen.Tlb;
 using Tl.Unity;
+using Tl.Unity.Editor;
 using Unity.Entities;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace ParamsGame
 {
@@ -154,6 +158,71 @@ namespace ParamsGame
             Run(weave.World, reference);
             Assert.AreNotEqual(reference.Motion(0).X, reference.Motion(1).X, "the rows must differ, or the test proves nothing");
             Assert.AreNotEqual(reference.Health(0), reference.Health(1), "the pulse must differ, or the test proves nothing");
+        }
+
+        [Test]
+        public unsafe void AChainSetOnTheClipBakesIntoTheTimelineAndReachesTheEntity()
+        {
+            var settings = TlProjectSettings.instance;
+            var added = !settings.TryParamType("walk_speed", out _);
+            if (added)
+                Assert.IsTrue(settings.TryAddParam("walk_speed", global::Tl.ParamType.Float, out _));
+            var blob = default(BlobAssetReference<TlTimelineBlob>);
+            try
+            {
+                var typed = Timeline("weave", Plain);
+                var data = new global::Tl.Generated.ParamsGame_WalkClip_TlData { Speed = Plain.Speed, Priority = 1, Speed_Param = "nope" };
+                var written = new List<(object item, TlClipData data)> { (typed.Tracks[0].Clips[0], data) };
+                LogAssert.Expect(LogType.Warning, new Regex("Speed on the clip at tick 0 in weave .* is chained to 'nope', which is not a param in Project Settings > Tl\\. It plays its baked value\\."));
+                Assert.AreEqual(0, TlTimelinePacker.Params(typed, written, null).Length);
+                data.Speed_Param = "walk_speed";
+                var chained = TlTimelinePacker.Params(typed, written, null);
+                Assert.AreEqual(1, chained.Length);
+                Assert.AreEqual("walk_speed", chained[0].Name.ToString());
+                Assert.AreEqual(global::Tl.ParamType.Float, chained[0].Type);
+                Assert.AreEqual(0, chained[0].Track);
+                Assert.AreEqual(0u, chained[0].ClipStart);
+                Assert.AreEqual(0, chained[0].FieldOffset);
+                Assert.AreEqual(4, chained[0].Width);
+                var manifest = LibraryBake.Manifest(new List<string> { "weave" }, new List<string>(), 60);
+                var tlb = LibraryBake.BakeTyped(typed, manifest);
+                var kinds = LibraryBake.Kinds(new[] { typeof(Stride).Assembly });
+                blob = TlTimelineBlobs.Create(new Unity.Entities.Hash128(7, 1, 2, 3), 60, "weave", tlb, LibraryBake.KindPayload("weave", tlb, kinds), null, null, chained);
+                using var library = new TlLibrary();
+                var errors = new List<string>();
+                Assert.IsTrue(library.Add(new[] { blob }, errors), string.Join("\n", errors));
+                using var weave = new ParamWorld(2, library.Bytes);
+                using var table = new global::Tl.ParamTable(1, 1, 2);
+                var layout = table.AddLayout(new ushort[] { 0 });
+                table.SetLayout(1, layout);
+                table.ValuesOf(1)[0] = BitConverter.SingleToInt32Bits(WalkOnly.Speed);
+                for (var row = 0; row < 2; row++)
+                {
+                    weave.Entities.AddComponentData(weave.Rows[row], new TimelineParamRow { Value = row });
+                    weave.Start(row, Weave);
+                }
+                weave.Entities.SetComponentData(weave.Entities.CreateEntity(typeof(TimelineParams)), new TimelineParams { Rows = table.Rows });
+                Assert.AreEqual(0, weave.Index.ParamOf("walk_speed"));
+                using var reference = Reference(Plain, WalkOnly);
+                Run(weave, reference);
+            }
+            finally
+            {
+                if (blob.IsCreated)
+                    blob.Dispose();
+                if (added)
+                    settings.RemoveParam("walk_speed");
+            }
+        }
+
+        [Test]
+        public void ParamNamesAreCheckedWhenTheyAreAdded()
+        {
+            Assert.AreEqual("A param needs a name.", TlProjectSettings.ParamNameProblem(""));
+            StringAssert.StartsWith("Param names use a to z", TlProjectSettings.ParamNameProblem("Jump"));
+            StringAssert.StartsWith("Param names use a to z", TlProjectSettings.ParamNameProblem("2x"));
+            Assert.IsNull(TlProjectSettings.ParamNameProblem("jump_height2"));
+            Assert.IsNull(TlProjectSettings.ParamNameProblem("_hidden"));
         }
 
         [Test]
