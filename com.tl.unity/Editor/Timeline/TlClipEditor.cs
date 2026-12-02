@@ -23,6 +23,7 @@ namespace Tl.Unity.Editor
                 EditorGUILayout.HelpBox(MissingType, MessageType.Warning);
                 return;
             }
+            var precombined = Precombined((data.managedReferenceValue as TlClipData)?.ClipType);
             var end = data.GetEndProperty();
             var field = data.Copy();
             var enter = true;
@@ -35,12 +36,18 @@ namespace Tl.Unity.Editor
                     EditorGUILayout.PropertyField(field, true);
                     continue;
                 }
-                DrawChained(field, chain);
+                DrawChained(field, chain, precombined);
             }
             serializedObject.ApplyModifiedProperties();
         }
 
-        static void DrawChained(SerializedProperty field, SerializedProperty chain)
+        public static bool Precombined(System.Type clipType)
+        {
+            var kind = clipType == null ? null : (global::Tl.TimelineKindAttribute)System.Attribute.GetCustomAttribute(clipType, typeof(global::Tl.TimelineKindAttribute));
+            return kind != null && (kind.Associative || kind.Combine != global::Tl.KindCombine.Custom);
+        }
+
+        static void DrawChained(SerializedProperty field, SerializedProperty chain, bool precombined)
         {
             var wanted = TypeOf(field);
             var names = new List<string> { Unchained };
@@ -71,6 +78,8 @@ namespace Tl.Unity.Editor
                 EditorGUILayout.HelpBox("'" + current + "' is a " + type + " param but " + field.displayName + " needs a " + wanted + " one, so the clip plays its baked value.", MessageType.Warning);
             else if (EditorApplication.isPlaying && LiveValue?.Invoke(current) is string live)
                 EditorGUILayout.HelpBox(live, MessageType.Info);
+            if (precombined)
+                EditorGUILayout.HelpBox("This kind is precombined. A chained clip plays per entity instead, which costs more per entity.", MessageType.Info);
         }
 
         static global::Tl.ParamType TypeOf(SerializedProperty field) => field.propertyType switch
