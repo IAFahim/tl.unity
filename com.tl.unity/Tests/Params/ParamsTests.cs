@@ -247,6 +247,8 @@ namespace ParamsGame
             var first = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tl-chain-" + Guid.NewGuid().ToString("N"));
             var second = first + "-again";
             var plain = first + "-plain";
+            var library = first + ".tlib";
+            var scene = first + "-scene";
             try
             {
                 var timeline = ScriptableObject.CreateInstance<UnityEngine.Timeline.TimelineAsset>();
@@ -270,6 +272,19 @@ namespace ParamsGame
                 var declared = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(first, "tl.project.json")))["params"][0];
                 Assert.AreEqual("walk_speed", (string)declared["name"]);
                 Assert.AreEqual("float", (string)declared["type"]);
+                TlExport.Export(new[] { timeline }, library);
+                using (var exported = new ParamWorld(1, System.IO.File.ReadAllBytes(library)))
+                    Assert.AreEqual(0, exported.Index.ParamOf("walk_speed"), "Tl > Export Library keeps the chain for the .NET host");
+                var walker = new GameObject("Walker");
+                made.Add(walker);
+                var director = walker.AddComponent<UnityEngine.Playables.PlayableDirector>();
+                director.playableAsset = timeline;
+                director.playOnAwake = true;
+                var scenePath = TlSceneExport.Export(new[] { walker }, scene);
+                var bytes = System.IO.File.ReadAllBytes(library);
+                var run = TlSceneRunner.Read(System.IO.File.ReadAllBytes(scenePath), bytes);
+                Assert.AreEqual(1, run.Entities[0].Play.Count, "a scene with a chained clip exports and plays");
+                Assert.AreEqual(TlSceneRunner.Run(run, bytes, 10), TlSceneRunner.Run(run, bytes, 10));
 
                 if (added)
                     settings.RemoveParam("walk_speed");
@@ -290,9 +305,11 @@ namespace ParamsGame
                 foreach (var item in made)
                     if (item != null)
                         UnityEngine.Object.DestroyImmediate(item);
-                foreach (var directory in new[] { first, second, plain })
+                foreach (var directory in new[] { first, second, plain, scene })
                     if (System.IO.Directory.Exists(directory))
                         System.IO.Directory.Delete(directory, true);
+                if (System.IO.File.Exists(library))
+                    System.IO.File.Delete(library);
                 if (added && settings.TryParamType("walk_speed", out _))
                     settings.RemoveParam("walk_speed");
             }

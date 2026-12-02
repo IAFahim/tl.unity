@@ -86,7 +86,7 @@ namespace Tl.Unity.Editor
 
         static string TypeName(global::Tl.ParamType type) => type == global::Tl.ParamType.Float ? "float" : type == global::Tl.ParamType.Int ? "int" : "bool";
 
-        static byte[] WithoutParams(byte[] project, List<(string name, global::Tl.ParamType type)> declared)
+        internal static byte[] WithoutParams(byte[] project, List<(string name, global::Tl.ParamType type)> declared)
         {
             var root = System.Text.Json.Nodes.JsonNode.Parse(project) as System.Text.Json.Nodes.JsonObject;
             if (root == null || !(root["params"] is System.Text.Json.Nodes.JsonArray rows))
