@@ -326,6 +326,45 @@ namespace ParamsGame
         }
 
         [Test]
+        public void ChainingSuggestsTheFieldNameInSnakeCase()
+        {
+            Assert.AreEqual("jump_height", TlClipEditor.ParamNameFor("JumpHeight"));
+            Assert.AreEqual("amount", TlClipEditor.ParamNameFor("Amount"));
+            Assert.AreEqual("come_back", TlClipEditor.ParamNameFor("ComeBack"));
+            Assert.AreEqual("hp", TlClipEditor.ParamNameFor("HP"));
+            Assert.AreEqual("speed2", TlClipEditor.ParamNameFor("Speed2"));
+            foreach (var field in new[] { "JumpHeight", "HP", "Speed2", "_x" })
+                Assert.IsNull(TlProjectSettings.ParamNameProblem(TlClipEditor.ParamNameFor(field)), field);
+        }
+
+        [Test]
+        public void AddingAParamIsUndoneAndTheSettingsFileFollows()
+        {
+            const string name = "undo_probe";
+            var settings = TlProjectSettings.instance;
+            var file = System.IO.Path.GetFullPath("ProjectSettings/TlSettings.asset");
+            if (settings.TryParamType(name, out _))
+                settings.RemoveParam(name);
+            try
+            {
+                UnityEditor.Undo.IncrementCurrentGroup();
+                Assert.IsTrue(settings.TryAddParam(name, global::Tl.ParamType.Int, out var error), error);
+                StringAssert.Contains(name, System.IO.File.ReadAllText(file));
+                UnityEditor.Undo.PerformUndo();
+                Assert.IsFalse(settings.TryParamType(name, out _), "undo removes the param");
+                StringAssert.DoesNotContain(name, System.IO.File.ReadAllText(file), "undo saves the settings file again");
+                UnityEditor.Undo.PerformRedo();
+                Assert.IsTrue(settings.TryParamType(name, out _), "redo adds it back");
+                StringAssert.Contains(name, System.IO.File.ReadAllText(file));
+            }
+            finally
+            {
+                if (settings.TryParamType(name, out _))
+                    settings.RemoveParam(name);
+            }
+        }
+
+        [Test]
         public void ParamNamesAreCheckedWhenTheyAreAdded()
         {
             Assert.AreEqual("A param needs a name.", TlProjectSettings.ParamNameProblem(""));

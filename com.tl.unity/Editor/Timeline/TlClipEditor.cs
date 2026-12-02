@@ -12,6 +12,34 @@ namespace Tl.Unity.Editor
 
         public static System.Func<string, string> LiveValue;
 
+        public static System.Action<TlChainRequest> ChainToHost;
+
+        public sealed class TlChainRequest
+        {
+            public UnityEngine.Object Clip;
+            public string ParamPath;
+            public string Field;
+            public string Suggested;
+            public global::Tl.ParamType Type;
+            public Rect Button;
+        }
+
+        public static string ParamNameFor(string field)
+        {
+            var name = new System.Text.StringBuilder();
+            for (var i = 0; i < field.Length; i++)
+            {
+                var c = field[i];
+                if (char.IsUpper(c) && i > 0 && field[i - 1] != '_' && !char.IsUpper(field[i - 1]))
+                    name.Append('_');
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')
+                    name.Append(char.ToLowerInvariant(c));
+            }
+            if (name.Length == 0 || (name[0] >= '0' && name[0] <= '9'))
+                name.Insert(0, '_');
+            return name.ToString();
+        }
+
         public const double LiveEvery = 0.25;
 
         readonly Dictionary<string, (double at, string text)> _live = new Dictionary<string, (double, string)>();
@@ -81,6 +109,16 @@ namespace Tl.Unity.Editor
                 var picked = EditorGUILayout.Popup(index, names.ToArray(), GUILayout.Width(120));
                 if (picked != index)
                     chain.stringValue = picked == 0 ? string.Empty : names[picked];
+                if (ChainToHost != null && GUILayout.Button(new GUIContent("Chain…", "Chain " + field.displayName + " to a value of the game, through the host's picker."), GUILayout.Width(56)))
+                    ChainToHost(new TlChainRequest
+                    {
+                        Clip = serializedObject.targetObject,
+                        ParamPath = chain.propertyPath,
+                        Field = field.displayName,
+                        Suggested = chained ? current : ParamNameFor(field.name),
+                        Type = wanted,
+                        Button = GUILayoutUtility.GetLastRect(),
+                    });
             }
             if (!chained)
                 return;

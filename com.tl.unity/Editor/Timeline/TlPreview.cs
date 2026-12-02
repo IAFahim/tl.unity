@@ -53,6 +53,21 @@ namespace Tl.Unity.Editor
 
         public delegate void TickReader(EntityManager entities, Entity director, uint tick);
 
+        public delegate IDisposable ParamsPreview(World world, Entity entity, PlayableDirector director);
+
+        public static ParamsPreview PreviewParams;
+
+        sealed class PreviewScope : IDisposable
+        {
+            public IDisposable Value;
+
+            public void Dispose()
+            {
+                Value?.Dispose();
+                Value = null;
+            }
+        }
+
         public static event Action<PlayableDirector> Evaluated;
 
         static readonly Dictionary<PlayableDirector, Session> s_Sessions = new Dictionary<PlayableDirector, Session>();
@@ -93,7 +108,7 @@ namespace Tl.Unity.Editor
             if (!rebaked && tick == session.LastTick)
                 return;
             session.LastTick = tick;
-            var result = Simulate(session, tick);
+            var result = Simulate(session, tick, director);
             if (result.Ran)
                 Write(director.transform, result);
         }
@@ -103,7 +118,7 @@ namespace Tl.Unity.Editor
             var session = SessionOf(director, out _);
             if (session == null)
                 return default;
-            return Simulate(session, TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond));
+            return Simulate(session, TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond), director);
         }
 
         public static long Version(PlayableDirector director) => director == null ? 0 : VersionOf(director);
@@ -136,10 +151,13 @@ namespace Tl.Unity.Editor
             var started = false;
             var lastTick = 0u;
             var read = false;
+            using var preview = new PreviewScope();
             for (var step = 0; step < limit; step++)
             {
                 world.SetTime(new TimeData(step * (double)delta, delta));
                 init.Update();
+                if (step == 0 && PreviewParams != null)
+                    preview.Value = PreviewParams(world, entity, director);
                 group?.Update();
                 entities.CompleteAllTrackedJobs();
                 if (playable == 0)
@@ -241,7 +259,7 @@ namespace Tl.Unity.Editor
             return version;
         }
 
-        static Result Simulate(Session session, uint tick)
+        static Result Simulate(Session session, uint tick, PlayableDirector director)
         {
             using var world = new World("Tl Preview", WorldFlags.Editor);
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, Systems());
@@ -263,10 +281,13 @@ namespace Tl.Unity.Editor
             var handedOver = false;
             var held = entities.GetComponentData<LocalTransform>(entity);
             var limit = (int)tick + 64;
+            using var preview = new PreviewScope();
             for (var step = 0; step < limit; step++)
             {
                 world.SetTime(new TimeData(step * (double)delta, delta));
                 init.Update();
+                if (step == 0 && PreviewParams != null)
+                    preview.Value = PreviewParams(world, entity, director);
                 group?.Update();
                 entities.CompleteAllTrackedJobs();
                 result.Steps = step + 1;

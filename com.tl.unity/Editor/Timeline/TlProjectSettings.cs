@@ -25,6 +25,16 @@ namespace Tl.Unity.Editor
 
         public IReadOnlyList<TlParamSetting> Params => _params ?? Array.Empty<TlParamSetting>();
 
+        void OnEnable()
+        {
+            Undo.undoRedoPerformed -= SaveAfterUndo;
+            Undo.undoRedoPerformed += SaveAfterUndo;
+        }
+
+        void OnDisable() => Undo.undoRedoPerformed -= SaveAfterUndo;
+
+        void SaveAfterUndo() => Save(true);
+
         public bool TryParamType(string name, out global::Tl.ParamType type)
         {
             foreach (var param in Params)
@@ -64,6 +74,7 @@ namespace Tl.Unity.Editor
                 error = "There is already a param called " + name + ".";
                 return false;
             }
+            Undo.RecordObject(this, "Add param " + name);
             var grown = new List<TlParamSetting>(Params) { new TlParamSetting { Name = name, Type = type } };
             grown.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             _params = grown.ToArray();
@@ -76,6 +87,7 @@ namespace Tl.Unity.Editor
             for (var i = 0; i < Params.Count; i++)
                 if (_params[i].Name == name && _params[i].Type != type)
                 {
+                    Undo.RecordObject(this, "Change param " + name);
                     _params[i].Type = type;
                     Save(true);
                 }
@@ -89,6 +101,7 @@ namespace Tl.Unity.Editor
                     kept.Add(param);
             if (kept.Count == Params.Count)
                 return;
+            Undo.RecordObject(this, "Remove param " + name);
             _params = kept.ToArray();
             Save(true);
         }
