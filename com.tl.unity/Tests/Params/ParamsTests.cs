@@ -16,6 +16,20 @@ namespace ParamsGame
     {
         const ushort Weave = 1;
         const int Frames = 70;
+        bool _synchronousBefore;
+
+        [SetUp]
+        public void CompileBurstFirst()
+        {
+            _synchronousBefore = Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously;
+            Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously = true;
+        }
+
+        [TearDown]
+        public void RestoreBurst() => Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously = _synchronousBefore;
+
+        [Test]
+        public void BurstIsOnSoTheWeaveJobsRunCompiled() => Assert.IsTrue(Unity.Burst.BurstCompiler.IsEnabled, "Burst is off in this editor, so these tests would check managed jobs only");
 
         struct Values
         {
