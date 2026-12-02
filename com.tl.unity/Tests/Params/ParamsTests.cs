@@ -90,8 +90,10 @@ namespace ParamsGame
             {
                 World = new ParamWorld(4, Library(new[] { ("weave", Plain) }, true));
                 _table = new global::Tl.ParamTable(3, 3, 4);
-                var full = _table.AddLayout(new ushort[] { 0, 1, 2 });
-                var walk = _table.AddLayout(new ushort[] { 0 });
+                var index = World.Index;
+                var speed = (ushort)index.ParamOf("walk_speed");
+                var full = _table.AddLayout(new ushort[] { speed, (ushort)index.ParamOf("lift"), (ushort)index.ParamOf("hit") });
+                var walk = _table.AddLayout(new ushort[] { speed });
                 Write(full, 1, Full);
                 Write(walk, 2, WalkOnly);
                 for (var row = 0; row < 4; row++)
@@ -261,8 +263,11 @@ namespace ParamsGame
                 Assert.IsFalse(index.NeedsPulseValues(id), kind);
             }
             Assert.AreEqual(3, index.ParamCount);
-            Assert.AreEqual(2, index.ParamOf("hit"));
-            Assert.AreEqual(global::Tl.ParamType.Int, index.ParamTypeOf(2));
+            Assert.AreEqual(0, index.ParamOf("hit"), "params are numbered by name, not by declaration order");
+            Assert.AreEqual(1, index.ParamOf("lift"));
+            Assert.AreEqual(2, index.ParamOf("walk_speed"));
+            Assert.AreEqual(global::Tl.ParamType.Int, index.ParamTypeOf(0));
+            Assert.AreEqual(global::Tl.ParamType.Float, index.ParamTypeOf(2));
             Assert.AreEqual(-1, index.ParamOf("missing"));
         }
     }

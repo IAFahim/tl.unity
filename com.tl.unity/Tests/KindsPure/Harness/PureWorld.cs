@@ -68,6 +68,7 @@ namespace KindPure
         BufferTypeHandle<Playback> _playback;
         ComponentTypeHandle<TimelineClock> _clock;
         ComponentTypeHandle<TimelinePlaying> _playing;
+        ComponentTypeHandle<TimelineParamRow> _paramRow;
         ComponentTypeHandle<Movement_MotionData> _motion;
         ComponentTypeHandle<Movement_WalkStatData> _walkStat;
         ComponentTypeHandle<Movement_JumpPowerData> _jumpPower;
@@ -93,6 +94,7 @@ namespace KindPure
             _playback = state.GetBufferTypeHandle<Playback>(true);
             _clock = state.GetComponentTypeHandle<TimelineClock>(true);
             _playing = state.GetComponentTypeHandle<TimelinePlaying>(true);
+            _paramRow = state.GetComponentTypeHandle<TimelineParamRow>(true);
             _motion = state.GetComponentTypeHandle<Movement_MotionData>(false);
             _walkStat = state.GetComponentTypeHandle<Movement_WalkStatData>(true);
             _jumpPower = state.GetComponentTypeHandle<Movement_JumpPowerData>(true);
@@ -131,6 +133,7 @@ namespace KindPure
             _playback.Update(ref state);
             _clock.Update(ref state);
             _playing.Update(ref state);
+            _paramRow.Update(ref state);
             _motion.Update(ref state);
             _walkStat.Update(ref state);
             _jumpPower.Update(ref state);
@@ -154,6 +157,7 @@ namespace KindPure
                 PlaybackHandle = _playback,
                 ClockHandle = _clock,
                 PlayingHandle = _playing,
+                ParamRowHandle = _paramRow,
                 MotionHandle = _motion,
                 WalkStatHandle = _walkStat,
                 JumpPowerHandle = _jumpPower,
