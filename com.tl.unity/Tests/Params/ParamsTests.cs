@@ -241,6 +241,7 @@ namespace ParamsGame
         {
             var settings = TlProjectSettings.instance;
             var added = !settings.TryParamType("walk_speed", out _);
+            var hostSource = TlExport.ParamSource;
             if (added)
                 Assert.IsTrue(settings.TryAddParam("walk_speed", global::Tl.ParamType.Float, out _));
             var made = new List<UnityEngine.Object>();
@@ -279,7 +280,7 @@ namespace ParamsGame
                 StringAssert.Contains(".Speed at 0 s, default 2.5 |", guide);
                 TlExport.ParamSource = name => name == "walk_speed" ? "player: 2 x MoveSpeed + 0.5" : null;
                 StringAssert.Contains(", default 2.5 | player: 2 x MoveSpeed + 0.5 |", TlExport.ParamsGuide(new[] { timeline }), "a host fills the source column");
-                TlExport.ParamSource = null;
+                TlExport.ParamSource = hostSource;
                 TlExport.Export(new[] { timeline }, library);
                 using (var exported = new ParamWorld(1, System.IO.File.ReadAllBytes(library)))
                     Assert.AreEqual(0, exported.Index.ParamOf("walk_speed"), "Tl > Export Library keeps the chain for the .NET host");
@@ -318,7 +319,7 @@ namespace ParamsGame
                         System.IO.Directory.Delete(directory, true);
                 if (System.IO.File.Exists(library))
                     System.IO.File.Delete(library);
-                TlExport.ParamSource = null;
+                TlExport.ParamSource = hostSource;
                 if (added && settings.TryParamType("walk_speed", out _))
                     settings.RemoveParam("walk_speed");
             }

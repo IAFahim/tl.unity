@@ -12,7 +12,19 @@ namespace Tl.Unity.Editor
 
         public static System.Func<string, string> LiveValue;
 
+        public const double LiveEvery = 0.25;
+
+        readonly Dictionary<string, (double at, string text)> _live = new Dictionary<string, (double, string)>();
+
         public override bool RequiresConstantRepaint() => EditorApplication.isPlaying && LiveValue != null;
+
+        string Live(string param)
+        {
+            var now = EditorApplication.timeSinceStartup;
+            if (!_live.TryGetValue(param, out var shown) || now - shown.at >= LiveEvery)
+                _live[param] = shown = (now, LiveValue?.Invoke(param));
+            return shown.text;
+        }
 
         public override void OnInspectorGUI()
         {
@@ -47,7 +59,7 @@ namespace Tl.Unity.Editor
             return kind != null && (kind.Associative || kind.Combine != global::Tl.KindCombine.Custom);
         }
 
-        static void DrawChained(SerializedProperty field, SerializedProperty chain, bool precombined)
+        void DrawChained(SerializedProperty field, SerializedProperty chain, bool precombined)
         {
             var wanted = TypeOf(field);
             var names = new List<string> { Unchained };
@@ -76,7 +88,7 @@ namespace Tl.Unity.Editor
                 EditorGUILayout.HelpBox("'" + current + "' is not a param in Project Settings > Tl, so the clip plays its baked value. Add it there or pick another.", MessageType.Warning);
             else if (type != wanted)
                 EditorGUILayout.HelpBox("'" + current + "' is a " + type + " param but " + field.displayName + " needs a " + wanted + " one, so the clip plays its baked value.", MessageType.Warning);
-            else if (EditorApplication.isPlaying && LiveValue?.Invoke(current) is string live)
+            else if (EditorApplication.isPlaying && Live(current) is string live)
                 EditorGUILayout.HelpBox(live, MessageType.Info);
             if (precombined)
                 EditorGUILayout.HelpBox("This kind is precombined. A chained clip plays per entity instead, which costs more per entity.", MessageType.Info);
