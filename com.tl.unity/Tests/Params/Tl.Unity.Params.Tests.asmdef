@@ -6,6 +6,8 @@
     "Tl.Unity",
     "Tl.Unity.Bake",
     "Tl.Unity.Editor",
+    "Tl.Unity.Tracks.Editor",
+    "Unity.Timeline",
     "Unity.Burst",
     "Unity.Collections",
     "Unity.Entities",
