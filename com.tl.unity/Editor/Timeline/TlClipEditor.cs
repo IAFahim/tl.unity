@@ -10,6 +10,10 @@ namespace Tl.Unity.Editor
         public const string MissingType = "This clip's code was not found (a compile error, or the clip type was renamed or removed). Its values are kept; fix the code to edit them.";
         public const string Unchained = "Baked value";
 
+        public static System.Func<string, string> LiveValue;
+
+        public override bool RequiresConstantRepaint() => EditorApplication.isPlaying && LiveValue != null;
+
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -65,6 +69,8 @@ namespace Tl.Unity.Editor
                 EditorGUILayout.HelpBox("'" + current + "' is not a param in Project Settings > Tl, so the clip plays its baked value. Add it there or pick another.", MessageType.Warning);
             else if (type != wanted)
                 EditorGUILayout.HelpBox("'" + current + "' is a " + type + " param but " + field.displayName + " needs a " + wanted + " one, so the clip plays its baked value.", MessageType.Warning);
+            else if (EditorApplication.isPlaying && LiveValue?.Invoke(current) is string live)
+                EditorGUILayout.HelpBox(live, MessageType.Info);
         }
 
         static global::Tl.ParamType TypeOf(SerializedProperty field) => field.propertyType switch
