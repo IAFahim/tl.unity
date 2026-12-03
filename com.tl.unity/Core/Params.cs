@@ -20,6 +20,7 @@ public struct LibraryParam
 public unsafe struct ParamHeader
 {
     public int* Layouts;
+    public ulong* Words;
     public int* Values;
     public byte* Slots;
     public int Stride;
@@ -100,6 +101,8 @@ public sealed unsafe class ParamTable : IDisposable
         if ((uint)layout >= (uint)_layoutCount) throw new ArgumentOutOfRangeException(nameof(layout));
         if ((_h->Layouts[entity] == 0) != (layout == 0)) _h->Bound += layout == 0 ? -1 : 1;
         _h->Layouts[entity] = layout;
+        if (layout == 0) _h->Words[entity >> 6] &= ~(1ul << entity);
+        else _h->Words[entity >> 6] |= 1ul << entity;
     }
 
     public int* ValuesOf(int entity) => (uint)entity < (uint)_h->Count ? _h->Values + (nint)entity * _h->Stride : null;
@@ -109,14 +112,18 @@ public sealed unsafe class ParamTable : IDisposable
         if (entities < _h->Count) throw new ArgumentOutOfRangeException(nameof(entities));
         var layouts = (int*)NativeMemory.AllocZeroed((nuint)Math.Max(1, entities) * 4);
         var values = (int*)NativeMemory.AllocZeroed((nuint)Math.Max(1, entities) * (nuint)_h->Stride * 4);
+        var words = (ulong*)NativeMemory.AllocZeroed((nuint)(entities + 64 >> 6) * 8);
         if (_h->Count > 0)
         {
+            Buffer.MemoryCopy(_h->Words, words, (long)(entities + 64 >> 6) * 8, (long)(_h->Count + 63 >> 6) * 8);
             Buffer.MemoryCopy(_h->Layouts, layouts, (long)entities * 4, (long)_h->Count * 4);
             Buffer.MemoryCopy(_h->Values, values, (long)entities * _h->Stride * 4, (long)_h->Count * _h->Stride * 4);
         }
         NativeMemory.Free(_h->Layouts);
         NativeMemory.Free(_h->Values);
+        NativeMemory.Free(_h->Words);
         _h->Layouts = layouts;
+        _h->Words = words;
         _h->Values = values;
         _h->Count = entities;
     }
@@ -126,6 +133,7 @@ public sealed unsafe class ParamTable : IDisposable
         if (_h == null) return;
         NativeMemory.Free(_h->Layouts);
         NativeMemory.Free(_h->Values);
+        NativeMemory.Free(_h->Words);
         NativeMemory.Free(_h->Slots);
         NativeMemory.Free(_h);
         _h = null;

@@ -129,7 +129,7 @@ namespace Tl.Unity.Editor
             else if (EditorApplication.isPlaying && Live(current) is string live)
                 EditorGUILayout.HelpBox(live, MessageType.Info);
             if (precombined)
-                EditorGUILayout.HelpBox("This kind is precombined. A chained clip plays per entity instead, which costs more per entity.", MessageType.Info);
+                EditorGUILayout.HelpBox("This kind is precombined. Entities with a param row play this clip per entity, which costs them more; entities without params keep the precombined tables.", MessageType.Info);
         }
 
         static global::Tl.ParamType TypeOf(SerializedProperty field) => field.propertyType switch

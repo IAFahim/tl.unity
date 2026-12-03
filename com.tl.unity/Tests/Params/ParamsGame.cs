@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Tl;
 using Tl.Unity;
 using Unity.Burst;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace ParamsGame
@@ -32,18 +33,46 @@ namespace ParamsGame
         public void Blend(in HitClip first, in HitClip second, float factor, out HitClip result) => result = first;
     }
 
-    [TimelineKind]
+    public struct DriftClip { public float Width; }
+    public struct DriftTrack : IBlend<DriftClip>
+    {
+        public float Scale;
+        public void Blend(in DriftClip first, in DriftClip second, float factor, out DriftClip result) => result = first;
+    }
+
+    [TimelineKind(Combine = KindCombine.Sum)]
     public struct Stride
     {
         public static void Combine(ref float total, in float next) => total += next;
         public static void Apply(in float total, ref Motion motion) => motion.X += total;
     }
 
-    [TimelineKind]
+    [TimelineKind(Combine = KindCombine.Sum)]
     public struct Rise
     {
         public static void Combine(ref float total, in float next) => total += next;
         public static void Apply(in float total, ref Motion motion) => motion.Y += total;
+    }
+
+    [TimelineKind(Combine = KindCombine.Sum)]
+    public struct Sway
+    {
+        public static void Combine(ref float total, in float next) => total += next;
+        public static void Apply(in float total, ref Motion motion) => motion.X = motion.X * 0.5f + total;
+    }
+
+    [TimelineKind(Combine = KindCombine.Sum)]
+    public struct Yaw
+    {
+        public static void Combine(ref float total, in float next) => total += next;
+        public static void Apply(in float total, ref Motion motion) => motion.X = motion.X * 0.75f + total;
+    }
+
+    [TimelineKind(Combine = KindCombine.Sum)]
+    public struct Zoom
+    {
+        public static void Combine(ref float total, in float next) => total += next;
+        public static void Apply(in float total, ref Motion motion) => motion.Y = motion.Y * 0.5f + total;
     }
 
     [TimelineKind(Accepts = KindEntries.Pulses)]
@@ -76,6 +105,19 @@ namespace ParamsGame
         public static int Start(in Frame<HitTrack, HitClip> f) => f.Direction > 0 ? f.Clip.Amount : 0;
     }
 
+    [TimelineSystemMember(typeof(Weave))]
+    public struct Drift : ITrack<DriftTrack, DriftClip>
+    {
+        [Feeds(typeof(Sway))]
+        public static float SwayAcross(in Frame<DriftTrack, DriftClip> f) => f.Direction * f.Clip.Width * f.Track.Scale;
+
+        [Feeds(typeof(Yaw))]
+        public static float YawAcross(in Frame<DriftTrack, DriftClip> f) => f.Direction * f.Clip.Width * 0.5f * f.Track.Scale;
+
+        [Feeds(typeof(Zoom))]
+        public static float ZoomAcross(in Frame<DriftTrack, DriftClip> f) => f.Direction * f.Clip.Width * 0.25f * f.Track.Scale;
+    }
+
     [TimelineSystem]
     public ref partial struct Weave
     {
@@ -106,6 +148,29 @@ namespace ParamsGame
         }
     }
 
+    [BurstCompile]
+    [DisableAutoCreation]
+    public partial struct WeaveFusedSystem : ISystem
+    {
+        public TimelineJobs.Fused Jobs;
+
+        [BurstCompile]
+        public void OnCreate(ref SystemState state)
+        {
+            state.RequireForUpdate<TimelineLibrary>();
+            state.RequireForUpdate<TimelineStep>();
+            Jobs.Create(ref state);
+        }
+
+        [BurstCompile]
+        public void OnUpdate(ref SystemState state)
+        {
+            var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            var step = SystemAPI.GetSingleton<TimelineStep>();
+            state.Dependency = Jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, state.Dependency);
+        }
+    }
+
     public sealed class ParamWorld : IDisposable
     {
         public readonly World World;
@@ -118,7 +183,7 @@ namespace ParamsGame
         readonly EntityQuery _step;
         bool _forward = true;
 
-        public ParamWorld(int count, byte[] library)
+        public ParamWorld(int count, byte[] library, bool fused = false, bool dense = false)
         {
             World = new World("TlParams");
             Entities = World.EntityManager;
@@ -126,7 +191,12 @@ namespace ParamsGame
             _library.Publish(Entities);
             _reach = World.CreateSystem<TlKindReachSystem>();
             _tick = World.CreateSystem<TimelineKindTickSystem>();
-            _weave = World.CreateSystem<WeaveSystem>();
+            if (fused)
+            {
+                _weave = World.CreateSystem<WeaveFusedSystem>();
+                World.Unmanaged.GetUnsafeSystemRef<WeaveFusedSystem>(_weave).Jobs.DenseEnabled = dense;
+            }
+            else _weave = World.CreateSystem<WeaveSystem>();
             _step = Entities.CreateEntityQuery(typeof(TimelineStep));
             Rows = new Entity[count];
             for (var i = 0; i < count; i++)
@@ -139,11 +209,17 @@ namespace ParamsGame
             types.AddRange(StrideKind.Types);
             types.AddRange(RiseKind.Types);
             types.AddRange(WoundKind.Types);
+            types.AddRange(SwayKind.Types);
+            types.AddRange(YawKind.Types);
+            types.AddRange(ZoomKind.Types);
             var entity = Entities.CreateEntity(types.ToArray());
             Entities.SetComponentEnabled<TimelinePlaying>(entity, false);
             StrideKind.Init(Entities, entity);
             RiseKind.Init(Entities, entity);
             WoundKind.Init(Entities, entity);
+            SwayKind.Init(Entities, entity);
+            YawKind.Init(Entities, entity);
+            ZoomKind.Init(Entities, entity);
             Entities.SetComponentData(entity, new Weave_HealthData { Value = new Health { Value = 1000 } });
             return entity;
         }
@@ -170,6 +246,12 @@ namespace ParamsGame
                 using var query = Entities.CreateEntityQuery(typeof(TimelineLibrary));
                 return query.GetSingleton<TimelineLibrary>().Kinds;
             }
+        }
+
+        public unsafe bool IsDense(int row)
+        {
+            var slots = Entities.GetBuffer<global::Tl.Unity.Playback>(Rows[row], true);
+            return DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr(), slots.Length);
         }
 
         public Motion Motion(int row) => Entities.GetComponentData<Weave_MotionData>(Rows[row]).Value;

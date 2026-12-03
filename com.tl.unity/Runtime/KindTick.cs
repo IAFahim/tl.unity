@@ -193,6 +193,8 @@ namespace Tl.Unity
         public bool DenseForget;
         public bool Walked;
         public ComponentTypeHandle<TimelineDenseChunk> DenseChunkHandle;
+        [ReadOnly] public ComponentTypeHandle<TimelineParamRow> ParamRowHandle;
+        [NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;
         public NativeQueue<Entity>.ParallelWriter Resets;
         public bool TrackResets;
 
@@ -274,6 +276,8 @@ namespace Tl.Unity
             var masks = Index.WorkerMasks != null && (uint)ThreadIndex < (uint)Index.ThreadCount && Index.KindCount > 0 ? Index.WorkerMasks + ThreadIndex * Index.KindCount : null;
             var tables = Tables.Timelines != null || Tables.Closure != null ? Tables : Index.Tables;
             tables.FastPulseMask = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;
+            var paramChunk = Params.Header != null && Index.ChainedKinds != 0 && chunk.Has(ref ParamRowHandle);
+            if (paramChunk) tables.FastPulseMask = 0;
             var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
             TimelineDenseChunk* info = null;
             if (Space != null && clocks == null && chunk.HasChunkComponent(ref DenseChunkHandle))
@@ -346,7 +350,14 @@ namespace Tl.Unity
                 ctx.HadSampled = hadSampled;
                 var anyClosed = (ctx.Closed0 | ctx.Closed1) != 0;
                 var sink = new UnityPulseSink { Cursor = (KindCursor*)UnsafeUtility.AddressOf(ref ctx), EntityHandle = EntityHandle, Entities = null, ThreadIndex = ThreadIndex, IsActive = true };
-                if (Space != null && clocks == null)
+                if (paramChunk && Space != null && clocks == null)
+                    for (var row = 0; row < count; row++)
+                        if (DenseSlots.IsDense((global::Tl.Playback*)playbacks[row].GetUnsafePtr(), playbacks[row].Length))
+                        {
+                            DenseSlots.Settle(Space, (global::Tl.Playback*)playbacks[row].GetUnsafePtr(), playbacks[row].Length, DenseFrom);
+                            if (horizons != null) horizons[row] = 0;
+                        }
+                if (Space != null && clocks == null && !paramChunk)
                 {
                     TickDense(in chunk, in tables, ref ctx, ref sink, playbacks, playing, copiesRo, anyClosed, horizons, reverse, playbackChanged, info, requested0, requested1);
                     return;

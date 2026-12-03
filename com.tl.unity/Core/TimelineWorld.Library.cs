@@ -45,7 +45,8 @@ namespace Tl
         uint _manifestOff;
         int _manifestCount;
         uint _paramOff;
-        ulong[] _chained = [];
+        ulong* _chained;
+        int _chainedCount;
 
         static uint U32(ReadOnlySpan<byte> s, int o = 0) => LibraryLayout.U32(s, o);
         static uint U32(byte* p, int o = 0) => LibraryLayout.U32(new ReadOnlySpan<byte>(p + o, 4));
@@ -214,7 +215,9 @@ namespace Tl
             _byteCount = 0;
             _manifestCount = 0;
             _paramOff = 0;
-            _chained = [];
+            TrackFree(_chained);
+            _chained = null;
+            _chainedCount = 0;
             _generation++;
         }
 
@@ -537,7 +540,9 @@ namespace Tl
                 for (var b = 0; b < binds.Count; b++) tl->Binds[b] = binds[b];
                 lo = hi;
             }
-            _chained = [.. chained];
+            if (chained.Count == 0) return;
+            _chained = (ulong*)TrackAlloc((nuint)chained.Count * 8);
+            foreach (var key in chained) _chained[_chainedCount++] = key;
         }
 
         static ushort BindList(List<ushort> binds, byte* entries, int lo, int hi, byte track, uint clipStart)
@@ -558,7 +563,12 @@ namespace Tl
             return 0;
         }
 
-        public bool Chains(ulong pairKey) => _chained.Length != 0 && Array.IndexOf(_chained, pairKey) >= 0;
+        public bool Chains(ulong pairKey)
+        {
+            for (var i = 0; i < _chainedCount; i++)
+                if (_chained[i] == pairKey) return true;
+            return false;
+        }
 
         public int ParamCount => _paramOff == 0 ? 0 : (int)U32(_base + _paramOff, 4);
 
