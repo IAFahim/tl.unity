@@ -28,7 +28,7 @@ namespace Tl.Unity.ForceContract.Tests
         {
             var type = Type.GetType("Tl.Generated.ForceContract_ForceClip_TlData" + Assembly);
             Assert.IsTrue(typeof(TlClipData).IsAssignableFrom(type));
-            Assert.IsTrue(type.IsSerializable);
+            Assert.IsTrue(type.IsDefined(typeof(SerializableAttribute), false));
             var data = (TlClipData)Activator.CreateInstance(type);
             Assert.AreEqual("Force", data.MenuName);
             Assert.AreEqual(typeof(ForceClip), data.ClipType);

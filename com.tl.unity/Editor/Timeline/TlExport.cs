@@ -9,6 +9,9 @@ using UnityEngine.Timeline;
 
 namespace Tl.Unity.Editor
 {
+#if UNITY_7000_0_OR_NEWER
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
     public static class TlExport
     {
         [MenuItem("Tl/Export Library")]
