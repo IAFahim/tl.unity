@@ -460,7 +460,7 @@ namespace ParamsGame
         }
 
         [Test]
-        public void ChainedKindsKeepTheSharedTablesForEntitiesWithoutParams()
+        public unsafe void ChainedKindsKeepTheSharedTablesForEntitiesWithoutParams()
         {
             using var weave = new Weaved(true);
             weave.World.Step(true);
@@ -472,8 +472,8 @@ namespace ParamsGame
                 Assert.IsFalse(index.PerEntity(id), kind);
             }
             Assert.IsFalse(index.Chained(index.KindOf(KindIndex.IdOf("ParamsGame.Sway"))), "Sway is fed by an unchained clip");
-            Assert.IsFalse(index.NeedsSpanValues(index.KindOf(KindIndex.IdOf("ParamsGame.Stride"))), "the shared span table is built for the chained kind");
-            Assert.IsFalse(index.NeedsPulseValues(index.KindOf(KindIndex.IdOf("ParamsGame.Wound"))), "the shared pulse table is built for the chained kind");
+            Assert.IsTrue(index.Values[index.KindOf(KindIndex.IdOf("ParamsGame.Stride"))].Data != null, "the shared span table is built for the chained kind");
+            Assert.IsTrue(index.PulseValuesTable[index.KindOf(KindIndex.IdOf("ParamsGame.Wound"))].Data != null, "the shared pulse table is built for the chained kind");
             Assert.AreEqual(3, index.ParamCount);
             Assert.AreEqual(0, index.ParamOf("hit"), "params are numbered by name, not by declaration order");
             Assert.AreEqual(1, index.ParamOf("lift"));
