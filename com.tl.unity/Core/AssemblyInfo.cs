@@ -9,6 +9,7 @@
 [assembly: InternalsVisibleTo("Tl.Bake.Oracle")]
 [assembly: InternalsVisibleTo("Tl.Bake.Bench")]
 [assembly: InternalsVisibleTo("Tl.Systems.Tests")]
+[assembly: InternalsVisibleTo("Tl.Params.Tests")]
 [assembly: InternalsVisibleTo("Systems")]
 [assembly: InternalsVisibleTo("Systems21")]
 [assembly: InternalsVisibleTo("SystemsCompare")]

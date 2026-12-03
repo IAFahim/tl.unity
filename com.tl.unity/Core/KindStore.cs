@@ -231,7 +231,7 @@ public sealed unsafe partial class KindStore : IDisposable
 
     public KindValues* SpanValues<TFill>(int kind, int part, ref TFill fill) where TFill : struct, IKindFill
     {
-        if ((uint)kind >= (uint)_kindCount || !SpanValuesEnabled || (_boundKinds >> kind & 1) != 0) return null;
+        if ((uint)kind >= (uint)_kindCount || !SpanValuesEnabled) return null;
         var v = _values + kind;
         var ptr = Volatile.Read(ref *(nint*)&v->Data);
         if (ptr == default)
@@ -259,7 +259,7 @@ public sealed unsafe partial class KindStore : IDisposable
                             b.Fill(data, ref fill);
                             for (var r = 0; b.Split && r < b.Rows; r++) *(uint*)(data + half + (nuint)r * (nuint)b.Stride) = *(uint*)(data + (nuint)r * (nuint)b.Stride);
                             for (var k = 0; k < _kindCount; k++)
-                                if ((b.Kinds >> k & 1) != 0 && (_boundKinds >> k & 1) == 0)
+                                if ((b.Kinds >> k & 1) != 0)
                                 {
                                     views[k].Data = null;
                                     _values[k] = views[k];
@@ -299,7 +299,7 @@ public sealed unsafe partial class KindStore : IDisposable
             {
                 if (v->Data == null && v->Cells >= 0)
                 {
-                    if (PulseHitsEnabled && (_boundKinds >> kind & 1) == 0 && _routes[kind] != null && RowsAreEntities(kind) && !_feeding.Contains(_kindNames[kind]))
+                    if (PulseHitsEnabled && _routes[kind] != null && RowsAreEntities(kind) && !_feeding.Contains(_kindNames[kind]))
                     {
                         var steps = new Steps { Store = this };
                         var built = KindPulseValues.Build<T, TEval, Steps>(in _t, kind, part, _routes[kind], ref eval, ref steps);
@@ -673,6 +673,16 @@ public sealed unsafe partial class KindStore : IDisposable
         var entities = _players.EntityCapacity;
         var words = _players.PlayingWords;
         if (_samples[entities] != 0) NativeMemory.Clear(_samples, (nuint)entities + 1);
+        var h = _players.Params.Header;
+        if (_boundKinds != 0 && h != null && h->Bound != 0)
+        {
+#if TL_CHECKED
+            for (var e = 0; e < h->Count; e++)
+                if ((h->Words[e >> 6] >> e & 1) != 0 != (h->Layouts[e] != 0)) throw new InvalidOperationException("Tl: set param layouts through ParamTable.SetLayout.");
+#endif
+            for (int w = 0, n = Math.Min(words, h->Count + 63 >> 6); w < n; w++) _closedEntity[w] |= h->Words[w];
+            _hasClosed = true;
+        }
         _t.EntryPulse = _hasClosed ? _closedEntity : null;
         var fast = _tablePulses;
         for (var m = fast | _tickTablePulses; m != 0; m &= m - 1)
