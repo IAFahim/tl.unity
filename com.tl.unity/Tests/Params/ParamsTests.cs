@@ -58,7 +58,9 @@ namespace ParamsGame
             jump.Clips.Add(new TypedClip { Type = typeof(ArcClip), Start = 3, End = 15, Data = Raw(new ArcClip { Velocity = values.Velocity }) });
             var hit = new TypedTrack { Type = typeof(HitTrack), Data = Raw(new HitTrack { Scale = 1f }) };
             hit.Clips.Add(new TypedClip { Type = typeof(HitClip), Start = 2, End = 5, Data = Raw(new HitClip { Amount = values.Amount }) });
-            return new TypedTimeline { Name = name, Duration = 20, Loops = true, Tracks = { walk, jump, hit } };
+            var drift = new TypedTrack { Type = typeof(DriftTrack), Data = Raw(new DriftTrack { Scale = 1f }) };
+            drift.Clips.Add(new TypedClip { Type = typeof(DriftClip), Start = 1, End = 18, Data = Raw(new DriftClip { Width = 0.75f }) });
+            return new TypedTimeline { Name = name, Duration = 20, Loops = true, Tracks = { walk, jump, hit, drift } };
         }
 
         static byte[] Library(IReadOnlyList<(string name, Values values)> timelines, bool chained)
@@ -100,9 +102,9 @@ namespace ParamsGame
             public readonly ParamWorld World;
             readonly global::Tl.ParamTable _table;
 
-            public Weaved(bool attach, bool stale = false)
+            public Weaved(bool attach, bool stale = false, bool fused = false, bool dense = false)
             {
-                World = new ParamWorld(4, Library(new[] { ("weave", Plain) }, true));
+                World = new ParamWorld(4, Library(new[] { ("weave", Plain) }, true), fused, dense);
                 _table = new global::Tl.ParamTable(3, 3, 4);
                 var index = World.Index;
                 var speed = (ushort)index.ParamOf("walk_speed");
@@ -179,6 +181,73 @@ namespace ParamsGame
             Run(weave.World, reference);
             Assert.AreNotEqual(reference.Motion(0).X, reference.Motion(1).X, "the rows must differ, or the test proves nothing");
             Assert.AreNotEqual(reference.Health(0), reference.Health(1), "the pulse must differ, or the test proves nothing");
+        }
+
+        [Test]
+        public void EachEntityPlaysItsOwnParamValuesThroughTheFusedDenseJob()
+        {
+            using var weave = new Weaved(true, fused: true, dense: true);
+            using var reference = Reference(Plain, Full, WalkOnly, Plain);
+            Run(weave.World, reference);
+        }
+
+        sealed class LateRow : IDisposable
+        {
+            public readonly ParamWorld World;
+            readonly global::Tl.ParamTable _table;
+
+            public unsafe LateRow(bool dense)
+            {
+                World = new ParamWorld(2, Library(new[] { ("weave", Plain) }, true), true, dense);
+                _table = new global::Tl.ParamTable(3, 3, 2);
+                var index = World.Index;
+                var full = _table.AddLayout(new ushort[] { (ushort)index.ParamOf("walk_speed"), (ushort)index.ParamOf("lift"), (ushort)index.ParamOf("hit") });
+                _table.SetLayout(1, full);
+                var at = _table.ValuesOf(1);
+                at[0] = BitConverter.SingleToInt32Bits(Full.Speed);
+                at[1] = BitConverter.SingleToInt32Bits(Full.Velocity);
+                at[2] = Full.Amount;
+                World.Entities.SetComponentData(World.Entities.CreateEntity(typeof(TimelineParams)), TimelineParams.For(index, _table.Rows));
+                for (var row = 0; row < 2; row++) World.Start(row, Weave);
+            }
+
+            public void GiveRowOneItsParams() => World.Entities.AddComponentData(World.Rows[1], new TimelineParamRow { Value = 1 });
+
+            public void Dispose()
+            {
+                World.Dispose();
+                _table.Dispose();
+            }
+        }
+
+        [Test]
+        public void AnEntityThatIsDenseWhenItGetsParamsPlaysThemExactly()
+        {
+            using var dense = new LateRow(true);
+            using var plain = new LateRow(false);
+            for (var frame = 0; frame < Frames; frame++)
+            {
+                var forward = frame < 50 || frame >= 62;
+                if (frame == 30)
+                {
+                    Assert.IsTrue(dense.World.IsDense(1), "row 1 must be dense before it gets params, or the test proves nothing");
+                    Assert.IsFalse(plain.World.IsDense(1));
+                    dense.GiveRowOneItsParams();
+                    plain.GiveRowOneItsParams();
+                }
+                dense.World.Step(forward);
+                plain.World.Step(forward);
+                if (frame >= 30) Assert.IsFalse(dense.World.IsDense(1), "frame " + frame + ": a row with params went dense");
+                for (var row = 0; row < 2; row++)
+                {
+                    var a = dense.World.Motion(row);
+                    var b = plain.World.Motion(row);
+                    Assert.AreEqual(BitConverter.SingleToInt32Bits(b.X), BitConverter.SingleToInt32Bits(a.X), "frame " + frame + " row " + row + " Motion.X " + a.X + " vs " + b.X);
+                    Assert.AreEqual(BitConverter.SingleToInt32Bits(b.Y), BitConverter.SingleToInt32Bits(a.Y), "frame " + frame + " row " + row + " Motion.Y " + a.Y + " vs " + b.Y);
+                    Assert.AreEqual(plain.World.Health(row), dense.World.Health(row), "frame " + frame + " row " + row + " Health");
+                }
+            }
+            Assert.AreNotEqual(dense.World.Motion(0).X, dense.World.Motion(1).X, "row 1 must play its own values, or the test proves nothing");
         }
 
         [Test]
@@ -391,7 +460,7 @@ namespace ParamsGame
         }
 
         [Test]
-        public void ChainedKindsLeaveTheSharedTables()
+        public void ChainedKindsKeepTheSharedTablesForEntitiesWithoutParams()
         {
             using var weave = new Weaved(true);
             weave.World.Step(true);
@@ -400,10 +469,11 @@ namespace ParamsGame
             {
                 var id = index.KindOf(KindIndex.IdOf(kind));
                 Assert.IsTrue(index.Chained(id), kind + " is fed by a chained field");
-                Assert.IsTrue(index.PerEntity(id), kind);
-                Assert.IsFalse(index.NeedsSpanValues(id), kind);
-                Assert.IsFalse(index.NeedsPulseValues(id), kind);
+                Assert.IsFalse(index.PerEntity(id), kind);
             }
+            Assert.IsFalse(index.Chained(index.KindOf(KindIndex.IdOf("ParamsGame.Sway"))), "Sway is fed by an unchained clip");
+            Assert.IsFalse(index.NeedsSpanValues(index.KindOf(KindIndex.IdOf("ParamsGame.Stride"))), "the shared span table is built for the chained kind");
+            Assert.IsFalse(index.NeedsPulseValues(index.KindOf(KindIndex.IdOf("ParamsGame.Wound"))), "the shared pulse table is built for the chained kind");
             Assert.AreEqual(3, index.ParamCount);
             Assert.AreEqual(0, index.ParamOf("hit"), "params are numbered by name, not by declaration order");
             Assert.AreEqual(1, index.ParamOf("lift"));

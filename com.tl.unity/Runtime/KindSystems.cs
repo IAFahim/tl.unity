@@ -97,6 +97,8 @@ namespace Tl.Unity
         DenseSpace* _space;
         EntityQuery _bare;
         ComponentTypeHandle<TimelineDenseChunk> _denseChunkHandle;
+        ComponentTypeHandle<TimelineParamRow> _paramRowHandle;
+        EntityQuery _params;
         ulong _spaceIndex;
         uint _spaceGeneration;
         bool _spaceStale;
@@ -125,6 +127,8 @@ namespace Tl.Unity
                 .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(ref state);
             _denseChunkHandle = state.GetComponentTypeHandle<TimelineDenseChunk>(false);
+            _paramRowHandle = state.GetComponentTypeHandle<TimelineParamRow>(true);
+            _params = state.GetEntityQuery(ComponentType.ReadOnly<TimelineParams>());
             _playbackHandle = state.GetBufferTypeHandle<Playback>(false);
             _requestHandle = state.GetBufferTypeHandle<TimelineRequest>(false);
             _playingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false);
@@ -177,6 +181,7 @@ namespace Tl.Unity
                 state.EntityManager.AddComponent(_bare, ComponentType.ChunkComponent<TimelineDenseChunk>());
             KindHandleSet.Update(ref _handles, ref state, index.KindCount);
             _denseChunkHandle.Update(ref state);
+            _paramRowHandle.Update(ref state);
             _playbackHandle.Update(ref state);
             _requestHandle.Update(ref state);
             _playingHandle.Update(ref state);
@@ -268,6 +273,8 @@ namespace Tl.Unity
                 DenseForget = denseForget,
                 Walked = walked,
                 DenseChunkHandle = _denseChunkHandle,
+                ParamRowHandle = _paramRowHandle,
+                Params = TimelineParams.Of(_params, index),
                 Resets = _resets.AsParallelWriter(),
                 TrackResets = senders->Length != 0,
             };

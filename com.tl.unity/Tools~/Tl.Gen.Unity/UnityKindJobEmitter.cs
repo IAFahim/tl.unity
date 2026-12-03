@@ -1252,6 +1252,7 @@ namespace Tl.Gen.Unity
                 bitParams.Append(", global::Unity.Burst.Intrinsics.v128 __ema" + i + ", global::Unity.Burst.Intrinsics.v128 __eme" + i);
             W(writer, "bool " + name + "(in ArchetypeChunk chunk, BufferAccessor<global::Tl.Unity.Playback> __playbacks" + bitParams + ColumnArgs(shape, true) + ")");
             W(writer, "{");
+            W(writer, "if (Params.Header != null && Index.ChainedKinds != 0 && chunk.Has(ref ParamRowHandle)) return false;");
             foreach (var i in fused)
             {
                 W(writer, "var __kid" + i + " = KindSlot_" + i + " != 0 ? KindSlot_" + i + " - 2 : Index.KindOf(" + KindId(kinds[i].Key) + ");");
@@ -1551,7 +1552,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __kid = KindSlot_" + ordinal + " != 0 ? KindSlot_" + ordinal + " - 2 : Index.KindOf(" + KindId(info.Key) + ");");
             W(writer, "if (__kid < 0) return;");
             if (useValues)
-                W(writer, "var __kv = Index.Values + __kid;");
+                W(writer, "var __kv = Index.Values + __kid; var __prw = Params.Header != null && Index.Chained(__kid) ? (global::Tl.Unity.TimelineParamRow*)chunk.GetComponentDataPtrRO(ref ParamRowHandle) : null;");
             W(writer, "var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);");
             if (!spanless) W(writer, "var __epl = chunk.GetEnableableBits(ref PlayingHandle);");
             W(writer, "var __acc = chunk.GetBufferAccessor(ref " + info.Name + "EntryHandle);");
@@ -1600,7 +1601,7 @@ namespace Tl.Gen.Unity
             }
             if (useValues)
             {
-                W(writer, "if (__kv->Data != null)");
+                W(writer, "if (__kv->Data != null && (__prw == null || (uint)__prw[__row].Value >= (uint)Params.Header->Count || Params.Header->Layouts[__prw[__row].Value] == 0))");
                 W(writer, "{");
                 EmitValueWalk(writer, kind);
                 W(writer, "}");

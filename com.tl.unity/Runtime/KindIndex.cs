@@ -153,12 +153,12 @@ namespace Tl.Unity
         public bool NeedsBufferScan(int kind) => (uint)kind >= (uint)KindCount || SlowCount == null || HeldBufferKinds == null || TickFastPulses == null || SlowCount[kind] != 0 || HeldBufferKinds[kind] != 0 || (*TickFastPulses >> kind & 1) == 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsSpanValues(int kind) => (uint)kind < (uint)KindCount && Values != null && Values[kind].Data == null && !Chained(kind);
+        public bool NeedsSpanValues(int kind) => (uint)kind < (uint)KindCount && Values != null && Values[kind].Data == null;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Chained(int kind) => (uint)kind < 64u && (ChainedKinds >> kind & 1) != 0;
 
-        public bool PerEntity(int kind) => Chained(kind) || HasForeign(kind);
+        public bool PerEntity(int kind) => HasForeign(kind);
 
         public int ParamOf(string name)
         {
@@ -558,8 +558,6 @@ namespace Tl.Unity
                 }
                 for (var f = 0; index.KindCount != 0 && world != null && f < index.Sec.FeederCount; f++)
                     if (index.Sec.Feeders[f].Kind < 64 && world.Chains(index.Sec.Feeders[f].SourceKey)) index.ChainedKinds |= 1ul << index.Sec.Feeders[f].Kind;
-                for (var k = 0; k < index.KindCount; k++)
-                    if (index.Chained(k)) index.PulseValuesTable[k].Cells = -1;
                 return index;
             }
             catch
@@ -615,7 +613,7 @@ namespace Tl.Unity
                 if (kinds != 0)
                 {
                     for (var k = 0; k < KindCount; k++)
-                        if ((kinds >> k & 1) != 0 && !Chained(k))
+                        if ((kinds >> k & 1) != 0)
                             Values[k] = views[k];
                     if (Dense != null) Dense->TableEpoch++;
                     committed = true;
