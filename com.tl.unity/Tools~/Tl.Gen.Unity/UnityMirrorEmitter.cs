@@ -83,6 +83,7 @@ namespace Tl.Gen.Unity
             var clip = type.ToDisplayString(Full);
             var name = MirrorName(type, suffix);
             var fields = new List<(string name, string kind, string type)>();
+            var chainable = new List<string>();
             foreach (var member in type.GetMembers().OfType<IFieldSymbol>())
             {
                 if (member.IsStatic || member.IsConst || member.IsReadOnly || member.IsImplicitlyDeclared || member.DeclaredAccessibility != Accessibility.Public)
@@ -93,7 +94,10 @@ namespace Tl.Gen.Unity
                     : text is not null && SymbolEqualityComparer.Default.Equals(member.Type, text) ? "text"
                     : "";
                 fields.Add((member.Name, kind, member.Type.ToDisplayString(Full)));
+                if (kind.Length == 0 && baseClass == ClipBase && Chainable(member.Type))
+                    chainable.Add(member.Name);
             }
+            chainable.RemoveAll(f => fields.Any(other => other.name == f + "_Param"));
             writer.Append("[global::System.Serializable]\n");
             writer.Append("public sealed class ").Append(name).Append(" : ").Append(baseClass).Append("\n{\n");
             foreach (var field in fields)
@@ -106,6 +110,15 @@ namespace Tl.Gen.Unity
                     writer.Append("[global::UnityEngine.TextArea] public string ").Append(field.name).Append(" = \"\";\n");
                 else
                     writer.Append("public ").Append(field.type).Append(' ').Append(field.name).Append(";\n");
+            }
+            foreach (var field in chainable)
+                writer.Append("[global::UnityEngine.HideInInspector] public string ").Append(field).Append("_Param = \"\";\n");
+            if (chainable.Count != 0)
+            {
+                writer.Append("public override void Chains(global::System.Collections.Generic.List<global::Tl.Unity.TlClipChain> chains)\n{\n");
+                foreach (var field in chainable)
+                    writer.Append("if (!string.IsNullOrEmpty(").Append(field).Append("_Param)) chains.Add(new global::Tl.Unity.TlClipChain(\"").Append(field).Append("\", ").Append(field).Append("_Param));\n");
+                writer.Append("}\n");
             }
             writer.Append("public override string MenuName => ").Append(SymbolDisplay.FormatLiteral(menu, true)).Append(";\n");
             writer.Append("public override global::System.Type ClipType => typeof(").Append(clip).Append(");\n");
@@ -139,6 +152,8 @@ namespace Tl.Gen.Unity
                     }
             writer.Append("}\n}\n");
         }
+
+        static bool Chainable(ITypeSymbol type) => type.TypeKind == TypeKind.Enum || type.SpecialType is SpecialType.System_Single or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Boolean;
 
         internal static string MirrorName(INamedTypeSymbol type, string suffix = ClipSuffix)
         {

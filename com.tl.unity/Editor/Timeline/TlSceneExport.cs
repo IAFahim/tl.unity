@@ -41,7 +41,7 @@ namespace Tl.Unity.Editor
             var names = TlExport.ExportJson(directors.Select(d => (TimelineAsset)d.playableAsset).Distinct().ToList(), directory);
             var rate = TlProjectSettings.instance.TicksPerSecond;
             string[] channels;
-            using (var project = TlJson.ReadProject(File.ReadAllBytes(Path.Combine(directory, "tl.project.json"))))
+            using (var project = TlJson.ReadProject(TlExport.WithoutParams(File.ReadAllBytes(Path.Combine(directory, "tl.project.json")), new List<(string, global::Tl.ParamType)>())))
                 channels = project.RootElement.GetProperty("channels").EnumerateArray().Select(e => e.GetString()).ToArray();
             var sorted = names.OrderBy(n => n, StringComparer.Ordinal).ToList();
             var manifest = LibraryBake.Manifest(sorted, channels, rate);

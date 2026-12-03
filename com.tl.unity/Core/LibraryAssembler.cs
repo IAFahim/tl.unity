@@ -19,6 +19,8 @@ internal static class LibraryLayout
     internal const int KindRowBytes = 40;
     internal const int FeederRowBytes = 32;
     internal const int KindTimelineRowBytes = 48;
+    internal const uint ParamMagic = 0x4D415250u;
+    internal const int ParamHead = 16, ParamDecl = 8, ParamRow = 12;
     internal static uint U32(ReadOnlySpan<byte> b, int o = 0) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(o));
     internal static void Put(Span<byte> b, int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(b.Slice(o), v);
 }
@@ -28,6 +30,7 @@ public struct LibraryPart
     public string Name;
     public byte[] Tlb;
     public byte[]? Kinds;
+    public LibraryParam[]? Params;
     public ushort Next;
     public uint[]? Refs;
 }
@@ -45,6 +48,7 @@ public struct LibrarySettings
     public int StackDepth;
     public int MaxInlineBytes;
     public IReadOnlyDictionary<string, KindOverride>? Kinds;
+    public IReadOnlyList<LibraryParamDecl>? Params;
 
     public static LibrarySettings Default => new() { StackDepth = 1, MaxInlineBytes = 64 };
 }
@@ -79,8 +83,69 @@ public static class LibraryAssembler
                 section = Write(catalog!, payloads, capacities);
                 break;
             }
-        return Emit(parts, tlbs, tickRate, section);
+        return Emit(parts, tlbs, tickRate, section, ParamSection(parts, settings.Params));
     }
+
+    static byte[]? ParamSection(IReadOnlyList<LibraryPart> parts, IReadOnlyList<LibraryParamDecl>? declared)
+    {
+        var rows = new List<(ushort Timeline, byte Track, uint Start, ushort Offset, byte Width, string Name)>();
+        for (var i = 0; i < parts.Count; i++)
+            foreach (var p in parts[i].Params ?? Array.Empty<LibraryParam>())
+                rows.Add(((ushort)(i + 1), p.Track, p.ClipStart, p.FieldOffset, p.Width, p.Name));
+        if (rows.Count == 0) return null;
+        var decls = new List<LibraryParamDecl>(declared ?? Array.Empty<LibraryParamDecl>());
+        decls.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        var names = new byte[decls.Count][];
+        var nameBytes = 0;
+        for (var d = 0; d < decls.Count; d++)
+        {
+            if (string.IsNullOrEmpty(decls[d].Name) || decls[d].Type > ParamType.Bool || d > 0 && decls[d - 1].Name == decls[d].Name) throw new InvalidOperationException("Tl: param '" + decls[d].Name + "' is unnamed, mistyped or declared twice.");
+            names[d] = Encoding.UTF8.GetBytes(decls[d].Name);
+            nameBytes += names[d].Length;
+        }
+        rows.Sort((a, b) => a.Timeline != b.Timeline ? a.Timeline.CompareTo(b.Timeline) : a.Track != b.Track ? a.Track.CompareTo(b.Track) : a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.Offset.CompareTo(b.Offset));
+        var declAt = LibraryLayout.ParamHead;
+        var entryAt = declAt + decls.Count * LibraryLayout.ParamDecl;
+        var nameAt = entryAt + rows.Count * LibraryLayout.ParamRow;
+        var section = new byte[(nameAt + nameBytes + 7) & ~7];
+        var span = section.AsSpan();
+        Put(span, 0, LibraryLayout.ParamMagic);
+        Put(span, 4, (uint)decls.Count);
+        Put(span, 8, (uint)rows.Count);
+        Put(span, 12, (uint)nameBytes);
+        var nameCursor = 0;
+        for (var d = 0; d < decls.Count; d++)
+        {
+            var at = declAt + d * LibraryLayout.ParamDecl;
+            Put(span, at, (uint)nameCursor);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 4), (ushort)names[d].Length);
+            section[at + 6] = (byte)decls[d].Type;
+            names[d].CopyTo(section, nameAt + nameCursor);
+            nameCursor += names[d].Length;
+        }
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            var param = decls.FindIndex(d => d.Name == row.Name);
+            if (param < 0 || !ParamFits(decls[param].Type, row.Width) || r > 0 && rows[r - 1].Timeline == row.Timeline && rows[r - 1].Track == row.Track && rows[r - 1].Start == row.Start && rows[r - 1].Offset == row.Offset)
+                throw new InvalidOperationException("Tl: timeline '" + parts[row.Timeline - 1].Name + "' track " + row.Track + " tick " + row.Start + ": param '" + row.Name + "' is undeclared, does not fit the field, or the field is chained twice.");
+            var at = entryAt + r * LibraryLayout.ParamRow;
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at), row.Timeline);
+            section[at + 2] = row.Track;
+            section[at + 3] = row.Width;
+            Put(span, at + 4, row.Start);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 8), row.Offset);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 10), (ushort)param);
+        }
+        return section;
+    }
+
+    internal static bool ParamFits(ParamType type, int width) => type switch
+    {
+        ParamType.Float => width == 4,
+        ParamType.Bool => width == 1,
+        _ => width == 1 || width == 2 || width == 4,
+    };
 
     public static IReadOnlyList<KindCapacity> Capacities(IReadOnlyList<LibraryPart> parts, LibrarySettings settings)
     {
@@ -295,7 +360,7 @@ public static class LibraryAssembler
 
     static void Shift(Span<byte> span, int at, int delta) => Put(span, at, (uint)((int)U32(span, at) + delta));
 
-    static byte[] Emit(IReadOnlyList<LibraryPart> parts, byte[][] tlbs, uint tickRate, byte[]? kindSection)
+    static byte[] Emit(IReadOnlyList<LibraryPart> parts, byte[][] tlbs, uint tickRate, byte[]? kindSection, byte[]? paramSection)
     {
         var count = parts.Count;
         var unique = new List<byte[]>();
@@ -333,11 +398,15 @@ public static class LibraryAssembler
         var kindAt = kindSection == null ? 0u : cursor;
         if (kindSection != null)
             cursor += (uint)kindSection.Length;
+        cursor = paramSection == null ? cursor : (cursor + 7u) & ~7u;
+        var paramAt = paramSection == null ? 0u : cursor;
+        if (paramSection != null)
+            cursor += (uint)paramSection.Length;
         var total = cursor + LibraryLayout.DigestBytes;
         var bytes = new byte[total];
         var span = bytes.AsSpan();
         Put(span, 0, LibraryLayout.LibraryMagic);
-        Put(span, 4, kindSection == null ? 1u : 2u);
+        Put(span, 4, paramSection != null ? 3u : kindSection == null ? 1u : 2u);
         Put(span, 8, (uint)count);
         Put(span, 12, LibraryLayout.ManifestAt);
         Put(span, 16, blobAt);
@@ -345,6 +414,8 @@ public static class LibraryAssembler
         Put(span, 24, tickRate);
         Put(span, 28, kindAt);
         Put(span, 32, kindSection == null ? 0u : (uint)kindSection.Length);
+        Put(span, 36, paramAt);
+        Put(span, 40, paramSection == null ? 0u : (uint)paramSection.Length);
         var nameAt = LibraryLayout.ManifestAt + entries;
         for (var i = 0; i < count; i++)
         {
@@ -361,6 +432,7 @@ public static class LibraryAssembler
         for (var u = 0; u < unique.Count; u++)
             unique[u].CopyTo(bytes, (int)uniqueAt[u]);
         kindSection?.CopyTo(bytes, (int)kindAt);
+        paramSection?.CopyTo(bytes, (int)paramAt);
         using (var sha = SHA256.Create())
             sha.ComputeHash(bytes, 0, (int)(total - LibraryLayout.DigestBytes)).CopyTo(bytes, (int)(total - LibraryLayout.DigestBytes));
         return bytes;

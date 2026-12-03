@@ -202,7 +202,7 @@ namespace Tl.Unity
                     var feeder = index.Sec.Feeders + (index.Pairs[p] & 0xffff);
                     if (feeder->Trigger != 0) continue;
                     var kind = feeder->Kind;
-                    if (kind >= 64 || (dense->SpanKinds >> kind & 1) == 0 || index.Values[kind].Data != dense->Table || index.HasForeign(kind)) eligible = false;
+                    if (kind >= 64 || (dense->SpanKinds >> kind & 1) == 0 || index.Values[kind].Data != dense->Table || index.PerEntity(kind)) eligible = false;
                 }
                 dense->Eligible[t] = eligible ? (byte)1 : (byte)0;
             }

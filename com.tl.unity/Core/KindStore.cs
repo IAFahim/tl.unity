@@ -79,6 +79,7 @@ public sealed unsafe partial class KindStore : IDisposable
     KindPulseValues* _pulseValues;
     ulong* _closedEntity;
     ulong _tablePulses;
+    ulong _boundKinds;
     ulong _tickTablePulses;
     ulong _slowPulseMask;
     bool _hasClosed;
@@ -672,6 +673,16 @@ public sealed unsafe partial class KindStore : IDisposable
         var entities = _players.EntityCapacity;
         var words = _players.PlayingWords;
         if (_samples[entities] != 0) NativeMemory.Clear(_samples, (nuint)entities + 1);
+        var h = _players.Params.Header;
+        if (_boundKinds != 0 && h != null && h->Bound != 0)
+        {
+#if TL_CHECKED
+            for (var e = 0; e < h->Count; e++)
+                if ((h->Words[e >> 6] >> e & 1) != 0 != (h->Layouts[e] != 0)) throw new InvalidOperationException("Tl: set param layouts through ParamTable.SetLayout.");
+#endif
+            for (int w = 0, n = Math.Min(words, h->Count + 63 >> 6); w < n; w++) _closedEntity[w] |= h->Words[w];
+            _hasClosed = true;
+        }
         _t.EntryPulse = _hasClosed ? _closedEntity : null;
         var fast = _tablePulses;
         for (var m = fast | _tickTablePulses; m != 0; m &= m - 1)
@@ -921,6 +932,7 @@ public sealed unsafe partial class KindStore : IDisposable
         }
         _pairStart[_timelineCount] = pairs.Count;
         BuildSteps();
+        _boundKinds = BoundKinds();
         _pairs = (uint*)Zeroed((nuint)Math.Max(1, pairs.Count) * 4);
         for (var n = 0; n < pairs.Count; n++) _pairs[n] = pairs[n];
         _spanMeta = (uint*)Zeroed((nuint)Math.Max(1, _timelineCount) * 4);
@@ -1001,6 +1013,16 @@ public sealed unsafe partial class KindStore : IDisposable
         _score = KindScore.Build(in _t, ref steps);
         _kindRows = new Rows { Store = this, Tables = _tables, Mask = _mask, Offset = _offset, Row = _rows, Players = _players, Samples = _samples, EntityCount = entities };
     }
+
+    ulong BoundKinds()
+    {
+        var bound = 0ul;
+        for (var f = 0; f < _sec.FeederCount; f++)
+            if (_world.Chains(_sec.Feeders[f].SourceKey)) bound |= 1ul << _sec.Feeders[f].Kind;
+        return bound;
+    }
+
+    public bool FedByParams(int kind) => (uint)kind < (uint)_kindCount && (_boundKinds >> kind & 1) != 0;
 
     void BuildSteps()
     {

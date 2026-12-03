@@ -19,6 +19,8 @@ namespace Tl.Unity
             public Hash128[] Next;
             public uint[] Sites;
             public uint TickRate;
+            public global::Tl.LibraryParam[] Params;
+            public global::Tl.LibraryParamDecl[] Decls;
         }
 
         readonly List<Entry> _entries = new List<Entry>();
@@ -138,7 +140,7 @@ namespace Tl.Unity
             byte[] bytes;
             try
             {
-                bytes = global::Tl.LibraryAssembler.Assemble(Parts(entries), tickRate, _settings);
+                bytes = global::Tl.LibraryAssembler.Assemble(Parts(entries), tickRate, SettingsFor(entries));
             }
             catch (InvalidOperationException e)
             {
@@ -203,6 +205,7 @@ namespace Tl.Unity
                     Sites = Sites(ref value.RefSites),
                     TickRate = value.TickRate,
                 };
+                ReadParams(ref value.Params, seen[value.Asset]);
             }
             var result = new List<Entry>(seen.Values);
             result.Sort(Order);
@@ -216,8 +219,46 @@ namespace Tl.Unity
                 ids[entries[i].Asset] = (ushort)(i + 1);
             var parts = new List<global::Tl.LibraryPart>(entries.Count);
             foreach (var entry in entries)
-                parts.Add(new global::Tl.LibraryPart { Name = entry.Stored, Tlb = entry.Tlb, Kinds = entry.Kinds, Next = NextId(entry, ids), Refs = RefIds(entry, ids) });
+                parts.Add(new global::Tl.LibraryPart { Name = entry.Stored, Tlb = entry.Tlb, Kinds = entry.Kinds, Next = NextId(entry, ids), Refs = RefIds(entry, ids), Params = entry.Params });
             return parts;
+        }
+
+        static void ReadParams(ref BlobArray<TlTimelineParam> chained, Entry entry)
+        {
+            if (chained.Length == 0)
+                return;
+            entry.Params = new global::Tl.LibraryParam[chained.Length];
+            entry.Decls = new global::Tl.LibraryParamDecl[chained.Length];
+            for (var i = 0; i < chained.Length; i++)
+            {
+                var name = chained[i].Name.ToString();
+                entry.Params[i] = new global::Tl.LibraryParam { Name = name, Track = chained[i].Track, ClipStart = chained[i].ClipStart, FieldOffset = chained[i].FieldOffset, Width = chained[i].Width };
+                entry.Decls[i] = new global::Tl.LibraryParamDecl { Name = name, Type = chained[i].Type };
+            }
+        }
+
+        global::Tl.LibrarySettings SettingsFor(List<Entry> entries)
+        {
+            var types = new SortedDictionary<string, global::Tl.ParamType>(StringComparer.Ordinal);
+            if (_settings.Params != null)
+                foreach (var decl in _settings.Params)
+                    types[decl.Name] = decl.Type;
+            foreach (var entry in entries)
+                if (entry.Decls != null)
+                    foreach (var decl in entry.Decls)
+                    {
+                        if (types.TryGetValue(decl.Name, out var type) && type != decl.Type)
+                            throw new InvalidOperationException("Tl: param '" + decl.Name + "' is a " + type + " in one timeline and a " + decl.Type + " in timeline '" + entry.Name + "'; give it one type in Project Settings > Tl and rebake.");
+                        types[decl.Name] = decl.Type;
+                    }
+            if (types.Count == 0)
+                return _settings;
+            var settings = _settings;
+            var decls = new List<global::Tl.LibraryParamDecl>(types.Count);
+            foreach (var pair in types)
+                decls.Add(new global::Tl.LibraryParamDecl { Name = pair.Key, Type = pair.Value });
+            settings.Params = decls;
+            return settings;
         }
 
         static uint[] Sites(ref BlobArray<uint> sites)

@@ -764,7 +764,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __laneKinds = 0ul;");
             for (var g = 0; g < kinds.Count; g++)
             {
-                if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.HasForeign(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
+                if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.PerEntity(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
                 else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.PulseValuesTable[__kid" + g + "].Data != null) __laneKinds |= 1ul << __kid" + g + ";");
             }
             W(writer, "global::Tl.Unity.KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul);");

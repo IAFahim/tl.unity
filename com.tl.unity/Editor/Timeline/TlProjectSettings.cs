@@ -1,9 +1,18 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 
 namespace Tl.Unity.Editor
 {
+    [Serializable]
+    public struct TlParamSetting
+    {
+        public string Name;
+        public global::Tl.ParamType Type;
+    }
+
     [FilePath("ProjectSettings/TlSettings.asset", FilePathAttribute.Location.ProjectFolder)]
     public sealed class TlProjectSettings : ScriptableSingleton<TlProjectSettings>
     {
@@ -12,6 +21,90 @@ namespace Tl.Unity.Editor
 
         [SerializeField] int _ticksPerSecond = DefaultTicksPerSecond;
         [SerializeField] string[] _channelNames = new string[0];
+        [SerializeField] TlParamSetting[] _params = new TlParamSetting[0];
+
+        public IReadOnlyList<TlParamSetting> Params => _params ?? Array.Empty<TlParamSetting>();
+
+        void OnEnable()
+        {
+            Undo.undoRedoPerformed -= SaveAfterUndo;
+            Undo.undoRedoPerformed += SaveAfterUndo;
+        }
+
+        void OnDisable() => Undo.undoRedoPerformed -= SaveAfterUndo;
+
+        void SaveAfterUndo() => Save(true);
+
+        public bool TryParamType(string name, out global::Tl.ParamType type)
+        {
+            foreach (var param in Params)
+                if (param.Name == name)
+                {
+                    type = param.Type;
+                    return true;
+                }
+            type = global::Tl.ParamType.Float;
+            return false;
+        }
+
+        public static string ParamNameProblem(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return "A param needs a name.";
+            if (System.Text.Encoding.UTF8.GetByteCount(name) > 60)
+                return "Param names are at most 60 bytes.";
+            for (var i = 0; i < name.Length; i++)
+            {
+                var c = name[i];
+                var ok = c == '_' || (c >= 'a' && c <= 'z') || (i > 0 && c >= '0' && c <= '9');
+                if (!ok)
+                    return "Param names use a to z, 0 to 9 and _, and start with a letter or _ (like jump_height).";
+            }
+            return null;
+        }
+
+        public bool TryAddParam(string name, global::Tl.ParamType type, out string error)
+        {
+            name = name?.Trim();
+            error = ParamNameProblem(name);
+            if (error != null)
+                return false;
+            if (TryParamType(name, out _))
+            {
+                error = "There is already a param called " + name + ".";
+                return false;
+            }
+            Undo.RecordObject(this, "Add param " + name);
+            var grown = new List<TlParamSetting>(Params) { new TlParamSetting { Name = name, Type = type } };
+            grown.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+            _params = grown.ToArray();
+            Save(true);
+            return true;
+        }
+
+        public void SetParamType(string name, global::Tl.ParamType type)
+        {
+            for (var i = 0; i < Params.Count; i++)
+                if (_params[i].Name == name && _params[i].Type != type)
+                {
+                    Undo.RecordObject(this, "Change param " + name);
+                    _params[i].Type = type;
+                    Save(true);
+                }
+        }
+
+        public void RemoveParam(string name)
+        {
+            var kept = new List<TlParamSetting>();
+            foreach (var param in Params)
+                if (param.Name != name)
+                    kept.Add(param);
+            if (kept.Count == Params.Count)
+                return;
+            Undo.RecordObject(this, "Remove param " + name);
+            _params = kept.ToArray();
+            Save(true);
+        }
 
         public uint TicksPerSecond => (uint)(_ticksPerSecond > 0 ? _ticksPerSecond : DefaultTicksPerSecond);
 

@@ -31,6 +31,7 @@ namespace Tl
         UnknownNext = 19,
         KindSection = 20,
         Text = 21,
+        ParamSection = 22,
     }
 
     public sealed unsafe partial class TimelineWorld : IDisposable
@@ -43,9 +44,13 @@ namespace Tl
         internal static long NativeBlockCount;
         uint _manifestOff;
         int _manifestCount;
+        uint _paramOff;
+        ulong* _chained;
+        int _chainedCount;
 
         static uint U32(ReadOnlySpan<byte> s, int o = 0) => LibraryLayout.U32(s, o);
         static uint U32(byte* p, int o = 0) => LibraryLayout.U32(new ReadOnlySpan<byte>(p + o, 4));
+        static ushort U16(ReadOnlySpan<byte> s, int o) => BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(o));
 
         public ushort Find(string name)
         {
@@ -190,6 +195,7 @@ namespace Tl
                         }
                         TrackFree(tl->Events);
                         TrackFree(tl->EventTickBits);
+                        TrackFree(tl->Binds);
                     }
                     TrackFree(_view.Timelines);
                 }
@@ -208,6 +214,10 @@ namespace Tl
             _view.TextCount = 0;
             _byteCount = 0;
             _manifestCount = 0;
+            _paramOff = 0;
+            TrackFree(_chained);
+            _chained = null;
+            _chainedCount = 0;
             _generation++;
         }
 
@@ -224,7 +234,7 @@ namespace Tl
             if (library.Length < 96) return (LibraryError.Truncated, 0, "game.tlib truncated.");
             if (U32(library) != LibraryLayout.LibraryMagic) return (LibraryError.BadMagic, 0, "game.tlib magic invalid; rebake with current tl.");
             var version = U32(library, 4);
-            if (version != 1u && version != 2u) return (LibraryError.BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
+            if (version - 1u > 2u) return (LibraryError.BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
             var count = U32(library, 8);
             var manifestOff = U32(library, 12);
             var blobOff = U32(library, 16);
@@ -234,9 +244,10 @@ namespace Tl
             if (manifestOff < 64 || manifestOff % 8 != 0 || blobOff % 8 != 0) return (LibraryError.BadOffsets, 12, "game.tlib offsets must be 8-aligned.");
             if (manifestOff + count * 32u > blobOff || blobOff > total - 32u) return (LibraryError.SectionsOutOfBounds, 12, "game.tlib sections out of bounds.");
             if (count > 65535) return (LibraryError.TooManyTimelines, 8, "game.tlib declares more than 65535 timelines.");
-            var kindOff = version == 2u ? U32(library, 28) : 0u;
-            var kindLen = version == 2u ? U32(library, 32) : 0u;
-            if (version == 2u && (kindOff % 8 != 0 || kindOff < blobOff || kindLen < 64 || (ulong)kindOff + kindLen > total - 32u))
+            var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
+            var kindOff = kinds ? U32(library, 28) : 0u;
+            var kindLen = kinds ? U32(library, 32) : 0u;
+            if (kinds && (kindOff % 8 != 0 || kindOff < blobOff || kindLen < 64 || (ulong)kindOff + kindLen > total - 32u))
                 return (LibraryError.KindSectionOutOfBounds, 28, "game.tlib kind section out of bounds; rebake with current tl.");
             var digestAt = (int)(total - 32u);
 #if NET
@@ -297,7 +308,8 @@ namespace Tl
                     texts[key] = text;
                 }
             }
-            if (version == 2u)
+            if (version == 3u && ParamsInvalid(library, blobOff, total, count) is { } bad) return (LibraryError.ParamSection, 36, bad);
+            if (kinds)
             {
                 try
                 {
@@ -323,8 +335,9 @@ namespace Tl
             var count = U32(library, 8);
             var manifestOff = U32(library, 12);
             var total = U32(library, 20);
-            var kindOff = version == 2u ? U32(library, 28) : 0u;
-            var kindLen = version == 2u ? U32(library, 32) : 0u;
+            var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
+            var kindOff = kinds ? U32(library, 28) : 0u;
+            var kindLen = kinds ? U32(library, 32) : 0u;
             _base = (byte*)TrackAlloc((nuint)library.Length);
             _ownsView = true;
             _byteCount = library.Length;
@@ -347,7 +360,8 @@ namespace Tl
                 var blob = new ReadOnlySpan<byte>(_base + tlbOff, (int)tlbLen);
                 BuildTimeline(timelines + i, (ushort)id, blob, tlbOff);
             }
-            if (version == 2u) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count, timelines);
+            if (version == 3u) StampParams(timelines, count, _paramOff = U32(library, 36));
+            if (kinds) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count, timelines);
             LoadTexts(manifestOff, count);
         }
 
@@ -460,6 +474,116 @@ namespace Tl
             MaterializeSteps(tl, tlbBase, pairs, pairCount, flat, totalSteps, duration, markerOff, markerCount);
         }
         static nuint Align16(nuint v) => (v + 15u) & ~(nuint)15u;
+
+        const string Bad = "game.tlib params section invalid; rebake with current tl.";
+
+        static string? ParamsInvalid(ReadOnlySpan<byte> library, uint blobOff, uint total, uint timelines)
+        {
+            var off = U32(library, 36);
+            var len = U32(library, 40);
+            if (off % 8 != 0 || off < blobOff || len < LibraryLayout.ParamHead || (ulong)off + len > total - 32u) return Bad;
+            var s = library.Slice((int)off, (int)len);
+            var paramCount = U32(s, 4);
+            var entryCount = U32(s, 8);
+            var nameBytes = U32(s, 12);
+            var entryAt = LibraryLayout.ParamHead + (ulong)paramCount * LibraryLayout.ParamDecl;
+            var nameAt = entryAt + (ulong)entryCount * LibraryLayout.ParamRow;
+            if (U32(s) != LibraryLayout.ParamMagic || paramCount > 65535 || nameAt + nameBytes > len) return Bad;
+            for (var d = 0; d < (int)paramCount; d++)
+            {
+                var at = LibraryLayout.ParamHead + d * LibraryLayout.ParamDecl;
+                if (s[at + 6] > (byte)ParamType.Bool || U16(s, at + 4) == 0 || (ulong)U32(s, at) + U16(s, at + 4) > nameBytes) return Bad;
+            }
+            var previous = 0ul;
+            for (var e = 0; e < (int)entryCount; e++)
+            {
+                var at = (int)entryAt + e * LibraryLayout.ParamRow;
+                var timeline = U16(s, at);
+                var param = U16(s, at + 10);
+                var key = (ulong)timeline << 40 | (ulong)s[at + 2] << 32 | (ulong)U32(s, at + 4) << 16 | U16(s, at + 8);
+                if (timeline == 0 || timeline > timelines || param >= paramCount || U32(s, at + 4) > 65535 || (e > 0 && key <= previous)) return Bad;
+                if (!LibraryAssembler.ParamFits((ParamType)s[LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl + 6], s[at + 3])) return Bad;
+                previous = key;
+            }
+            return null;
+        }
+
+        void StampParams(LibraryTimeline* timelines, uint count, uint off)
+        {
+            var section = _base + off;
+            var entryAt = LibraryLayout.ParamHead + (int)U32(section, 4) * LibraryLayout.ParamDecl;
+            var entryCount = (int)U32(section, 8);
+            var lo = 0;
+            var binds = new List<ushort>();
+            var chained = new SortedSet<ulong>();
+            for (var i = 0; i < (int)count; i++)
+            {
+                var hi = lo;
+                while (hi < entryCount && *(ushort*)(section + entryAt + hi * LibraryLayout.ParamRow) == i + 1) hi++;
+                if (hi == lo) continue;
+                var tl = timelines + i;
+                binds.Clear();
+                binds.Add(0);
+                for (var s = 0; s < tl->StageCount; s++)
+                    for (var k = 0; k < tl->Stages[s].StepCount; k++)
+                    {
+                        var step = tl->Stages[s].Steps + k;
+                        step->FirstBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->WindowStart);
+                        if (step->FactorSpan != 0 && step->FactorStart != step->WindowStart)
+                            step->SecondBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->FactorStart);
+                        if ((step->FirstBind | step->SecondBind) == 0) continue;
+                        step->FoldLane = null;
+                        chained.Add(step->PairKey);
+                    }
+                if (binds.Count > 65535) throw new ArgumentException($"game.tlib timeline {i + 1} chains too many fields.");
+                tl->Binds = (ushort*)TrackAlloc((nuint)binds.Count * 2);
+                for (var b = 0; b < binds.Count; b++) tl->Binds[b] = binds[b];
+                lo = hi;
+            }
+            if (chained.Count == 0) return;
+            _chained = (ulong*)TrackAlloc((nuint)chained.Count * 8);
+            foreach (var key in chained) _chained[_chainedCount++] = key;
+        }
+
+        static ushort BindList(List<ushort> binds, byte* entries, int lo, int hi, byte track, uint clipStart)
+        {
+            var head = binds.Count;
+            binds.Add(0);
+            for (var e = lo; e < hi; e++)
+            {
+                var row = entries + e * LibraryLayout.ParamRow;
+                if (row[2] != track || *(uint*)(row + 4) != clipStart) continue;
+                binds[head]++;
+                binds.Add(*(ushort*)(row + 10));
+                binds.Add(*(ushort*)(row + 8));
+                binds.Add(row[3]);
+            }
+            if (binds[head] != 0) return (ushort)head;
+            binds.RemoveAt(head);
+            return 0;
+        }
+
+        public bool Chains(ulong pairKey)
+        {
+            for (var i = 0; i < _chainedCount; i++)
+                if (_chained[i] == pairKey) return true;
+            return false;
+        }
+
+        public int ParamCount => _paramOff == 0 ? 0 : (int)U32(_base + _paramOff, 4);
+
+        public int ParamOf(string name)
+        {
+            for (var d = 0; d < ParamCount; d++)
+                if (ParamName(d) == name) return d;
+            return -1;
+        }
+
+        byte* Decl(int param) => _base + _paramOff + LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl;
+
+        public string ParamName(int param) => (uint)param < (uint)ParamCount ? Encoding.UTF8.GetString(Decl(ParamCount) + U32(_base + _paramOff, 8) * LibraryLayout.ParamRow + U32(Decl(param)), *(ushort*)(Decl(param) + 4)) : "";
+
+        public ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (ParamType)Decl(param)[6] : ParamType.Float;
 
         unsafe void MaterializeSteps(LibraryTimeline* tl, byte* tlbBase, NativePair* pairs, uint pairCount, LibraryStep* flat, int totalSteps, uint duration, uint markerOff, uint markerCount)
         {

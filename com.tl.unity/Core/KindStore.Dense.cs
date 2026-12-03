@@ -187,7 +187,8 @@ public sealed unsafe partial class KindStore
     [MethodImpl(Optimized)]
     void Densify(int entity, ushort clock, int step)
     {
-        if (_samples[entity] != 0) return;
+        var h = _players.Params.Header;
+        if (_samples[entity] != 0 || _boundKinds != 0 && h != null && (uint)entity < (uint)h->Count && h->Layouts[entity] != 0) return;
         var slots = _players.SlotsOf(entity);
         var n = _players.CountOf(entity);
         var live = false;

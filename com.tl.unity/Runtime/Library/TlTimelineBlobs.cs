@@ -16,6 +16,11 @@ namespace Tl.Unity
 
         public static BlobAssetReference<TlTimelineBlob> Create(Hash128 asset, uint tickRate, string name, byte[] timelineBytes, byte[] kinds, Hash128[] nextAssets, uint[] refSites)
         {
+            return Create(asset, tickRate, name, timelineBytes, kinds, nextAssets, refSites, null);
+        }
+
+        public static BlobAssetReference<TlTimelineBlob> Create(Hash128 asset, uint tickRate, string name, byte[] timelineBytes, byte[] kinds, Hash128[] nextAssets, uint[] refSites, TlTimelineParam[] parameters)
+        {
             if (string.IsNullOrEmpty(name))
                 throw new ArgumentException("A timeline blob needs a name.", nameof(name));
             if (timelineBytes == null || timelineBytes.Length == 0)
@@ -25,6 +30,7 @@ namespace Tl.Unity
             kinds ??= Array.Empty<byte>();
             nextAssets ??= Array.Empty<Hash128>();
             refSites ??= Array.Empty<uint>();
+            parameters ??= Array.Empty<TlTimelineParam>();
             var nameBytes = Encoding.UTF8.GetBytes(name);
             var builder = new BlobBuilder(Allocator.Temp);
             try
@@ -41,7 +47,10 @@ namespace Tl.Unity
                 var sites = builder.Allocate(ref root.RefSites, refSites.Length);
                 for (var i = 0; i < refSites.Length; i++)
                     sites[i] = refSites[i];
-                root.Content = ContentOf(tickRate, nameBytes, timelineBytes, kinds, nextAssets, refSites);
+                var chained = builder.Allocate(ref root.Params, parameters.Length);
+                for (var i = 0; i < parameters.Length; i++)
+                    chained[i] = parameters[i];
+                root.Content = ContentOf(tickRate, nameBytes, timelineBytes, kinds, nextAssets, refSites, parameters);
                 return builder.CreateBlobAssetReference<TlTimelineBlob>(Allocator.Persistent);
             }
             finally
@@ -72,7 +81,7 @@ namespace Tl.Unity
                     UnsafeUtility.MemCpy(array.GetUnsafePtr(), from, source.Length);
         }
 
-        static Hash128 ContentOf(uint tickRate, byte[] name, byte[] timelineBytes, byte[] kinds, Hash128[] next, uint[] sites)
+        static Hash128 ContentOf(uint tickRate, byte[] name, byte[] timelineBytes, byte[] kinds, Hash128[] next, uint[] sites, TlTimelineParam[] parameters)
         {
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             sha.AppendData(BitConverter.GetBytes(tickRate));
@@ -83,6 +92,13 @@ namespace Tl.Unity
                 Feed(sha, Encoding.ASCII.GetBytes(asset.ToString()));
             foreach (var site in sites)
                 sha.AppendData(BitConverter.GetBytes(site));
+            foreach (var param in parameters)
+            {
+                Feed(sha, Encoding.UTF8.GetBytes(param.Name.ToString()));
+                sha.AppendData(new[] { (byte)param.Type, param.Track, param.Width });
+                sha.AppendData(BitConverter.GetBytes(param.FieldOffset));
+                sha.AppendData(BitConverter.GetBytes(param.ClipStart));
+            }
             var digest = sha.GetHashAndReset();
             return new Hash128(BitConverter.ToUInt32(digest, 0), BitConverter.ToUInt32(digest, 4), BitConverter.ToUInt32(digest, 8), BitConverter.ToUInt32(digest, 12));
         }
