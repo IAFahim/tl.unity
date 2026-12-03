@@ -49,9 +49,9 @@ namespace TlPacks.Tests
         public void SameNamedClipsInTwoNamespacesGetTwoMirrors()
         {
             var pack = Type.GetType("Tl.Generated.Tl_Pack_Force_ForceClip_TlData, Tl.Pack.Force", true);
-            var game = Type.GetType("Tl.Generated.ForceClip_TlData, Tl.Unity.ForceContract", true);
+            var game = Type.GetType("Tl.Generated.ForceContract_ForceClip_TlData, Tl.Unity.ForceContract", true);
             Assert.AreEqual("Tl.Pack.Force.ForceClip", ((TlClipData)Activator.CreateInstance(pack)).ClipType.FullName);
-            Assert.AreEqual("ForceClip", ((TlClipData)Activator.CreateInstance(game)).ClipType.FullName);
+            Assert.AreEqual("ForceContract.ForceClip", ((TlClipData)Activator.CreateInstance(game)).ClipType.FullName);
         }
 
         [Test]

@@ -1,4 +1,5 @@
 using System;
+using ForceContract;
 using NUnit.Framework;
 using Tl;
 using Tl.Unity;
@@ -15,9 +16,9 @@ namespace Tl.Unity.ForceContract.Tests
         [Test]
         public void TheGeneratorEmitsTheClipMirrorKindAndSystemIntoTheCoderAssembly()
         {
-            Assert.IsNotNull(Type.GetType("Tl.Generated.ForceClip_TlData" + Assembly), "mirror");
-            Assert.IsNotNull(Type.GetType("TlUnityGenerated.ForceKindEntry" + Assembly), "kind entry");
-            Assert.IsNotNull(Type.GetType("TlUnityGenerated.ForceKindActive" + Assembly), "kind active");
+            Assert.IsNotNull(Type.GetType("Tl.Generated.ForceContract_ForceClip_TlData" + Assembly), "mirror");
+            Assert.IsNotNull(Type.GetType("ForceContract.ForceKindEntry" + Assembly), "kind entry");
+            Assert.IsNotNull(Type.GetType("ForceContract.ForceKindActive" + Assembly), "kind active");
             Assert.IsNotNull(Type.GetType("Tl.Generated.TlAuto_Tl_Unity_ForceContract_Jobs" + Assembly), "kind jobs");
             Assert.IsNotNull(Type.GetType("Tl.Generated.TlAuto_Tl_Unity_ForceContractChunkJob" + Assembly), "apply job");
         }
@@ -25,7 +26,7 @@ namespace Tl.Unity.ForceContract.Tests
         [Test]
         public void TheMirrorIsASerializableClipDataThatWritesTheUnmanagedClip()
         {
-            var type = Type.GetType("Tl.Generated.ForceClip_TlData" + Assembly);
+            var type = Type.GetType("Tl.Generated.ForceContract_ForceClip_TlData" + Assembly);
             Assert.IsTrue(typeof(TlClipData).IsAssignableFrom(type));
             Assert.IsTrue(type.IsSerializable);
             var data = (TlClipData)Activator.CreateInstance(type);
@@ -46,7 +47,7 @@ namespace Tl.Unity.ForceContract.Tests
         [Test]
         public void TheKindCapacityIsComputedWithoutAKindsFile()
         {
-            var kind = Type.GetType("TlUnityGenerated.ForceKindKind" + Assembly);
+            var kind = Type.GetType("ForceContract.ForceKindKind" + Assembly);
             Assert.AreEqual(6, (int)kind.GetField("InlineCapacity").GetValue(null));
         }
 

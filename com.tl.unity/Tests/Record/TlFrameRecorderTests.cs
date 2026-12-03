@@ -302,12 +302,12 @@ namespace Tl.Unity.Record.Tests
             timeline.durationMode = TimelineAsset.DurationMode.FixedLength;
             timeline.fixedDuration = 2.5;
             var track = timeline.CreateTrack<TlTrack>(null, "Force");
-            track.Template = new ForceClip_TlData();
+            track.Template = new ForceContract_ForceClip_TlData();
             var clip = track.CreateClip<TlClip>();
             clip.displayName = "Push";
             clip.start = 0.5;
             clip.duration = 1.0;
-            var data = (ForceClip_TlData)((TlClip)clip.asset).Data;
+            var data = (ForceContract_ForceClip_TlData)((TlClip)clip.asset).Data;
             data.Direction = new float3(1f, 0f, 0f);
             data.Strength = 7.5f;
             data.Falloff = AnimationCurve.Constant(0f, 1f, 1f);

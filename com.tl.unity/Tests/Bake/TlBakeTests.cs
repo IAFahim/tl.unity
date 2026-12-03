@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using NUnit.Framework;
 using Tl.Gen.Tlb;
+using ForceContract;
 
 namespace Tl.Unity.Bake.Tests
 {
@@ -69,7 +70,7 @@ namespace Tl.Unity.Bake.Tests
             timeline.Tracks.Add(track);
             var tlb = LibraryBake.BakeTyped(timeline);
             var kinds = LibraryBake.Kinds(new[] { typeof(ForceTrack).Assembly });
-            var index = kinds.Names.ToList().IndexOf("ForceKind");
+            var index = kinds.Names.ToList().IndexOf("ForceContract.ForceKind");
             Assert.That(index, Is.GreaterThanOrEqualTo(0), string.Join(", ", kinds.Names));
             Assert.That(LibraryBake.KindMask("push", tlb, kinds), Is.EqualTo(1ul << index));
         }

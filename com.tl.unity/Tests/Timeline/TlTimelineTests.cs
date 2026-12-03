@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using Tl.Generated;
+using ForceContract;
 using Tl.Unity.Editor;
 using Unity.Burst;
 using Unity.Collections;
@@ -43,7 +44,7 @@ namespace Tl.Unity.Tracks.Tests
             var track = tracks[0] as TlTrack;
             Assert.IsNotNull(track, "the stub was replaced by a TlTrack");
             Assert.AreEqual("Force", track.name);
-            Assert.IsInstanceOf<ForceClip_TlData>(track.Template);
+            Assert.IsInstanceOf<ForceContract_ForceClip_TlData>(track.Template);
             Undo.PerformUndo();
             Assert.AreEqual(0, timeline.GetOutputTracks().Count(), "one undo removes the whole add");
         }
@@ -54,7 +55,7 @@ namespace Tl.Unity.Tracks.Tests
             var track = ForceTrack(Timeline("Push"));
             var clip = track.CreateClip<TlClip>();
             Assert.AreEqual("Force", clip.displayName);
-            var data = ((TlClip)clip.asset).Data as ForceClip_TlData;
+            var data = ((TlClip)clip.asset).Data as ForceContract_ForceClip_TlData;
             Assert.IsNotNull(data);
             Assert.AreEqual(1f, data.Falloff.Evaluate(0f), 1e-5f);
             Assert.AreEqual(0f, data.Falloff.Evaluate(1f), 1e-5f);
@@ -97,7 +98,7 @@ namespace Tl.Unity.Tracks.Tests
             Assert.AreEqual(TlCurve.Samples, curve.Samples.Length);
             Assert.AreEqual(1f, curve.Samples[0], 1e-5f);
             Assert.AreEqual(0f, curve.Samples[TlCurve.Samples - 1], 1e-5f);
-            var kind = TimelineKindSets.Registry[TimelineKindSets.Registry.IndexOf("ForceKind")];
+            var kind = TimelineKindSets.Registry[TimelineKindSets.Registry.IndexOf("ForceContract.ForceKind")];
             CollectionAssert.Contains(kind.Columns, typeof(Force), "the kind bake adds Force even without ForceBaking");
             Assert.IsTrue(entities.HasComponent(entity, ComponentType.ReadWrite(kind.Entry)), "ForceKind entry buffer");
             Assert.IsFalse(entities.IsComponentEnabled(entity, ComponentType.ReadWrite(kind.Active)), "ForceKind starts inactive");
@@ -714,7 +715,7 @@ namespace Tl.Unity.Tracks.Tests
             var after = entities.GetBuffer<Playback>(entity)[0];
             Assert.AreEqual(id, after.Timeline);
             Assert.AreEqual(before.Tick, after.Tick, "the playback keeps its tick across the swap");
-            Assert.AreEqual(0, entities.GetBuffer<TlUnityGenerated.ForceKindEntry>(entity).Length, "no stale Force entry");
+            Assert.AreEqual(0, entities.GetBuffer<ForceKindEntry>(entity).Length, "no stale Force entry");
             Assert.AreEqual(1, ListedSpans(entities, after), "one Force span");
             live.Step(1);
             Assert.AreEqual(before.Tick + 1, entities.GetBuffer<Playback>(entity)[0].Tick, "and keeps playing");
@@ -1471,12 +1472,12 @@ namespace Tl.Unity.Tracks.Tests
             return TlTrackSwap.Replace(timeline.CreateTrack<TestForceMenu>(null, "Force"));
         }
 
-        static ForceClip_TlData Clip(TlTrack track, double start, double duration, float strength)
+        static ForceContract_ForceClip_TlData Clip(TlTrack track, double start, double duration, float strength)
         {
             var clip = track.CreateClip<TlClip>();
             clip.start = start;
             clip.duration = duration;
-            var data = (ForceClip_TlData)((TlClip)clip.asset).Data;
+            var data = (ForceContract_ForceClip_TlData)((TlClip)clip.asset).Data;
             data.Direction = new float3(1f, 0f, 0f);
             data.Strength = strength;
             return data;
