@@ -20,7 +20,7 @@ public struct SayClip
 public struct SayTrack : ITlTrack<SayClip>
 {
     [Feeds(typeof(ControlKind))]
-    public static float Evaluate(in TlFrame<SayClip> frame) => frame.Clip.Gain;
+    public static float Evaluate(in TlFrame<SayClip> frame) => frame.Clip.Line.IsNone ? 0f : frame.Clip.Gain;
 }
 
 [TlKind]
