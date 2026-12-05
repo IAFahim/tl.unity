@@ -5,6 +5,7 @@
     "Tl.Core",
     "Tl.Unity",
     "Tl.Unity.Editor",
+    "Tl.Unity.Bake",
     "Tl.Unity.Tracks",
     "Tl.Unity.Tracks.Editor",
     "Tl.Unity.ForceContract",

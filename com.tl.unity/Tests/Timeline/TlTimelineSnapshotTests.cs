@@ -61,6 +61,7 @@ namespace Tl.Unity.Tracks.Tests
         [Test]
         public void KindBearingAndDensePlaybackSnapshotAndRestoreMatchFirstRunBitForBitWithZeroWarmAllocations()
         {
+            FixtureKinds.Require();
             var timeline = BuildMultiKindTimeline();
             var go = new GameObject("Actor");
             _made.Add(go);

@@ -321,7 +321,19 @@ namespace Tl.Unity.Editor
 
         static HashSet<string> TestKindAssembliesThatDoNotFit(KindRegistry registry, HashSet<string> kindAssemblies)
         {
-            var leftOut = new HashSet<string>(kindAssemblies.Where(TestOnly), StringComparer.Ordinal);
+            var tests = kindAssemblies.Where(TestOnly).ToList();
+            var leftOut = WithWholeFeeds(registry, tests.Where(OfThisPackage));
+            if (registry.Count - KindsFrom(registry, leftOut) > MostKinds)
+                leftOut = WithWholeFeeds(registry, tests);
+            var testKinds = KindsFrom(registry, leftOut);
+            if (testKinds > 0)
+                Debug.Log("Tl: " + testKinds + " test-only kinds from " + string.Join(", ", leftOut.OrderBy(a => a, StringComparer.Ordinal)) + " are left out of the timeline kinds, because with them this project has " + registry.Count + " kinds and Tl allows " + MostKinds + ". Timelines that use them play without those kinds; tests that need them are skipped.");
+            return leftOut;
+        }
+
+        static HashSet<string> WithWholeFeeds(KindRegistry registry, IEnumerable<string> candidates)
+        {
+            var leftOut = new HashSet<string>(candidates, StringComparer.Ordinal);
             var changed = true;
             while (changed)
             {
@@ -340,14 +352,20 @@ namespace Tl.Unity.Editor
                     changed = true;
                 }
             }
-            var testKinds = 0;
-            for (var k = 0; k < registry.Count; k++)
-                if (leftOut.Contains(registry.SourceOf(k)))
-                    testKinds++;
-            if (testKinds > 0)
-                Debug.Log("Tl: " + testKinds + " test-only kinds from " + string.Join(", ", leftOut.OrderBy(a => a, StringComparer.Ordinal)) + " are left out of the timeline kinds, because with them this project has " + registry.Count + " kinds and Tl allows " + MostKinds + ". Timelines that use them play without those kinds; tests that need them are skipped.");
             return leftOut;
         }
+
+        static int KindsFrom(KindRegistry registry, HashSet<string> assemblies)
+        {
+            var count = 0;
+            for (var k = 0; k < registry.Count; k++)
+                if (assemblies.Contains(registry.SourceOf(k)))
+                    count++;
+            return count;
+        }
+
+        static bool OfThisPackage(string assembly) =>
+            (UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly) ?? "").StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal);
 
         static bool TestOnly(string assembly)
         {

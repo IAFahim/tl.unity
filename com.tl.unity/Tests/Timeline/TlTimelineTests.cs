@@ -442,6 +442,7 @@ namespace Tl.Unity.Tracks.Tests
         [Test]
         public void ThePreviewFollowsOnlyTheDirectorsOwnTimeline()
         {
+            FixtureKinds.Require();
             var sky = GlowTimeline("Sky", 1f);
             sky.GetOutputTracks().OfType<TlTrack>().Single().GetClips().Single().duration = 2;
             var flash = GlowTimeline("Flash", 2f);
@@ -463,6 +464,7 @@ namespace Tl.Unity.Tracks.Tests
         [Test]
         public void RecordReadsEveryTickOfThePlayableAndTheStateAfterItEnds()
         {
+            FixtureKinds.Require();
             var director = Director("Recorded", GlowTimeline("Sky", 1f));
             var ticks = new List<uint>();
             var glows = new List<float>();
@@ -1526,8 +1528,7 @@ namespace Tl.Unity.Tracks.Tests
 
             public Baked(params GameObject[] roots)
             {
-                if (TlTimelinePacker.Catalog.Names.Count < TimelineKindSets.Registry.Count)
-                    Assert.Ignore("This project has more kinds than Tl allows, so the test fixtures' kinds are left out of the timeline kinds (IAFahim/tl.unity#75). This test runs in tl.unity's own project.");
+                FixtureKinds.Require();
                 var hybrid = typeof(Baker<>).Assembly;
                 var utility = hybrid.GetType("Unity.Entities.BakingUtility", true);
                 var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic), "AssignName");
@@ -1556,6 +1557,15 @@ namespace Tl.Unity.Tracks.Tests
                 World.Dispose();
                 _blobs.Dispose();
             }
+        }
+    }
+
+    static class FixtureKinds
+    {
+        public static void Require()
+        {
+            if (TlTimelinePacker.Catalog.Names.Count < TimelineKindSets.Registry.Count)
+                Assert.Ignore("This project has more kinds than Tl allows, so tl.unity's test kinds are left out of the timeline kinds (IAFahim/tl.unity#75). This test runs in tl.unity's own project.");
         }
     }
 }

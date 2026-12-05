@@ -48,6 +48,8 @@ namespace Tl.Unity.Record.Tests
         [UnityTest]
         public IEnumerator RecordsTicksAndPositionsDeterministicallyAndWarnsWithoutGraphics()
         {
+            if (TlTimelinePacker.Catalog.Names.Count < TimelineKindSets.Registry.Count)
+                Assert.Ignore("This project has more kinds than Tl allows, so tl.unity's test kinds are left out of the timeline kinds (IAFahim/tl.unity#75). This test runs in tl.unity's own project.");
             var scenePath = BuildTestScene();
             var outDir = NewTempDirectory();
             File.WriteAllText(Path.Combine(outDir, "stale.txt"), "stale");
