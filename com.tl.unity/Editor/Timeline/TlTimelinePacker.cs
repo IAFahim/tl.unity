@@ -309,10 +309,64 @@ namespace Tl.Unity.Editor
                 names.Add(registry.SourceOf(k));
             for (var f = 0; f < registry.Feeds.Count; f++)
                 names.Add(registry.FeedSourceOf(f));
+            if (registry.Count > MostKinds)
+                names.ExceptWith(TestKindAssembliesThatDoNotFit(registry, names));
             return TlAssemblies.Loaded()
                 .Where(a => names.Contains(a.GetName().Name))
                 .OrderBy(a => a.GetName().Name, StringComparer.Ordinal)
                 .ToList();
+        }
+
+        const int MostKinds = 64;
+
+        static HashSet<string> TestKindAssembliesThatDoNotFit(KindRegistry registry, HashSet<string> kindAssemblies)
+        {
+            var leftOut = new HashSet<string>(kindAssemblies.Where(TestOnly), StringComparer.Ordinal);
+            var changed = true;
+            while (changed)
+            {
+                changed = false;
+                for (var f = 0; f < registry.Feeds.Count; f++)
+                {
+                    var feeder = registry.FeedSourceOf(f);
+                    var kind = registry.IndexOf(registry.Feeds[f].Name);
+                    if (kind < 0)
+                        continue;
+                    var owner = registry.SourceOf(kind);
+                    if (leftOut.Contains(feeder) == leftOut.Contains(owner))
+                        continue;
+                    leftOut.Remove(feeder);
+                    leftOut.Remove(owner);
+                    changed = true;
+                }
+            }
+            var testKinds = 0;
+            for (var k = 0; k < registry.Count; k++)
+                if (leftOut.Contains(registry.SourceOf(k)))
+                    testKinds++;
+            if (testKinds > 0)
+                Debug.Log("Tl: " + testKinds + " test-only kinds from " + string.Join(", ", leftOut.OrderBy(a => a, StringComparer.Ordinal)) + " are left out of the timeline kinds, because with them this project has " + registry.Count + " kinds and Tl allows " + MostKinds + ". Timelines that use them play without those kinds; tests that need them are skipped.");
+            return leftOut;
+        }
+
+        static bool TestOnly(string assembly)
+        {
+            var asmdef = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly);
+            if (string.IsNullOrEmpty(asmdef))
+                return false;
+            var file = FileUtil.GetPhysicalPath(asmdef);
+            if (!System.IO.File.Exists(file))
+                return false;
+            var constraints = JsonUtility.FromJson<AsmdefTestMarks>(System.IO.File.ReadAllText(file));
+            return constraints.defineConstraints != null && constraints.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
+                || constraints.optionalUnityReferences != null && constraints.optionalUnityReferences.Contains("TestAssemblies");
+        }
+
+        [Serializable]
+        sealed class AsmdefTestMarks
+        {
+            public string[] defineConstraints;
+            public string[] optionalUnityReferences;
         }
 
         static string Seconds(double seconds) => seconds.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s";

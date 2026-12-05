@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Tl.Gen.Tlb;
 using Unity.Entities;
 using UnityEngine;
 using UnityEngine.Playables;
@@ -30,7 +31,16 @@ namespace Tl.Unity.Editor
             };
             var baker = new TlBaker(this, entity, added, director);
             var rate = TlProjectSettings.instance.TicksPerSecond;
-            var catalog = TlTimelinePacker.Catalog;
+            BakeKinds catalog;
+            try
+            {
+                catalog = TlTimelinePacker.Catalog;
+            }
+            catch (Exception error)
+            {
+                Debug.LogError("Tl could not prepare the timelines on " + director.name + ": " + error.Message, director);
+                return;
+            }
             var blobs = new List<BlobAssetReference<TlTimelineBlob>>();
             var packed = new List<TimelineAsset>();
             var mask = 0UL;

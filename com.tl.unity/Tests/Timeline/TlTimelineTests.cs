@@ -119,6 +119,19 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void TheTimelineKindsFitTlsLimitAndKeepEveryPackKind()
+        {
+            var registry = TimelineKindSets.Registry;
+            var timelineKinds = TlTimelinePacker.Catalog.Names;
+            Assert.LessOrEqual(timelineKinds.Count, 64, "Tl allows 64 kinds");
+            for (var k = 0; k < registry.Count; k++)
+                if (registry.SourceOf(k).Contains(".Pack."))
+                    CollectionAssert.Contains(timelineKinds, registry[k].Name, "a pack kind is always a timeline kind");
+            if (registry.Count <= 64)
+                Assert.AreEqual(registry.Count, timelineKinds.Count, "while every kind fits, the test fixtures' kinds are timeline kinds too");
+        }
+
+        [Test]
         public void EachAutoKindAddsOnlyTheColumnsItsOwnApplyWrites()
         {
             var registry = TimelineKindSets.Registry;
@@ -1513,6 +1526,8 @@ namespace Tl.Unity.Tracks.Tests
 
             public Baked(params GameObject[] roots)
             {
+                if (TlTimelinePacker.Catalog.Names.Count < TimelineKindSets.Registry.Count)
+                    Assert.Ignore("This project has more kinds than Tl allows, so the test fixtures' kinds are left out of the timeline kinds (IAFahim/tl.unity#75). This test runs in tl.unity's own project.");
                 var hybrid = typeof(Baker<>).Assembly;
                 var utility = hybrid.GetType("Unity.Entities.BakingUtility", true);
                 var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic), "AssignName");
