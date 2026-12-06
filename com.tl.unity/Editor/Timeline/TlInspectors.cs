@@ -68,7 +68,11 @@ namespace Tl.Unity.Editor
                         EditorUtility.SetDirty(timeline);
                     }
                 }
-                EditorGUILayout.LabelField("Status", TlInspectorModel.Status(timeline), EditorStyles.wordWrappedLabel);
+                var status = TlInspectorModel.Status(timeline);
+                if (TlInspectorModel.EndProblem(TlDirectorTimelines.Settings(timeline)) != null)
+                    EditorGUILayout.HelpBox(status, MessageType.Warning);
+                else
+                    EditorGUILayout.LabelField("Status", status, EditorStyles.wordWrappedLabel);
             }
         }
     }
@@ -105,7 +109,7 @@ namespace Tl.Unity.Editor
             var director = (PlayableDirector)target;
             var also = director.GetComponent<TlAlsoPlays>();
             var plays = TlInspectorModel.Plays(director, also);
-            var hasTl = plays.Exists(t => TlInspectorModel.TlTracks(t) > 0);
+            var hasTl = plays.Exists(TlDirectorTimelines.HasTl);
             var open = SessionState.GetBool(FoldoutKey, true);
             open = EditorGUILayout.Foldout(open, "Tl", true);
             SessionState.SetBool(FoldoutKey, open);
@@ -118,6 +122,7 @@ namespace Tl.Unity.Editor
                 DrawAlsoPlays(director, also);
                 if (hasTl)
                 {
+                    EditorGUILayout.HelpBox("For Tl tracks, set looping on the Timeline asset under Tl > When it ends.", MessageType.Info);
                     var names = string.Join(", ", plays.ConvertAll(t => t.name));
                     EditorGUILayout.LabelField("Plays", names, EditorStyles.wordWrappedLabel);
                 }

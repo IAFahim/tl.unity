@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
@@ -990,6 +991,7 @@ namespace Tl.Unity.Tracks.Tests
                 Assert.IsTrue(panel.SeekTo(100));
                 live.Step(1);
                 Assert.AreEqual(100, panel.State().Tick, "seek lands on the tick");
+                panel.TicksPerSecond = 120;
                 Assert.IsTrue(panel.SeekBy(1f));
                 live.Step(1);
                 Assert.AreEqual(160, panel.State().Tick, "+1 s is 60 ticks");
@@ -1346,6 +1348,162 @@ namespace Tl.Unity.Tracks.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SceneExportIncludesAnIndependentAlsoPlaysTimeline(bool mainPlaysOnAwake)
+        {
+            var ride = Timeline("Ride");
+            Clip(ForceTrack(ride), 0, 2, 4f);
+            var shake = Timeline("Shake");
+            Clip(ForceTrack(shake), 0, 1, 8f);
+            var director = Director("Platform", ride);
+            director.playOnAwake = mainPlaysOnAwake;
+            var alsoPlays = director.gameObject.AddComponent<TlAlsoPlays>();
+            alsoPlays.Timelines.Add(shake);
+            alsoPlays.PlayOnAwake.Add(shake);
+            var directory = Path.Combine(Path.GetTempPath(), "tl-export-also-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var path = TlSceneExport.Export(new[] { director.gameObject }, directory);
+                using var scene = Tl.Gen.Tlb.TlJson.ReadScene(File.ReadAllBytes(path));
+                var starts = scene.RootElement.GetProperty("entities")[0].GetProperty("play").EnumerateArray().Select(play => play.GetProperty("timeline").GetString()).ToArray();
+                CollectionAssert.AreEqual(mainPlaysOnAwake ? new[] { "Ride", "Shake" } : new[] { "Shake" }, starts);
+                Assert.IsTrue(File.Exists(Path.Combine(directory, "Shake.json")));
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                    Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public void MarkerOnlyTimelinesAreValidAndBothExportsAcceptThem()
+        {
+            var timeline = Timeline("Bells");
+            timeline.CreateMarkerTrack();
+            timeline.markerTrack.CreateMarker<TlMarker>(0.5).Data = new AutoKinds_Bell_TlMarkerData { Rings = 3 };
+            Assert.AreEqual("OK. 1 Tl marker.", TlInspectorModel.Status(timeline));
+            var directory = Path.Combine(Path.GetTempPath(), "tl-export-marker-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                CollectionAssert.AreEqual(new[] { "Bells" }, TlExport.ExportJson(new[] { timeline }, directory));
+                var path = Path.Combine(directory, "Bells.tlib");
+                CollectionAssert.AreEqual(new[] { "Bells" }, TlExport.Export(new[] { timeline }, path));
+                using var baked = new Baked(Director("Bell", timeline).gameObject);
+                var packed = baked.World.EntityManager.GetBuffer<TlTimelineSet>(baked.Single<TlTimelineSet>())[0].Blob;
+                var manifest = Tl.Gen.Tlb.LibraryBake.Manifest(new string[0], new string[0], packed.Value.TickRate);
+                var resolver = Tl.Gen.Tlb.BakerAssemblyResolver.FromAssemblies(new[] { typeof(AutoKinds.Bell).Assembly });
+                var json = File.ReadAllText(Path.Combine(directory, "Bells.json"));
+                CollectionAssert.AreEqual(packed.Value.Tlb.ToArray(), Tl.Gen.Tlb.TimelineBaker.BakeJson(json, resolver, manifest: manifest));
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                    Directory.Delete(directory, true);
+            }
+        }
+
+        [TestCase("Push", "edited Push")]
+        [TestCase("tl.project", null)]
+        public void JsonExportLeavesTheFolderUntouchedWhenFilesCollide(string name, string existing)
+        {
+            var first = Timeline("Dash");
+            Clip(ForceTrack(first), 0, 1, 4f);
+            var second = Timeline(name);
+            Clip(ForceTrack(second), 0, 1, 8f);
+            var directory = Path.Combine(Path.GetTempPath(), "tl-export-collision-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var path = Path.Combine(directory, name + ".json");
+                if (existing != null)
+                    File.WriteAllText(path, existing);
+                var error = Assert.Throws<InvalidOperationException>(() => TlExport.ExportJson(new[] { first, second }, directory));
+                StringAssert.Contains(name + ".json", error.Message);
+                CollectionAssert.AreEqual(existing == null ? new string[0] : new[] { path }, Directory.GetFiles(directory));
+                if (existing != null)
+                    Assert.AreEqual(existing, File.ReadAllText(path));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public void JsonExportUsesTheDestinationFoldersCaseRules()
+        {
+            var upper = Timeline("Push");
+            Clip(ForceTrack(upper), 0, 1, 4f);
+            var lower = Timeline("push");
+            Clip(ForceTrack(lower), 0, 1, 8f);
+            var directory = Path.Combine(Path.GetTempPath(), "tl-export-case-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var probe = Path.Combine(directory, "CaseProbe");
+                File.WriteAllText(probe, "");
+                var ignoresCase = File.Exists(Path.Combine(directory, "caseprobe"));
+                File.Delete(probe);
+                if (ignoresCase)
+                {
+                    Assert.Throws<InvalidOperationException>(() => TlExport.ExportJson(new[] { upper, lower }, directory));
+                    Assert.IsEmpty(Directory.GetFileSystemEntries(directory));
+                }
+                else
+                {
+                    CollectionAssert.AreEqual(new[] { "Push", "push" }, TlExport.ExportJson(new[] { upper, lower }, directory));
+                    Assert.AreEqual(3, Directory.GetFiles(directory).Length);
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public void MissingImportFileLeavesProjectParamsUntouched()
+        {
+            var name = "test_" + Guid.NewGuid().ToString("N");
+            var directory = Path.Combine(Path.GetTempPath(), "tl-import-missing-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var project = Path.Combine(directory, "tl.project.json");
+                var json = Tl.Gen.Tlb.TlJson.ExportProject(new[] { "Jump.json" }, new string[0], 60);
+                var document = System.Text.Json.Nodes.JsonNode.Parse(json);
+                document["params"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = "float" });
+                File.WriteAllText(project, document.ToJsonString());
+                var error = Assert.Throws<InvalidOperationException>(() => TlExport.ImportJson(project, "Assets"));
+                Assert.AreEqual("Import stopped. The project lists Jump.json, but that file is missing.", error.Message);
+                Assert.IsFalse(TlProjectSettings.instance.TryParamType(name, out _));
+            }
+            finally
+            {
+                TlProjectSettings.instance.RemoveParam(name);
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public void MissingPlayNextWarnsAndPacksTheSameBytesAsStop()
+        {
+            var timeline = Timeline("Push");
+            Clip(ForceTrack(timeline), 0, 2, 4f);
+            var baker = new TlBaker(null, Entity.Null, new HashSet<ComponentType>(), null);
+            var rate = TlProjectSettings.instance.TicksPerSecond;
+            var catalog = TlTimelinePacker.Catalog;
+            using var stop = TlTimelinePacker.Pack(timeline, rate, catalog, ref baker, timeline, out _);
+            TlInspectorModel.SetSettings(timeline, TlEnd.Next, null, 0);
+            const string warning = "Choose a Timeline in Play next, or change When it ends to Stop.";
+            Assert.AreEqual(warning, TlInspectorModel.Status(timeline));
+            LogAssert.Expect(LogType.Warning, "Push: " + warning);
+            using var next = TlTimelinePacker.Pack(timeline, rate, catalog, ref baker, timeline, out _);
+            CollectionAssert.AreEqual(stop.Value.Tlb.ToArray(), next.Value.Tlb.ToArray());
+        }
+
         [Test]
         public void NamedChannelsExportAsNamesAndBakeToThePackedBytes()
         {
@@ -1468,10 +1626,19 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
-        public void TheProjectSettingDefaultsToSixtyTicksPerSecond()
+        public void UnityAuthoringStaysAtSixtyTicksPerSecond()
         {
             Assert.AreEqual(60, TlProjectSettings.DefaultTicksPerSecond);
-            Assert.AreEqual(60.0, TlTimelines.CreateAsset().editorSettings.frameRate, 1e-9);
+            var timeline = TlTimelines.CreateAsset();
+            _made.Add(timeline);
+            Assert.AreEqual(60.0, timeline.editorSettings.frameRate, 1e-9);
+            var settings = TlProjectSettings.instance;
+            Assert.Throws<ArgumentOutOfRangeException>(() => settings.SetTicksPerSecond(0));
+            Assert.Throws<ArgumentException>(() => settings.SetTicksPerSecond(120));
+            Assert.DoesNotThrow(() => settings.SetTicksPerSecond(60));
+            Assert.AreEqual(60u, settings.TicksPerSecond);
+            Assert.AreEqual(settings.TicksPerSecond, TlBaking.TicksPerSecond);
+            Assert.AreEqual(60, TlBaking.Ticks(1.0));
         }
 
         TimelineAsset Timeline(string name)

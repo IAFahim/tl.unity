@@ -63,7 +63,7 @@ namespace Tl.Unity.Record.Tests
             if (!hasGraphics)
                 LogAssert.Expect(LogType.Warning, new Regex("TlFrameRecorder: no graphics device.*-nographics", RegexOptions.IgnoreCase));
 
-            yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
+            TlFrameRecorder.Start(new TlFrameRecorder.Settings
             {
                 Frames = 120,
                 Every = 2,
@@ -71,6 +71,10 @@ namespace Tl.Unity.Record.Tests
                 Height = 180,
                 OutputFolder = SessionState.GetString(OutAKey, string.Empty)
             });
+            while (EditorApplication.isPlaying && TlFrameRecorder.IsRecording)
+                yield return null;
+            yield return null;
+            Assert.IsTrue(EditorApplication.isPlaying, "recording keeps the Play session it joined running");
 
             yield return new ExitPlayMode();
 
@@ -256,17 +260,8 @@ namespace Tl.Unity.Record.Tests
         [Test]
         public void CaptureFramerateStaysZeroWhenProjectTickRateIsRead()
         {
-            var previous = (int)TlProjectSettings.instance.TicksPerSecond;
-            try
-            {
-                TlProjectSettings.instance.SetTicksPerSecond(30);
-                Assert.AreEqual(30u, TlBaking.TicksPerSecond);
-                Assert.AreEqual(0, Time.captureFramerate);
-            }
-            finally
-            {
-                TlProjectSettings.instance.SetTicksPerSecond(previous);
-            }
+            Assert.AreEqual(60u, TlBaking.TicksPerSecond);
+            Assert.AreEqual(0, Time.captureFramerate);
         }
 
         static void AssertInvalidArgs(string[] args, string expectedFlag)

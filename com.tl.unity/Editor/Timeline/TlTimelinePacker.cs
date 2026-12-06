@@ -155,6 +155,9 @@ namespace Tl.Unity.Editor
             var settings = TlDirectorTimelines.Settings(timeline);
             if (settings != null)
             {
+                var problem = TlInspectorModel.EndProblem(settings);
+                if (problem != null)
+                    Debug.LogWarning(name + ": " + problem, timeline);
                 typed.Loops = settings.End == TlEnd.Loop;
                 typed.Hold = settings.End == TlEnd.Hold;
                 if (settings.End == TlEnd.Next && settings.Next != null)

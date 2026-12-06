@@ -13,10 +13,10 @@ namespace Tl.Unity.Editor
                 label = "Tl",
                 activateHandler = (search, root) =>
                 {
-                    var field = new IntegerField("Ticks per second") { value = (int)TlProjectSettings.instance.TicksPerSecond, tooltip = "How many simulation ticks the game runs per second. Timeline clips are rounded to ticks when they bake." };
-                    field.RegisterValueChangedCallback(change => TlProjectSettings.instance.SetTicksPerSecond(change.newValue));
+                    var field = new IntegerField("Ticks per second") { value = (int)TlProjectSettings.instance.TicksPerSecond, isReadOnly = true };
                     root.Add(new Label("Tl") { style = { unityFontStyleAndWeight = UnityEngine.FontStyle.Bold, fontSize = 19, marginBottom = 8, marginLeft = 9, marginTop = 2 } });
                     root.Add(field);
+                    root.Add(new HelpBox(TlProjectSettings.TickRateHelp, HelpBoxMessageType.Info));
                     root.Add(new Label("Channel names") { style = { unityFontStyleAndWeight = UnityEngine.FontStyle.Bold, marginTop = 12, marginLeft = 9 } });
                     var problem = new HelpBox(string.Empty, HelpBoxMessageType.Warning) { style = { display = DisplayStyle.None } };
                     root.Add(problem);

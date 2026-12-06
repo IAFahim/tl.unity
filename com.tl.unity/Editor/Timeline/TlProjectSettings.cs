@@ -18,8 +18,8 @@ namespace Tl.Unity.Editor
     {
         public const int DefaultTicksPerSecond = 60;
         public const int ChannelCount = 15;
+        internal const string TickRateHelp = "Unity playback uses the ECS fixed-step rate. Tl exports use this same rate. Keep the ECS fixed step at 60 ticks per second.";
 
-        [SerializeField] int _ticksPerSecond = DefaultTicksPerSecond;
         [SerializeField] string[] _channelNames = new string[0];
         [SerializeField] TlParamSetting[] _params = new TlParamSetting[0];
 
@@ -74,12 +74,20 @@ namespace Tl.Unity.Editor
                 error = "There is already a param called " + name + ".";
                 return false;
             }
-            Undo.RecordObject(this, "Add param " + name);
-            var grown = new List<TlParamSetting>(Params) { new TlParamSetting { Name = name, Type = type } };
+            AddParams(new[] { new TlParamSetting { Name = name, Type = type } }, "Add param " + name);
+            return true;
+        }
+
+        internal void AddParams(IReadOnlyList<TlParamSetting> added, string undo)
+        {
+            if (added.Count == 0)
+                return;
+            Undo.RegisterCompleteObjectUndo(this, undo);
+            var grown = new List<TlParamSetting>(Params);
+            grown.AddRange(added);
             grown.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             _params = grown.ToArray();
             Save(true);
-            return true;
         }
 
         public void SetParamType(string name, global::Tl.ParamType type)
@@ -106,15 +114,14 @@ namespace Tl.Unity.Editor
             Save(true);
         }
 
-        public uint TicksPerSecond => (uint)(_ticksPerSecond > 0 ? _ticksPerSecond : DefaultTicksPerSecond);
+        public uint TicksPerSecond => DefaultTicksPerSecond;
 
         public void SetTicksPerSecond(int value)
         {
-            var clamped = Mathf.Clamp(value, 1, 1000);
-            if (clamped == _ticksPerSecond)
-                return;
-            _ticksPerSecond = clamped;
-            Save(true);
+            if (value < 1 || value > 1000)
+                throw new ArgumentOutOfRangeException(nameof(value), "Enter a tick rate from 1 to 1,000.");
+            if (value != DefaultTicksPerSecond)
+                throw new ArgumentException(TickRateHelp, nameof(value));
         }
 
         public string ChannelName(int channel)

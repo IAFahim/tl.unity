@@ -14,6 +14,8 @@ namespace Tl.Unity.Editor
 #endif
     public static class TlExport
     {
+        internal const string ProjectFile = "tl.project.json";
+
         [MenuItem("Tl/Export Library")]
         static void ExportSelected()
         {
@@ -42,35 +44,168 @@ namespace Tl.Unity.Editor
             var directory = EditorUtility.SaveFolderPanel("Export JSON", "", "");
             if (string.IsNullOrEmpty(directory))
                 return;
-            var names = ExportJson(timelines, directory);
-            Debug.Log("Tl exported " + names.Count + " timelines and tl.project.json to " + directory + ": " + string.Join(", ", names));
+            try
+            {
+                var files = PrepareJson(timelines, out var names, out _, out _);
+                if (WriteJson(directory, files, "Export JSON"))
+                    Debug.Log("Tl exported " + names.Count + " timelines and tl.project.json to " + directory + ": " + string.Join(", ", names));
+            }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("Export JSON", error.Message, "OK");
+            }
         }
 
         public static List<string> ExportJson(IReadOnlyList<TimelineAsset> timelines, string directory)
         {
-            var rate = TlProjectSettings.instance.TicksPerSecond;
+            var files = PrepareJson(timelines, out var names, out _, out _);
+            WriteJson(directory, files);
+            return names;
+        }
+
+        internal static List<(string name, string json)> PrepareJson(IEnumerable<TimelineAsset> timelines, out List<string> names, out string[] channelNames, out uint rate)
+        {
+            rate = TlProjectSettings.instance.TicksPerSecond;
             var baker = new TlBaker(null, Entity.Null, new HashSet<ComponentType>(), null);
-            var names = new List<string>();
+            names = new List<string>();
+            var files = new List<(string name, string json)>();
             var chained = new SortedSet<string>(StringComparer.Ordinal);
             var channels = 0;
-            Directory.CreateDirectory(directory);
-            foreach (var timeline in TlInspectorModel.Closure(timelines))
+            foreach (var timeline in TlDirectorTimelines.Closure(timelines))
             {
-                if (TlInspectorModel.TlTracks(timeline) == 0)
+                if (!TlDirectorTimelines.HasTl(timeline))
                     continue;
                 if (names.Contains(timeline.name))
                     throw new InvalidOperationException("Tl: two timelines are named " + timeline.name + "; rename one before exporting.");
-                File.WriteAllText(Path.Combine(directory, timeline.name + ".json"), TlTimelinePacker.Json(timeline, rate, ref baker, out var count, chained));
+                files.Add((FileName(timeline.name, ".json"), TlTimelinePacker.Json(timeline, rate, ref baker, out var count, chained)));
                 channels = Math.Max(channels, count);
                 names.Add(timeline.name);
             }
             if (names.Count == 0)
                 throw new InvalidOperationException("Tl: nothing to export.");
-            var files = names.OrderBy(n => n, StringComparer.Ordinal).Select(n => n + ".json").ToList();
-            var project = Tl.Gen.Tlb.TlJson.ExportProject(files, Enumerable.Range(1, channels).Select(c => TlProjectSettings.instance.ChannelName(c)).ToList(), rate);
-            File.WriteAllText(Path.Combine(directory, "tl.project.json"), WithParams(project, chained));
+            var projectFiles = files.Select(file => file.name).OrderBy(name => name, StringComparer.Ordinal).ToList();
+            channelNames = Enumerable.Range(1, channels).Select(c => TlProjectSettings.instance.ChannelName(c)).ToArray();
+            var project = Tl.Gen.Tlb.TlJson.ExportProject(projectFiles, channelNames, rate);
+            files.Add((ProjectFile, WithParams(project, chained)));
             WarnUnchained(chained);
-            return names;
+            return files;
+        }
+
+        internal static bool WriteJson(string directory, List<(string name, string json)> files, string dialogTitle = null)
+        {
+            directory = Path.GetFullPath(directory);
+            Directory.CreateDirectory(directory);
+            var paths = new HashSet<string>(FileNameComparer(directory));
+            var changes = new List<(string path, byte[] bytes, byte[] previous)>();
+            foreach (var (name, json) in files)
+            {
+                var path = Path.Combine(directory, name);
+                if (!paths.Add(path))
+                    throw new InvalidOperationException("Tl: more than one export would write " + name + ". Rename a Timeline before exporting.");
+                var existing = ExistingAttributes(path);
+                if ((existing.GetValueOrDefault() & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new InvalidOperationException("Tl: " + name + " is a folder or a link. Choose another folder.");
+                var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                var previous = existing.HasValue ? File.ReadAllBytes(path) : null;
+                if (previous == null || !previous.SequenceEqual(bytes))
+                    changes.Add((path, bytes, previous));
+            }
+            var replacements = changes.Where(change => change.previous != null).Select(change => Path.GetFileName(change.path)).ToArray();
+            if (replacements.Length != 0)
+            {
+                var message = "This folder already contains " + string.Join(", ", replacements) + ". Choose another folder or confirm replacement.";
+                if (dialogTitle == null)
+                    throw new InvalidOperationException(message);
+                if (!EditorUtility.DisplayDialog(dialogTitle, message, "Replace", "Cancel"))
+                    return false;
+            }
+            if (changes.Count > 0)
+                PublishJson(directory, changes);
+            return true;
+        }
+
+        static void PublishJson(string directory, List<(string path, byte[] bytes, byte[] previous)> changes)
+        {
+            var scratch = Path.Combine(directory, ".tl-export-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch);
+            var staged = changes.Select((change, i) => (file: Path.Combine(scratch, i + ".json"), backup: Path.Combine(scratch, i + ".backup"))).ToArray();
+            var published = 0;
+            var keepBackups = false;
+            try
+            {
+                for (var i = 0; i < changes.Count; i++)
+                    File.WriteAllBytes(staged[i].file, changes[i].bytes);
+                for (; published < changes.Count; published++)
+                {
+                    var (path, _, previous) = changes[published];
+                    var (file, backup) = staged[published];
+                    if (previous == null)
+                    {
+                        File.Move(file, path);
+                        continue;
+                    }
+                    var attributes = ExistingAttributes(path);
+                    if (!attributes.HasValue || (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || !File.ReadAllBytes(path).SequenceEqual(previous))
+                        throw new IOException(Path.GetFileName(path) + " changed during export. Export again to confirm the replacement.");
+                    File.Replace(file, path, backup);
+                }
+            }
+            catch (Exception error)
+            {
+                try
+                {
+                    for (var i = Math.Min(published, changes.Count - 1); i >= 0; i--)
+                        if (File.Exists(staged[i].backup))
+                        {
+                            if (File.Exists(changes[i].path))
+                                File.Replace(staged[i].backup, changes[i].path, null);
+                            else
+                                File.Move(staged[i].backup, changes[i].path);
+                        }
+                        else if (i < published && changes[i].previous == null)
+                            File.Delete(changes[i].path);
+                }
+                catch (Exception rollbackError)
+                {
+                    keepBackups = true;
+                    throw new IOException("Tl could not restore the export folder. Check the backups in " + scratch + ".", new AggregateException(error, rollbackError));
+                }
+                throw;
+            }
+            finally
+            {
+                if (!keepBackups)
+                    Directory.Delete(scratch, recursive: true);
+            }
+        }
+
+        static StringComparer FileNameComparer(string directory)
+        {
+            var name = ".tl-case-" + Guid.NewGuid().ToString("N");
+            var path = Path.Combine(directory, name);
+            using (new FileStream(path, FileMode.CreateNew, FileAccess.Write)) { }
+            try
+            {
+                return File.Exists(Path.Combine(directory, name.ToUpperInvariant())) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        static FileAttributes? ExistingAttributes(string path)
+        {
+            try { return File.GetAttributes(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
+
+        static string FileName(string name, string extension)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.IndexOfAny(new[] { '/', '\\', '*', '?' }) >= 0)
+                throw new InvalidOperationException("Tl: '" + name + "' cannot be used as a file name. Rename the Timeline first.");
+            return name + extension;
         }
 
         public static Func<string, string> ParamSource;
@@ -224,9 +359,15 @@ namespace Tl.Unity.Editor
                 return;
             }
             var relative = ("Assets" + full.Substring(assets.Length)).Replace('\\', '/');
-            var timelines = ImportJson(path, relative);
-            AssetDatabase.SaveAssets();
-            Debug.Log("Tl imported " + timelines.Count + " timelines into " + relative + ": " + string.Join(", ", timelines.Select(t => t.name)));
+            try
+            {
+                var timelines = ImportJson(path, relative);
+                Debug.Log("Tl imported " + timelines.Count + " timelines into " + relative + ": " + string.Join(", ", timelines.Select(t => t.name)));
+            }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("Import", error.Message, "OK");
+            }
         }
 
         public static List<TimelineAsset> ImportJson(string projectPath, string folder = null)
@@ -248,16 +389,6 @@ namespace Tl.Unity.Editor
             }
             if (rate != TlProjectSettings.instance.TicksPerSecond)
                 Debug.LogWarning("Tl: " + projectPath + " runs at " + rate + " ticks per second and this project at " + TlProjectSettings.instance.TicksPerSecond + ". The timelines keep their times in seconds and export at this project's rate.");
-            foreach (var (name, type) in declared)
-            {
-                if (!TlProjectSettings.instance.TryParamType(name, out var have))
-                {
-                    if (!TlProjectSettings.instance.TryAddParam(name, type, out var problem))
-                        throw new InvalidOperationException("Tl: " + projectPath + " declares the param '" + name + "': " + problem);
-                }
-                else if (have != type)
-                    Debug.LogWarning("Tl: " + projectPath + " declares the param '" + name + "' as " + TypeName(type) + ", and Project Settings > Tl has it as " + TypeName(have) + ". The project setting is kept.");
-            }
             var sources = new List<(string name, string file, string json)>();
             var chainsOf = new Dictionary<string, List<(int track, uint start, string field, string param)>>();
             foreach (var file in Files(directory, patterns))
@@ -289,22 +420,95 @@ namespace Tl.Unity.Editor
                     throw new InvalidOperationException("Tl: " + source.file + ": " + error.Message, error);
                 }
             }
-            if (folder != null)
-                foreach (var source in sources)
-                    if (File.Exists(folder + "/" + source.name + ".playable"))
-                        throw new InvalidOperationException("Tl: " + folder + "/" + source.name + ".playable already exists. Import into a folder without these timelines.");
+            var paths = folder == null ? null : ImportPaths(folder, sources.Select(source => source.name));
+            var added = ImportParams(projectPath, declared);
             var made = new List<TimelineAsset>();
-            foreach (var source in sources)
+            var created = new List<string>();
+            const string undo = "Import Tl Timelines";
+            Undo.IncrementCurrentGroup();
+            var group = Undo.GetCurrentGroup();
+            try
             {
-                var timeline = TlTimelines.CreateAsset();
-                timeline.name = source.name;
-                if (folder != null)
-                    AssetDatabase.CreateAsset(timeline, folder + "/" + source.name + ".playable");
-                made.Add(timeline);
+                for (var i = 0; i < sources.Count; i++)
+                {
+                    var timeline = TlTimelines.CreateAsset();
+                    timeline.name = sources[i].name;
+                    made.Add(timeline);
+                    if (paths == null)
+                        continue;
+                    CheckImportPath(paths[i]);
+                    AssetDatabase.CreateAsset(timeline, paths[i]);
+                    if (!AssetDatabase.Contains(timeline))
+                        throw new InvalidOperationException("Import stopped. Unity could not create " + paths[i] + ".");
+                    created.Add(paths[i]);
+                    Undo.RegisterCreatedObjectUndo(timeline, undo);
+                    Undo.RegisterCompleteObjectUndo(timeline, undo);
+                }
+                for (var i = 0; i < made.Count; i++)
+                    Build(made[i], typed[i], made, channels, rate, clips, markers, chainsOf[sources[i].name]);
+                if (paths != null)
+                    foreach (var timeline in made)
+                        AssetDatabase.SaveAssetIfDirty(timeline);
+                TlProjectSettings.instance.AddParams(added, undo);
+                Undo.SetCurrentGroupName(undo);
+                Undo.CollapseUndoOperations(group);
+                return made;
             }
-            for (var i = 0; i < made.Count; i++)
-                Build(made[i], typed[i], made, channels, rate, clips, markers, chainsOf[sources[i].name]);
-            return made;
+            catch
+            {
+                Undo.RevertAllDownToGroup(group);
+                foreach (var path in created)
+                    if (File.Exists(path))
+                        AssetDatabase.DeleteAsset(path);
+                foreach (var timeline in made)
+                    if (timeline != null && !AssetDatabase.Contains(timeline))
+                        UnityEngine.Object.DestroyImmediate(timeline);
+                throw;
+            }
+        }
+
+        static string[] ImportPaths(string folder, IEnumerable<string> names)
+        {
+            var assets = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if ((full != assets && !full.StartsWith(assets + Path.DirectorySeparatorChar, StringComparison.Ordinal)) || !AssetDatabase.IsValidFolder(folder))
+                throw new InvalidOperationException("Choose a folder inside this project's Assets folder.");
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return names.Select(name =>
+            {
+                var path = folder + "/" + FileName(name, ".playable");
+                if (!paths.Add(path))
+                    throw new InvalidOperationException("Import stopped. More than one Timeline would be saved as " + path + ".");
+                CheckImportPath(path);
+                return path;
+            }).ToArray();
+        }
+
+        static void CheckImportPath(string path)
+        {
+            if (ExistingAttributes(path).HasValue || AssetDatabase.LoadMainAssetAtPath(path) != null)
+                throw new InvalidOperationException("Import stopped. " + path + " already exists. Import into a folder without these timelines.");
+        }
+
+        static List<TlParamSetting> ImportParams(string projectPath, List<(string name, global::Tl.ParamType type)> declared)
+        {
+            var added = new List<TlParamSetting>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var settings = TlProjectSettings.instance;
+            foreach (var (declaredName, type) in declared)
+            {
+                var name = declaredName.Trim();
+                var problem = TlProjectSettings.ParamNameProblem(name);
+                if (problem != null)
+                    throw new InvalidOperationException("Tl: " + projectPath + " declares the param '" + declaredName + "': " + problem);
+                if (!seen.Add(name))
+                    throw new InvalidOperationException("Tl: " + projectPath + " declares the param '" + name + "' more than once.");
+                if (!settings.TryParamType(name, out var have))
+                    added.Add(new TlParamSetting { Name = name, Type = type });
+                else if (have != type)
+                    Debug.LogWarning("Tl: " + projectPath + " declares the param '" + name + "' as " + TypeName(type) + ", and Project Settings > Tl has it as " + TypeName(have) + ". The project setting is kept.");
+            }
+            return added;
         }
 
         static void Build(TimelineAsset timeline, Tl.Gen.Tlb.TypedTimeline typed, List<TimelineAsset> made, List<string> channels, uint rate, Dictionary<Type, Type> clips, Dictionary<Type, Type> markers, List<(int track, uint start, string field, string param)> chains)
@@ -452,7 +656,7 @@ namespace Tl.Unity.Editor
                 foreach (var file in found.Select(f => Path.GetFullPath(f)))
                 {
                     if (!File.Exists(file))
-                        throw new InvalidOperationException("Tl: the project names " + pattern + ", which does not exist.");
+                        throw new InvalidOperationException("Import stopped. The project lists " + pattern + ", but that file is missing.");
                     if (!files.Contains(file))
                         files.Add(file);
                 }
@@ -476,8 +680,8 @@ namespace Tl.Unity.Editor
             var blobs = new List<BlobAssetReference<TlTimelineBlob>>();
             try
             {
-                foreach (var timeline in TlInspectorModel.Closure(timelines))
-                    if (TlInspectorModel.TlTracks(timeline) > 0)
+                foreach (var timeline in TlDirectorTimelines.Closure(timelines))
+                    if (TlDirectorTimelines.HasTl(timeline))
                         blobs.Add(TlTimelinePacker.Pack(timeline, rate, catalog, ref baker, timeline, out _));
                 using var library = new TlLibrary();
                 var errors = new List<string>();

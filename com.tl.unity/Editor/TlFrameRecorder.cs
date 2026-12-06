@@ -105,18 +105,23 @@ namespace Tl.Unity.Editor
         [MenuItem("Tools/Tl/Record Frames")]
         static void RecordOpenSceneFromMenu()
         {
-            Start(new Settings());
+            Start(new Settings(), confirmReplacement: true);
         }
 
         [MenuItem("Tools/Tl/Record Frames", true)]
         static bool CanRecordFromMenu() => !IsRecording;
 
-        public static void Start(Settings settings = null)
+        public static void Start(Settings settings = null) => Start(settings, confirmReplacement: false);
+
+        static void Start(Settings settings, bool confirmReplacement)
         {
             if (IsRecording)
                 throw new InvalidOperationException("TlFrameRecorder is already recording.");
 
             var request = BuildRequest(settings ?? new Settings(), exitEditor: false, out var sceneToOpen, out var liveCamera);
+            if (confirmReplacement && Directory.Exists(request.OutputFolder) && Directory.GetFiles(request.OutputFolder).Length > 0 &&
+                !EditorUtility.DisplayDialog("Record Frames", "Replace all files in " + request.OutputFolder + " with the new recording?", "Replace", "Cancel"))
+                return;
             ClearSessionMarkers();
             s_LiveCamera = liveCamera;
 
@@ -124,7 +129,7 @@ namespace Tl.Unity.Editor
             {
                 if (!string.IsNullOrEmpty(sceneToOpen) && !string.Equals(SceneManager.GetActiveScene().path, sceneToOpen, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Cannot open a different scene while Play mode is already running: " + sceneToOpen);
-                BeginInPlayMode(request, liveCamera, exitPlayModeWhenDone: true);
+                BeginInPlayMode(request, liveCamera, exitPlayModeWhenDone: false);
                 return;
             }
 

@@ -959,7 +959,7 @@ Rules: it must live in the **same assembly as the clip**, and it must be unmanag
 
 ### 9.5 Seconds and ticks
 
-Designers think in seconds, Tl runs in ticks (default 60 per second, Project Settings > **Tl**). In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate.
+Designers think in seconds. Tl authoring and exports use 60 ticks per second, shown in **Project Settings > Tl**. Keep the ECS fixed step at 60 Hz. In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate.
 
 ### 9.6 Prefabs and many entities
 
