@@ -117,7 +117,7 @@ namespace KindGame
 
             public void Register(KindRegistry registry)
             {
-                registry.Add(new KindDescriptor(_name, typeof(DamageEntry), typeof(DamageActive), typeof(DamageEnabled), 4, 12, string.Empty, null));
+                registry.Add(new KindDescriptor(_name, typeof(DamageEntry), typeof(DamageActive), typeof(DamageEnabled), 4, 16, string.Empty, null, 12));
             }
         }
 

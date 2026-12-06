@@ -756,7 +756,7 @@ namespace Tl.Gen.Unity
             W(writer, "var dst = dstBase + (long)at * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
             W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[j].Timeline, Slot = items[j].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "sides.Set(len + at, (global::Tl.KindEntry*)dst, items[j].Provenance);");
+            W(writer, "sides.Set(len + at, (global::Tl.KindEntry*)dst, " + info.FiringOffset + ", items[j].Provenance);");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "at++;");
             W(writer, "}");
@@ -805,7 +805,7 @@ namespace Tl.Gen.Unity
             W(writer, "var dst = dstBase + (long)p * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
             W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[i].Timeline, Slot = items[i].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "sides.Set(len + p, (global::Tl.KindEntry*)dst, items[i].Provenance);");
+            W(writer, "sides.Set(len + p, (global::Tl.KindEntry*)dst, " + info.FiringOffset + ", items[i].Provenance);");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "}");
             W(writer, "if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);");
@@ -1219,10 +1219,11 @@ namespace Tl.Gen.Unity
             W(writer, "var __clock = __clocks == null ? (ushort)0 : __clocks[__row];");
         }
 
-        static void EmitBatchFilter(StringBuilder writer, string sampled)
+        static void EmitBatchFilter(StringBuilder writer, string sampled, string firingAt = "0")
         {
             W(writer, "if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }");
-            W(writer, "else if (__batch.Substep != (" + sampled + " && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;");
+            if (sampled == "false") W(writer, "else if (__batch.Substep != 0) continue;");
+            else W(writer, "else if (__batch.Substep != (" + sampled + " ? __side.Read(__j, __en, " + firingAt + ").Substep : 0)) continue;");
         }
 
         static void EmitEntryWalk(StringBuilder writer, Shape shape, SystemAssignment assignment, int assignmentIndex, KindDecl kind, List<(int consumer, FeederDecl feeder)> feeders, string strideVar, string tail)
@@ -1231,14 +1232,15 @@ namespace Tl.Gen.Unity
             W(writer, "for (var __j = 0; __j < __len; __j++)");
             W(writer, "{");
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * " + strideVar + ");");
-            EmitBatchFilter(writer, "__sampled");
+            var firingAt = kind.Group.Length == 0 ? strideVar + " - 4" : "8";
+            EmitBatchFilter(writer, "__sampled", firingAt);
             W(writer, value + " __v = default;");
             W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)");
             W(writer, "__v = *(" + value + "*)((byte*)__en + " + (kind.Group.Length == 0 ? 8 : 12) + ");");
             W(writer, "else if (__en->Owner != 0) continue;");
             W(writer, "else");
             W(writer, "{");
-            W(writer, "var __prov = __side.Read(__j);");
+            W(writer, "var __prov = __side.Read(__j, __en, " + firingAt + ");");
             W(writer, "var __tl = Index.Timelines + (__en->Timeline - 1);");
             W(writer, "var __tick = __prov.Tick;");
             W(writer, "var __backward = __prov.Direction < 0;");

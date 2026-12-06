@@ -95,7 +95,7 @@ namespace Tl.Gen.Unity
                         Location.None, kind.Name, kind.ValueTypeName));
                     continue;
                 }
-                var entryBytes = (kind.Group.Length == 0 ? 8 : 12) + UnityLayout.Round(valueBytes, 4);
+                var entryBytes = 12 + UnityLayout.Round(valueBytes, 4);
                 infos.Add(new UnityKindInfo(kind,valueBytes, entryBytes, Capacity(compilation, kind, entryBytes, inline), (UnityKindEmitter.NamespaceOf(kind.TypeName) is { Length: > 0 } space ? space : "TlUnityGenerated"), UnityKindEmitter.Signature(assignments, kind), ColumnsOf(assignments, models, kind)));
             }
             return infos;
@@ -115,7 +115,7 @@ namespace Tl.Gen.Unity
             }
             if (kind.Precombined || kind.PrecombinedPulses)
                 return "0";
-            var computed = InlineBudgetBytes / entryBytes;
+            var computed = InlineBudgetBytes / (kind.Group.Length == 0 ? entryBytes - 4 : entryBytes);
             return (computed < 1 ? 1 : computed).ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
     }

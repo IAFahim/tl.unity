@@ -39,7 +39,7 @@ public unsafe struct KindScore
     public static bool Listed(PlaybackFlags f) => (f & (StartPending | Ended | Stopping)) == 0 && (f & (ReenterPending | Began)) != ReenterPending;
 
     public static bool Synthetic(PlaybackFlags f, int tick, LibraryStep* step, bool backward)
-        => (f & Began) != 0 && ((f & ReenterPending) != 0 || tick != (backward ? step->WindowEnd - 1 : step->WindowStart));
+        => (f & (Began | Stopping)) == Began && ((f & ReenterPending) != 0 || tick != (backward ? step->WindowEnd - 1 : step->WindowStart));
 
     public static KindScore Build<TSteps>(in KindTables t, ref TSteps steps) where TSteps : struct, IKindSteps
     {

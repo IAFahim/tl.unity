@@ -619,7 +619,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __dst = __data + (long)(__at + __p) * sizeof(" + entry + ");");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(__dst, sizeof(" + entry + "));");
             W(writer, "*(global::Tl.KindEntry*)__dst = new global::Tl.KindEntry { Timeline = __s[__i].Timeline, Slot = (byte)__i, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "__side.Set(__at + __p, (global::Tl.KindEntry*)__dst, Index.PulseProvenance((int)__c - 1, __s[__i].Timeline));");
+            W(writer, "global::Tl.Unity.KindEntrySides.SetFiring((global::Tl.KindEntry*)__dst, " + kind.Info.FiringOffset + ", Index.PulseProvenance((int)__c - 1, __s[__i].Timeline));");
             W(writer, "*(" + kind.Decl.ValueTypeName + "*)(__dst + 8) = ((" + kind.Decl.ValueTypeName + "*)Values" + g + ")[__st[0] + __p];");
             W(writer, "}");
             W(writer, "__at += __cnt;");
@@ -665,7 +665,7 @@ namespace Tl.Gen.Unity
             W(writer, "else");
             W(writer, "{");
             W(writer, "if (__en->Owner != 0) continue;");
-            W(writer, "var __prov = __side.Read(__j);");
+            W(writer, "var __prov = __side.Read(__j, __en, Index.FiringOffset(Kid" + g + "));");
             W(writer, "var __def = Index.StepInWindow(__en->Timeline, __en->Step, __prov.Tick);");
             W(writer, "if (__def == null || !default(" + evaluator + ").Evaluate(__en->Feeder, __def, Index.Timelines + (__en->Timeline - 1), __prov.Tick, __prov.Direction < 0, out __v)) continue;");
             W(writer, "}");

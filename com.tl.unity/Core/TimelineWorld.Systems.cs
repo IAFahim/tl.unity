@@ -1,4 +1,3 @@
-using System;
 #if NET
 using System.Runtime.Intrinsics.X86;
 #endif
@@ -188,7 +187,7 @@ public sealed partial class TimelineWorld
     [MethodImpl(MethodImplOptions.NoInlining)]
     static unsafe AdvanceResult AdvanceBoundary(PlaybackTable players, int entity, int index, ref Playback slot, LibraryTimeline* timelines, int count, bool forward)
     {
-        if (players.Library!._view.NoNext || !PlaybackRules.NeedsHistory(in slot, timelines, count))
+        if (!PlaybackRules.NeedsHistory(in slot, timelines, count))
             return PlaybackRules.Result(PlaybackRules.Move(ref slot, timelines, count, forward));
         var history = players.HistoryOf(entity, index);
         var result = PlaybackRules.Result(PlaybackRules.Move(ref slot, timelines, count, forward, &history));
@@ -236,16 +235,21 @@ public sealed partial class TimelineWorld
                 var count = players.CountOf(entity);
                 for (var slot = 0; slot < count; slot++)
                 {
+                    ref var playback = ref slots[slot];
                     if (pass == 0)
                     {
-                        if (slots[slot].Timeline > _view.TimelineCount && (slots[slot].Flags & Stopping) == 0)
+                        if (playback.Timeline > _view.TimelineCount && (playback.Flags & Stopping) == 0)
                             throw new ArgumentException($"Playback slot {slot} of entity {entity} names no timeline in the reloaded library.");
+                        continue;
                     }
-                    else
+                    if ((playback.Flags & HasSideState) != 0)
                     {
-                        players.SetHistory(entity, slot, default);
-                        if (!PlaybackRules.Rebind(ref slots[slot], _view.Timelines, _view.TimelineCount)) { players.RemoveSlot(entity, slot); slots = players.SlotsOf(entity); }
+                        players.ClearSlot(entity, slot);
+                        playback.Flags &= ~HasSideState;
                     }
+                    if (PlaybackRules.Rebind(ref playback, _view.Timelines, _view.TimelineCount)) continue;
+                    players.RemoveSlot(entity, slot);
+                    slots = players.SlotsOf(entity);
                 }
             }
         players.Library = this;

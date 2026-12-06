@@ -195,14 +195,14 @@ for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
 if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
-else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
+else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Substep : 0)) continue;
 float __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(float*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
-var __prov = __side.Read(__j);
+var __prov = __side.Read(__j, __en, __stride - 4);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;
@@ -370,14 +370,14 @@ for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
 if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
-else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
+else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Substep : 0)) continue;
 global::KindGame.Speed __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(global::KindGame.Speed*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
-var __prov = __side.Read(__j);
+var __prov = __side.Read(__j, __en, __stride - 4);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;
@@ -470,14 +470,14 @@ for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
 if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
-else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
+else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Substep : 0)) continue;
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
-var __prov = __side.Read(__j);
+var __prov = __side.Read(__j, __en, __stride - 4);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;

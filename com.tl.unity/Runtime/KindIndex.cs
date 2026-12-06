@@ -154,6 +154,7 @@ namespace Tl.Unity
         public global::Tl.LibraryKind* Kind(int kind) => Sec.Kinds + kind;
 
         public int ValueOffset(int kind) => Sec.Kinds[kind].GroupNameLength == 0 ? 8 : 12;
+        public int FiringOffset(int kind) => Sec.Kinds[kind].GroupNameLength == 0 ? EntryStride[kind] - 4 : 8;
 
         public global::Tl.KindProvenance PulseProvenance(int cell, ushort timeline)
             => new global::Tl.KindProvenance((ushort)((cell >> 1) - PulseBase[timeline - 1]), (sbyte)((cell & 1) == 0 ? 1 : -1), 0);
@@ -294,7 +295,8 @@ namespace Tl.Unity
             if (row.ValueBytes != (uint)descriptor.ValueBytes)
                 throw new InvalidOperationException("Kind '" + name + "' is " + descriptor.ValueBytes + " bytes in code but " + row.ValueBytes + " in the loaded library; the timelines were baked for other code, let the SubScene rebake after the compile.");
             var size = UnsafeUtility.SizeOf(descriptor.Entry);
-            if (size != descriptor.EntryBytes || descriptor.EntryBytes < row.EntryBytes || descriptor.EntryBytes != ValueOffset(kind) + ((descriptor.ValueBytes + 3) & ~3))
+            if (size != descriptor.EntryBytes || descriptor.EntryBytes < row.EntryBytes || descriptor.EntryBytes != 12 + ((descriptor.ValueBytes + 3) & ~3) ||
+                descriptor.FiringOffset != (row.GroupNameLength == 0 ? size - 4 : 8))
                 throw new InvalidOperationException("Kind '" + name + "' entry is " + size + " bytes in code but " + row.EntryBytes + " in the loaded library; the timelines were baked for other code, let the SubScene rebake after the compile.");
             EntryStride[kind] = descriptor.EntryBytes;
             var code = new Dictionary<string, ushort>(StringComparer.Ordinal);

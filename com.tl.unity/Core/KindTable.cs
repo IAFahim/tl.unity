@@ -165,10 +165,11 @@ public unsafe struct KindTable
     public void SetProvenance(int row, int index, KindProvenance value)
     {
         var entry = At(row, index);
-        if (value.Batch != 0 && (entry->Flags & KindEntryFlags.Deferred) == 0)
+        var deferred = value.Batch != 0;
+        if (deferred != ((entry->Flags & KindEntryFlags.Deferred) != 0))
         {
-            entry->Flags |= KindEntryFlags.Deferred;
-            Deferred[row]++;
+            entry->Flags ^= KindEntryFlags.Deferred;
+            Deferred[row] = (ushort)(Deferred[row] + (deferred ? 1 : -1));
         }
         entry->Flags |= HasProvenance;
         WriteProvenance(row, index, value);

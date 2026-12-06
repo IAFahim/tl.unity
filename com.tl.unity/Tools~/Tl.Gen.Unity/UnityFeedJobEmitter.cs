@@ -222,7 +222,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);");
             W(writer, "if (__en->Timeline == 0 || __en->Owner != __owner || (__en->Flags & global::Tl.KindEntryFlags.Span) != 0) continue;");
             W(writer, "var __tl = Index.Timelines + (__en->Timeline - 1);");
-            W(writer, "var __prov = __side.Read(__j);");
+            W(writer, "var __prov = __side.Read(__j, __en, Index.FiringOffset(__kid));");
             W(writer, "var __tick = __prov.Tick; var __backward = __prov.Direction < 0;");
             W(writer, "var __kflags = (__backward ? global::Tl.FrameFlags.Reverse : global::Tl.FrameFlags.None)");
             W(writer, "| ((__en->Flags & global::Tl.KindEntryFlags.Synthetic) != 0 ? global::Tl.FrameFlags.Synthetic : global::Tl.FrameFlags.None)");
@@ -248,7 +248,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __add = (global::Tl.KindEntry*)((byte*)__buf.GetUnsafePtr() + (long)__at * __stride);");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(__add, __stride);");
             W(writer, "*__add = new global::Tl.KindEntry { Timeline = __pb->Timeline, Step = __sp->Window, Slot = (byte)(__sample ? __cross[__q].Slot : __i), Feeder = (byte)__r, Owner = __owner, Flags = global::Tl.KindEntryFlags.Span | global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "if (__sample) __side.Set(__at, __add, new global::Tl.KindProvenance(0, 0, __cross[__q].Substep));");
+            W(writer, "if (__sample) global::Tl.Unity.KindEntrySides.SetFiring(__add, Index.FiringOffset(__kid), new global::Tl.KindProvenance(0, 0, __cross[__q].Substep));");
             W(writer, "*(" + value + "*)((byte*)__add + Index.ValueOffset(__kid)) = __v;");
             W(writer, "}");
             W(writer, "}");

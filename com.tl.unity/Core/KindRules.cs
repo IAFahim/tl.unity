@@ -84,6 +84,7 @@ public unsafe struct KindTables
     internal KindTable** Tables;
     internal ulong* EntryPulse;
     public ulong FastPulseMask;
+    internal bool HasPulseLookup => PulseBase != null && PulseBits != null && PulseMasks != null;
 
     [MethodImpl(Inline)]
     public bool Reaches(ushort timeline, ulong reach) => KindCount == 0 || (Closure[timeline - 1] & ~reach) == 0;
@@ -132,7 +133,11 @@ public static unsafe class KindRules
     {
         if (s.Timeline == 0) return false;
         rows.Purge(row, (byte)slot);
-        if ((s.Flags & HasSideState) != 0) rows.SetHistory(row, slot, default);
+        if ((s.Flags & HasSideState) != 0)
+        {
+            rows.ClearSlot(row, slot);
+            s.Flags &= ~HasSideState;
+        }
         return PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount);
     }
 
@@ -180,7 +185,7 @@ public static unsafe class KindRules
                 var tick = s->Tick + dir;
                 if ((uint)tick >= tl->Duration)
                 {
-                    if ((flags & HasSideState) != 0 || tl->Loop == 0) goto slow;
+                    if ((flags & HasSideState) != 0 || tl->Loop == 0 || dir > 0 && HasZeroPulse(in t, id)) goto slow;
                     tick = tick < 0 ? (int)tl->Duration - 1 : 0;
                 }
                 if (fastMask != 0 && tick == 0 && dir < 0 && (flags & HasSideState) != 0)
@@ -287,7 +292,9 @@ public static unsafe class KindRules
         if ((s->Flags & Paused) != 0) return false;
         if ((s->Flags & Ended) != 0) return false;
         PlaybackMotion motion;
-        if (PlaybackRules.NeedsHistory(in *s, t.Timelines, t.TimelineCount))
+        if (PlaybackRules.NeedsHistory(in *s, t.Timelines, t.TimelineCount) ||
+            dir > 0 && (uint)(s->Timeline - 1) < (uint)t.TimelineCount &&
+            s->Tick + 1u == t.Timelines[s->Timeline - 1].Duration && HasZeroPulse(in t, s->Timeline))
         {
             if (fastMask != 0 && dir < 0 && s->Tick == 0)
                 Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
@@ -335,11 +342,21 @@ public static unsafe class KindRules
     }
 
     [MethodImpl(Inline)]
+    static bool HasZeroPulse(in KindTables t, ushort id)
+    {
+        if (t.HasPulseLookup)
+        {
+            var pb = t.PulseBase[id - 1];
+            return pb >= 0 && (t.PulseBits[pb] & 1) != 0;
+        }
+        var timeline = t.Sec.Timelines + (id - 1);
+        return t.KindCount != 0 && timeline->KindMask != 0 && (t.Sec.EventBitsAt(timeline, 0) & 1) != 0;
+    }
+
+    [MethodImpl(Inline)]
     static void QueueCrossing<TRows, TPulse>(in KindTables t, ref TRows rows, int row, int slot, Playback* s, int dir, byte substep, ulong fastMask, ref ulong hitFast, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
     {
         var id = s->Timeline;
-        var pb = t.PulseBase == null ? 0 : t.PulseBase[id - 1];
-        if (pb < 0) return;
         var tick = s->Tick;
         if (tick == 0 && dir < 0)
         {
@@ -348,9 +365,10 @@ public static unsafe class KindRules
         }
         var d = dir > 0 ? 0 : 1;
         var fired = 0ul;
-        if (t.PulseBase != null)
+        if (t.HasPulseLookup)
         {
-            if ((t.PulseBits[pb + tick] & (1 << d)) == 0) return;
+            var pb = t.PulseBase[id - 1];
+            if (pb < 0 || (t.PulseBits[pb + tick] & (1 << d)) == 0) return;
             var cell = ((pb + tick) << 1) + d;
             var mask = t.PulseMasks[cell];
             for (var bits = pulse.Active ? mask & fastMask : 0ul; bits != 0; bits &= bits - 1)
@@ -385,7 +403,7 @@ public static unsafe class KindRules
 
     static void SaveHistory<TRows>(ref TRows rows, int row, int slot, ref Playback s, in MotionHistory history) where TRows : struct, IKindRows
     {
-        s.Flags = history.Empty ? s.Flags & ~HasSideState : s.Flags | HasSideState;
+        if (!history.Empty) s.Flags |= HasSideState;
         rows.SetHistory(row, slot, history);
     }
 
@@ -475,7 +493,7 @@ public static unsafe class KindRules
         entry->Timeline = timeline;
         entry->Step = (ushort)window;
         entry->Slot = (byte)slot;
-        entry->Flags = flags | HasProvenance;
+        entry->Flags |= flags;
         return true;
     }
 }

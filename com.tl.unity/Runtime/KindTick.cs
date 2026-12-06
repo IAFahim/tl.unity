@@ -163,7 +163,7 @@ namespace Tl.Unity
                             UnsafeUtility.MemClear(dst, stride);
                             *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Slot = hit.Slot, Timeline = hit.Timeline,
                                 Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-                            sides.Set(insertAt + p, (global::Tl.KindEntry*)dst, provenance);
+                            sides.Set(insertAt + p, (global::Tl.KindEntry*)dst, Index.FiringOffset(kind), provenance);
                             UnsafeUtility.MemCpy(dst + Index.ValueOffset(kind), src + (long)p * vbytes, vbytes);
                         }
                         insertAt += cnt;
@@ -918,7 +918,7 @@ namespace Tl.Unity
             var route = Index->Routes[feeder - Index->Sec.Feeders];
             entry->Feeder = (byte)route;
             entry->Owner = (byte)(route >> 8);
-            new KindEntrySides(Provenance[row], feeder->Kind).Set(Buffer(feeder->Kind)->GetBufferLength(row) - 1, entry, provenance);
+            KindEntrySides.SetFiring(entry, Index->FiringOffset(feeder->Kind), provenance);
             return entry;
         }
 
@@ -1020,7 +1020,7 @@ namespace Tl.Unity
                     UnsafeUtility.MemClear(dst, stride);
                     *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = hit.Timeline, Slot = hit.Slot,
                         Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-                    sides.Set(i, (global::Tl.KindEntry*)dst, hit.Provenance);
+                    sides.Set(i, (global::Tl.KindEntry*)dst, Index->FiringOffset(hit.Kind), hit.Provenance);
                     UnsafeUtility.MemCpy(dst + Index->ValueOffset(hit.Kind), values->Data + (long)(first + i) * values->Stride, values->Stride);
                 }
                 if (old == 0) SetActive(row, hit.Kind, true);
@@ -1066,7 +1066,7 @@ namespace Tl.Unity
                     {
                         var row = (word << 6) + (int)global::Unity.Mathematics.math.tzcnt(bits);
                         if (row >= Chunk.Count) break;
-                        SidesOf(row, kind).Defer((byte*)buffer->GetUnsafePtr(row), buffer->GetBufferLength(row), stride);
+                        SidesOf(row, kind).Defer((byte*)buffer->GetUnsafePtr(row), buffer->GetBufferLength(row), stride, Index->FiringOffset(kind));
                     }
             }
         }

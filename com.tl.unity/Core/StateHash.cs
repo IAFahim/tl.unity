@@ -42,7 +42,14 @@ public struct TlStateHash
     public unsafe void SlotWords(Playback* slots, int count)
     {
         Int(count);
-        for (var i = 0; i < count; i++) Bytes((byte*)(slots + i), 8);
+        for (var i = 0; i < count; i++)
+        {
+            var slot = slots[i];
+            slot.Flags &= ~PlaybackFlags.HasSideState;
+            if ((slot.Flags & (PlaybackFlags.Stopping | PlaybackFlags.Began)) == (PlaybackFlags.Stopping | PlaybackFlags.Began))
+                slot.Flags = (slot.Flags & ~PlaybackFlags.Began) | PlaybackFlags.HasSideState;
+            Column(in slot);
+        }
     }
 
     public void History(in MotionHistory history) => history.Hash(ref this);

@@ -733,7 +733,6 @@ public sealed unsafe partial class KindStore : IDisposable
 
     internal void TickPass(bool forward, TlWorkers? workers)
     {
-        Sync();
         var words = _players.PlayingWords;
         ClearSamples();
         var h = _players.Params.Header;
@@ -760,10 +759,15 @@ public sealed unsafe partial class KindStore : IDisposable
         }
         _tickTablePulses = fast;
         _t.FastPulseMask = fast;
-        DenseBegin(forward ? 1 : -1);
-        if (_denseReady && workers?.WorkerCount > 1 && words > 1) Lanes(forward ? 1 : -1, words, workers);
-        else TickRows(forward ? 1 : -1, words);
-        DenseEnd(forward ? 1 : -1);
+        var step = forward ? 1 : -1;
+        DenseBegin(step);
+        if (_denseReady && workers?.WorkerCount > 1 && words > 1) Lanes(step, words, workers);
+        else if (_denseReady) DenseRange(step, 0, words, _pulseHits);
+        else if (_players.RawView.SlotsPerEntity <= 4) TickRows<byte>(step, words);
+        else TickRows<int>(step, words);
+        _players.DenseClock = (ushort)(_players.DenseClock + step);
+        _players.Settled = false;
+        _denseDir = step;
         if (_hasClosed)
         {
             NativeMemory.Clear(_closedEntity, (nuint)words * 8);
@@ -773,9 +777,8 @@ public sealed unsafe partial class KindStore : IDisposable
         MergePulses();
     }
 
-    void TickRows(int stepDir, int words)
+    void TickRows<T>(int step, int words)
     {
-        if (_denseReady) { DenseRange(stepDir, 0, words, _pulseHits); return; }
         var playing = _players.PlayingBits;
         var view = _players.RawView;
         var pulse = default(BufferPulseSink);
@@ -784,8 +787,11 @@ public sealed unsafe partial class KindStore : IDisposable
             {
                 var bit = Tz(bits);
                 var e = (w << 6) | bit;
-                if (!KindRules.TickEntity(in _t, view.RunOf(e), view.CountOf(e), ref _kindRows, e, stepDir, ref pulse))
-                    playing[w] &= ~(1ul << bit);
+                var run = view.RunOf(e);
+                var count = view.CountOf(e);
+                if (typeof(T) == typeof(byte) && count == 1 && ((byte)run->Flags | run->Rate) == 0 && run->Timeline != 0 &&
+                    _pulseBase[run->Timeline - 1] < 0 && PlaybackRules.TryAdvance(ref *run, _tls, _timelineCount, step > 0)) continue;
+                if (!KindRules.TickEntity(in _t, run, count, ref _kindRows, e, step, ref pulse)) playing[w] &= ~(1ul << bit);
             }
     }
 
@@ -849,7 +855,6 @@ public sealed unsafe partial class KindStore : IDisposable
                     if (pass == 1)
                     {
                         if (KindRules.Rebind(in _t, ref _kindRows, e, ref *s, i)) p.SetPlaying(e, true);
-                        else p.ClearSlot(e, i);
                         continue;
                     }
                     if ((s->Flags & PlaybackFlags.Stopping) != 0) continue;

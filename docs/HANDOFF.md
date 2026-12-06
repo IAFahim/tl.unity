@@ -26,7 +26,7 @@ Install for users: Package Manager > Install package from git URL `https://githu
 
 - State hashes: `2316599254021897917`, `11390137040212972464`, `12528489467549969144`.
 - Packs: Force `3970355745865571602`, Stats `12183504288633381751`, Inventory `5645869165897381019`, Motion `14881653450773647005`.
-- Scenes: inventory `17969969950454376524` (1500 steps), inventory-fast `3069556850293667603` (300), inventory-mixed `10054874814300271068` (700), stats `10948018234298879596` (600), crowd `11882596400580472166` (600), hello `13314181889247947877` (150).
+- Scenes: inventory `8717835331757123660` (1500 steps), inventory-fast `7737715785016604435` (300), inventory-mixed `17455204905838973404` (700), stats `10987236305586908780` (600), crowd `11882596400580472166` (600), hello `13314181889247947877` (150).
 - These scene hashes were verified with `tl run`. The Unity samples carry the same pins.
 
 ## Decisions taken

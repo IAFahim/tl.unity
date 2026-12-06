@@ -74,9 +74,33 @@ namespace Tl.Unity
             return at < 0 ? default : _items[at].Value;
         }
 
-        public void Set(int index, global::Tl.KindEntry* entry, global::Tl.KindProvenance provenance)
+        public global::Tl.KindProvenance Read(int index, global::Tl.KindEntry* entry, int firingAt)
         {
-            if (provenance.Batch != 0 && (entry->Flags & global::Tl.KindEntryFlags.Deferred) == 0)
+            if ((entry->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0) return Read(index);
+            if (entry->Timeline == 0) return default;
+            var data = (byte*)entry + firingAt;
+            return new global::Tl.KindProvenance(*(ushort*)data, (sbyte)data[2], data[3]);
+        }
+
+        public static void SetFiring(global::Tl.KindEntry* entry, int firingAt, global::Tl.KindProvenance provenance)
+        {
+            var data = (byte*)entry + firingAt;
+            *(ushort*)data = provenance.Tick;
+            data[2] = (byte)provenance.Direction;
+            data[3] = provenance.Substep;
+        }
+
+        public void Set(int index, global::Tl.KindEntry* entry, int firingAt, global::Tl.KindProvenance provenance)
+        {
+            var flags = entry->Flags;
+            if (provenance.Batch == 0)
+            {
+                Drop(index, flags);
+                entry->Flags &= ~(global::Tl.KindEntryFlags.Deferred | global::Tl.KindEntryFlags.HasProvenance);
+                if (entry->Timeline != 0) SetFiring(entry, firingAt, provenance);
+                return;
+            }
+            if ((flags & global::Tl.KindEntryFlags.Deferred) == 0)
             {
                 entry->Flags |= global::Tl.KindEntryFlags.Deferred;
                 ChangeCount(1);
@@ -150,7 +174,7 @@ namespace Tl.Unity
             }
         }
 
-        internal void Defer(byte* data, int length, int stride)
+        internal void Defer(byte* data, int length, int stride, int firingAt)
         {
             var first = 1;
             if (DeferredCount != 0)
@@ -165,9 +189,9 @@ namespace Tl.Unity
                 var flags = entry->Flags;
                 const global::Tl.KindEntryFlags pulse = global::Tl.KindEntryFlags.Pulse;
                 if ((flags & (pulse | global::Tl.KindEntryFlags.Deferred)) != pulse) continue;
-                var provenance = (flags & global::Tl.KindEntryFlags.HasProvenance) == 0 ? default : Read(i);
+                var provenance = Read(i, entry, firingAt);
                 provenance.Batch = first + provenance.Substep;
-                Set(i, entry, provenance);
+                Set(i, entry, firingAt, provenance);
             }
         }
     }

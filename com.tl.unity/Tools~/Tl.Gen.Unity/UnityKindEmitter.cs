@@ -32,6 +32,7 @@ namespace Tl.Gen.Unity
         public string Entry => "global::" + Namespace + "." + Decl.Name + "Entry";
         public string Active => "global::" + Namespace + "." + Decl.Name + "Active";
         public string Enabled => "global::" + Namespace + "." + Decl.Name + "Enabled";
+        public int FiringOffset => Decl.Group.Length == 0 ? EntryBytes - 4 : 8;
         public bool Pulses => Decl.Accepts != 0;
         public bool Foreign => Decl.Foreign;
 
@@ -261,7 +262,7 @@ namespace Tl.Gen.Unity
                 if (kind.Foreign)
                     W(writer, "registry.AddFeeds(new global::Tl.Unity.KindFeeds(\"" + kind.Key + "\", " + key + ", \"" + kind.Signature.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\"", "\\\"") + "\"));");
                 else
-                    W(writer, "registry.Add(new global::Tl.Unity.KindDescriptor(\"" + kind.Key + "\", typeof(" + kind.Entry + "), typeof(" + kind.Active + "), typeof(" + kind.Enabled + "), " + kind.ValueBytes + ", " + kind.EntryBytes + ", \"" + kind.Signature.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\"", "\\\"") + "\", " + ColumnTypes(kind.Columns) + "));");
+                    W(writer, "registry.Add(new global::Tl.Unity.KindDescriptor(\"" + kind.Key + "\", typeof(" + kind.Entry + "), typeof(" + kind.Active + "), typeof(" + kind.Enabled + "), " + kind.ValueBytes + ", " + kind.EntryBytes + ", \"" + kind.Signature.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\"", "\\\"") + "\", " + ColumnTypes(kind.Columns) + ", " + kind.FiringOffset + "));");
             W(writer, "}");
             W(writer, "}");
         }

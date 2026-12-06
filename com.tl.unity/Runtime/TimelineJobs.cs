@@ -45,7 +45,7 @@ namespace Tl.Unity
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         global::Tl.AdvanceResult AdvanceBoundary(ref global::Tl.Playback slot, int index, ref PlaybackSideRows side)
         {
-            if (View.NoNext || (slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && ((uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
+            if ((slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && (View.NoNext || (uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
                 return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
             var history = side.Read(index).History;
             var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);

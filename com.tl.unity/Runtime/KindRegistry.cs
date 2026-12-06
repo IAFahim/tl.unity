@@ -16,7 +16,7 @@ namespace Tl.Unity
 
     public readonly struct KindDescriptor
     {
-        public KindDescriptor(string name, Type entry, Type active, Type enabled, int valueBytes, int entryBytes, string signature, Type[] columns)
+        public KindDescriptor(string name, Type entry, Type active, Type enabled, int valueBytes, int entryBytes, string signature, Type[] columns, int firingOffset)
         {
             Name = name;
             Entry = entry;
@@ -24,6 +24,7 @@ namespace Tl.Unity
             Enabled = enabled;
             ValueBytes = valueBytes;
             EntryBytes = entryBytes;
+            FiringOffset = firingOffset;
             Signature = signature;
             Columns = columns ?? Array.Empty<Type>();
         }
@@ -34,6 +35,7 @@ namespace Tl.Unity
         public readonly Type Enabled;
         public readonly int ValueBytes;
         public readonly int EntryBytes;
+        public readonly int FiringOffset;
         public readonly string Signature;
         public readonly Type[] Columns;
     }

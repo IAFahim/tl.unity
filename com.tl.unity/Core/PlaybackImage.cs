@@ -105,20 +105,21 @@ public struct MotionHistory
         return true;
     }
 
-    internal void Wrap(bool forward)
+    internal void Wrap(bool forward, ulong count = 1)
     {
-        if (forward)
+        if (!forward)
         {
-            if (_first.Wraps != 0 && _first.Mask == _mask)
-            {
-                if (_first.Wraps != ulong.MaxValue) _first.Wraps++;
-                _mask = 0;
-            }
-            else Push(new Record { Mask = _mask, Wraps = 1 });
+            if (_first.Wraps == 0) _mask = 0;
+            else if (--_first.Wraps == 0) Pop();
+            else _mask = _first.Mask;
         }
-        else if (_first.Wraps == 0) _mask = 0;
-        else if (--_first.Wraps == 0) Pop();
-        else _mask = _first.Mask;
+        else if (_first.Wraps == 0 || _first.Mask != _mask)
+            Push(new Record { Mask = _mask, Wraps = count });
+        else
+        {
+            _first.Wraps += Math.Min(count, ulong.MaxValue - _first.Wraps);
+            _mask = 0;
+        }
     }
 
     void Push(Record record)

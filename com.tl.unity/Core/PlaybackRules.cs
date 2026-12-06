@@ -408,7 +408,7 @@ public static unsafe class PlaybackRules
             if (tl->Loop != 0)
             {
                 slot.Tick = 0;
-                if (history != null && !history->Empty) history->Wrap(true);
+                if (history != null) history->Wrap(true);
                 motion = Wrapped;
             }
             else if (tl->Next != 0 && (uint)(tl->Next - 1) < (uint)timelineCount)

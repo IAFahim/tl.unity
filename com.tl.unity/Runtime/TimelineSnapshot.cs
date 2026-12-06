@@ -33,7 +33,7 @@ namespace Tl.Unity
     public unsafe struct TimelineSnapshotter : IDisposable
     {
         private const uint Magic = 0x544C534Eu;
-        private const ushort FormatVersion = 4;
+        private const ushort FormatVersion = 5, LegacyFormatVersion = 4;
         private const byte FlagZeroSized = 1;
         private const byte FlagEnableable = 2;
 
@@ -64,7 +64,7 @@ namespace Tl.Unity
         private struct SnapshotType
         {
             public TypeIndex TypeIndex;
-            public int ElementSize;
+            public int ElementSize, LegacyElementSize;
             public byte Flags;
 
             public bool IsZeroSized => (Flags & FlagZeroSized) != 0;
@@ -327,7 +327,7 @@ namespace Tl.Unity
             EnsureSchema(manager);
 
             var reader = new SnapshotReader((byte*)from.Data.GetUnsafeReadOnlyPtr(), from.Length);
-            if (!reader.TryRead(out Header header) || header.Magic != Magic || header.Version != FormatVersion)
+            if (!reader.TryRead(out Header header) || header.Magic != Magic || header.Version is not (FormatVersion or LegacyFormatVersion))
                 return false;
             if (header.Generation != _builtGeneration)
                 return false;
@@ -347,7 +347,7 @@ namespace Tl.Unity
                  index.HeldBufferKinds == null || index.SlowCount == null || index.SpillCount == null || index.HeldSeen == null ||
                  !ReadKindState(ref reader, in index, apply: false)))
                 return false;
-            if (!ReadEntities(manager, reader, header.EntityCount, apply: false))
+            if (!ReadEntities(manager, reader, header.EntityCount, header.Version == LegacyFormatVersion, apply: false))
                 return false;
 
             if (header.HasKind != 0 && !ReadKindState(ref kindReader, in index, apply: true))
@@ -380,10 +380,10 @@ namespace Tl.Unity
                     manager.GetBuffer<ClosedPlayback>(closedEntities[i]).Clear();
             }
 
-            return ReadEntities(manager, reader, header.EntityCount, apply: true);
+            return ReadEntities(manager, reader, header.EntityCount, header.Version == LegacyFormatVersion, apply: true);
         }
 
-        private bool ReadEntities(EntityManager manager, SnapshotReader reader, int entityCount, bool apply)
+        private bool ReadEntities(EntityManager manager, SnapshotReader reader, int entityCount, bool legacy, bool apply)
         {
             var denseChunkHandle = manager.GetComponentTypeHandle<TimelineDenseChunk>(!apply);
             var entityHandle = manager.GetEntityTypeHandle();
@@ -453,7 +453,7 @@ namespace Tl.Unity
                     return false;
 
                 for (var k = 0; k < _entries.Length; k++)
-                    if (!ReadDynamicBuffer(manager, in chunk, row, _entries[k], ref reader, apply))
+                    if (!ReadDynamicBuffer(manager, in chunk, row, _entries[k], ref reader, apply, legacy))
                         return false;
                 for (var k = 0; k < _actives.Length; k++)
                     if (!ReadDynamicComponent(manager, in chunk, row, _actives[k], ref reader, apply))
@@ -582,7 +582,9 @@ namespace Tl.Unity
             for (var k = 0; k < registry.Count; k++)
             {
                 var d = registry[k];
-                _entries.Add(DescribeBuffer(d.Entry));
+                var entry = DescribeBuffer(d.Entry);
+                if (d.FiringOffset > 8) entry.LegacyElementSize = entry.ElementSize - 4;
+                _entries.Add(entry);
                 _actives.Add(DescribeComponent(d.Active, true));
                 _enableds.Add(d.Enabled != null ? DescribeComponent(d.Enabled, true) : default);
 
@@ -776,25 +778,42 @@ namespace Tl.Unity
             return true;
         }
 
-        private static bool ReadDynamicBuffer(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref SnapshotReader reader, bool apply)
+        private static bool ReadDynamicBuffer(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref SnapshotReader reader, bool apply, bool legacy = false)
         {
             if (!reader.TryReadFlag(out var present))
                 return false;
             if (!present)
+            {
+                if (apply && st.TypeIndex == TypeManager.GetTypeIndex<KindEntryProvenance>())
+                {
+                    var provenance = manager.GetBufferTypeHandle<KindEntryProvenance>(false);
+                    if (chunk.Has(ref provenance)) chunk.GetBufferAccessor(ref provenance)[row].Clear();
+                }
                 return true;
+            }
             if (!st.Valid)
                 return false;
 
             var type = apply ? ComponentType.ReadWrite(st.TypeIndex) : ComponentType.ReadOnly(st.TypeIndex);
             var handle = manager.GetDynamicComponentTypeHandle(type);
-            if (!chunk.Has(ref handle) || !reader.TryRead(out int count) || !reader.TryTake(count, st.ElementSize, out var bytes))
+            var stride = legacy && st.LegacyElementSize != 0 ? st.LegacyElementSize : st.ElementSize;
+            if (!chunk.Has(ref handle) || !reader.TryRead(out int count) || !reader.TryTake(count, stride, out var bytes))
                 return false;
             if (apply)
             {
                 var buffer = chunk.GetUntypedBufferAccessor(ref handle);
                 buffer.ResizeUninitialized(row, count);
-                if (count > 0)
-                    UnsafeUtility.MemCpy(buffer.GetUnsafePtr(row), bytes, (long)count * st.ElementSize);
+                if (count == 0) return true;
+                var target = (byte*)buffer.GetUnsafePtr(row);
+                if (stride == st.ElementSize)
+                    UnsafeUtility.MemCpy(target, bytes, (long)count * stride);
+                else
+                    for (var i = 0; i < count; i++)
+                    {
+                        var entry = target + (long)i * st.ElementSize;
+                        UnsafeUtility.MemClear(entry, st.ElementSize);
+                        UnsafeUtility.MemCpy(entry, bytes + (long)i * stride, stride);
+                    }
             }
             return true;
         }

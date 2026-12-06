@@ -122,8 +122,7 @@ the kind's entry buffer in an `ITlBaker`.
 
 - Kind sets: the director baker adds a kind's entry buffer (and the components its `Apply` writes) only when a timeline of the object
   reaches it, so objects that play different timelines land in different archetypes with nothing unused.
-- Inline capacity: each kind's entry buffer keeps `128 / entry bytes` entries inside the chunk; `[TlKind(Inline = n)]` sets it. More
-  entries than that move to the heap: still correct, only slower. The Kind Report shows where that happens. A smaller inline capacity
+- The default inline capacity divides 128 bytes by the entry size before adding firing coordinates to ungrouped kinds. `[TlKind(Inline = n)]` sets the capacity explicitly. Additional entries move to the heap. The Kind Report shows where that happens. A smaller inline capacity
   that still holds the usual entry count makes rows smaller and chunks fuller: 4 instead of 10 for a kind with at most 4 entries cut a
   4M-row tick by 14 % and 370 MB.
 - Game pulses: `[TlKind(GamePulses = n)]` reserves room for n pulses from game code per step.

@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using Tl.Unity;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace KindGame
@@ -50,6 +51,7 @@ namespace KindGame
                 Index = index,
                 Handles = handles,
                 PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
+                SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
                 PlayingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false),
                 ClockHandle = state.GetComponentTypeHandle<TimelineClock>(true),
                 Swapped = changed,
@@ -274,12 +276,12 @@ namespace KindGame
             var firstKind = new KindEntrySides(buffer, 0);
             var secondKind = new KindEntrySides(buffer, 1);
             global::Tl.KindEntry first = default, second = default;
-            firstKind.Set(2, &first, new global::Tl.KindProvenance(19, -1, 2) { Batch = 7 });
-            secondKind.Set(2, &second, new global::Tl.KindProvenance(11, 1, 0));
+            firstKind.Set(2, &first, 12, new global::Tl.KindProvenance(19, -1, 2) { Batch = 7 });
+            secondKind.Set(2, &second, 12, new global::Tl.KindProvenance(11, 1, 0) { Batch = 2 });
             firstKind.Insert(1, 3);
             firstKind.Move(5, 0, first.Flags);
             Assert.AreEqual(1, firstKind.DeferredCount);
-            Assert.AreEqual(0, secondKind.DeferredCount);
+            Assert.AreEqual(1, secondKind.DeferredCount);
             Assert.AreEqual(19, firstKind.Read(0).Tick);
             Assert.AreEqual(11, secondKind.Read(2).Tick);
             firstKind.Drop(0, first.Flags);
@@ -290,11 +292,203 @@ namespace KindGame
             _game.Entities.DestroyEntity(entity);
         }
 
-        [Test]
-        public unsafe void DamageEntriesFitInTheInlineBudget()
+        unsafe struct PulseRows : global::Tl.IKindRows
         {
-            Assert.AreEqual(12, sizeof(DamageEntry));
-            Assert.LessOrEqual(DamageKind.InlineCapacity * sizeof(DamageEntry), 128);
+            internal bool Enabled;
+            internal int Fired;
+            internal global::Tl.KindEntry* Entry;
+            global::Tl.MotionHistory _history;
+
+            public global::Tl.KindEntry* Append(int row, global::Tl.LibraryFeeder* feeder, global::Tl.KindProvenance provenance)
+            {
+                if (!Enabled) return null;
+                Fired++;
+                *Entry = default;
+                return Entry;
+            }
+
+            public void Purge(int row, byte slot) { }
+            public global::Tl.MotionHistory HistoryOf(int row, int slot) => _history;
+            public void SetHistory(int row, int slot, in global::Tl.MotionHistory history) => _history = history;
+            public global::Tl.KindCrossing* ReserveCrossings(int row, ushort length) => null;
+            public void Sampled(int row, ushort samples) { }
+            public void ClearSlot(int row, int slot) => _history = default;
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public unsafe void SixAlternatingWrapsAndBakedFallback(bool omitBits, bool omitMasks)
+        {
+            var loop = new global::Tl.LibraryTimeline { Duration = 2, Loop = 1 };
+            var kindTimeline = new global::Tl.LibraryKindTimeline { KindMask = 1, EventBits = 0, EventIndex = 4, Events = 24 };
+            var feeder = default(global::Tl.LibraryFeeder);
+            var data = stackalloc uint[] { 1, 0, 1, 1, 1, 1, 0, 0 };
+            ((global::Tl.LibraryKindEvent*)(data + 6))->Op = (byte)global::Tl.KindEventOp.PulseStart;
+            var pulseBase = 0;
+            var masks = stackalloc ulong[] { 1, 0, 0, 0 };
+            var tables = new global::Tl.KindTables
+            {
+                Timelines = &loop, TimelineCount = 1, KindCount = 1,
+                Sec = new global::Tl.KindSectionView { Base = (byte*)data, Feeders = &feeder, Timelines = &kindTimeline },
+                PulseBase = &pulseBase, PulseBits = omitBits ? null : (byte*)data, PulseMasks = omitMasks ? null : masks,
+            };
+            var slot = new global::Tl.Playback { Timeline = 1 };
+            var entry = default(global::Tl.KindEntry);
+            var rows = new PulseRows { Entry = &entry };
+            for (var wrap = 0; wrap < 6; wrap++)
+            {
+                rows.Enabled = (wrap & 1) != 0;
+                global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, 1);
+                global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, 1);
+            }
+            Assert.AreEqual(3, rows.Fired);
+            for (var i = 0; i < 8; i++)
+            {
+                global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, -1);
+                Assert.AreEqual((i + 1) % 2, slot.Tick);
+                Assert.IsFalse(global::Tl.PlaybackRules.IsParked(slot.Flags));
+            }
+            global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, -1);
+            Assert.AreEqual(0, slot.Tick);
+            Assert.IsTrue(global::Tl.PlaybackRules.IsParked(slot.Flags));
+        }
+
+        [Test]
+        public unsafe void AnAgedStopIsNotASyntheticBegin()
+        {
+            var window = new global::Tl.LibraryStep { WindowStart = 1, WindowEnd = 4 };
+            Assert.IsFalse(global::Tl.KindScore.Synthetic(global::Tl.PlaybackFlags.Stopping | global::Tl.PlaybackFlags.Began, 2, &window, false));
+        }
+
+        [Test]
+        public unsafe void OrdinaryPulseCoordinatesDoNotAllocateProvenance()
+        {
+            var entity = _game.Entities.CreateEntity(typeof(KindEntryProvenance));
+            var buffer = _game.Entities.GetBuffer<KindEntryProvenance>(entity);
+            var sides = new KindEntrySides(buffer, 0);
+            var data = stackalloc byte[16];
+            var entry = (global::Tl.KindEntry*)data;
+            *entry = new global::Tl.KindEntry { Timeline = 1, Flags = global::Tl.KindEntryFlags.Pulse };
+            var fired = new global::Tl.KindProvenance(19, -1, 3);
+            var capacity = buffer.Capacity;
+            sides.Set(0, entry, 12, fired);
+            Assert.AreEqual(0, buffer.Length);
+            Assert.AreEqual(capacity, buffer.Capacity);
+            *(int*)(data + 8) = 17;
+            entry->Flags |= global::Tl.KindEntryFlags.Ready;
+            Assert.AreEqual(fired, sides.Read(0, entry, 12));
+            _game.Entities.DestroyEntity(entity);
+        }
+
+        [Test]
+        public unsafe void ClearingABatchRemovesTheSideRecordAndKeepsTheNewFiringCoordinates()
+        {
+            var entity = _game.Entities.CreateEntity(typeof(KindEntryProvenance));
+            var buffer = _game.Entities.GetBuffer<KindEntryProvenance>(entity);
+            var sides = new KindEntrySides(buffer, 0);
+            var data = stackalloc byte[16];
+            var entry = (global::Tl.KindEntry*)data;
+            *entry = new global::Tl.KindEntry { Timeline = 1, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
+            sides.Set(0, entry, 12, new global::Tl.KindProvenance(19, -1, 3) { Batch = 4 });
+            Assert.AreEqual(1, sides.DeferredCount);
+            var fired = new global::Tl.KindProvenance(20, 1, 2);
+            sides.Set(0, entry, 12, fired);
+            Assert.AreEqual(0, sides.DeferredCount);
+            Assert.AreEqual(global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready, entry->Flags);
+            Assert.AreEqual(fired, sides.Read(0, entry, 12));
+            Assert.AreEqual(0, buffer.Length);
+            _game.Entities.DestroyEntity(entity);
+        }
+
+        [Test]
+        public unsafe void SnapshotWithoutProvenanceRestoresTheEmptyDeferredCount()
+        {
+            Steps(1);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            entities.RemoveComponent<KindEntryProvenance>(row);
+            var entries = entities.GetBuffer<DamageEntry>(row);
+            entries.Add(new DamageEntry { Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready });
+            var entryBytes = (byte*)entries.GetUnsafePtr();
+            *(int*)(entryBytes + 8) = 17;
+            const uint trailingBytes = 0xF1C67A94u;
+            *(uint*)(entryBytes + 12) = trailingBytes;
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(entities, ref snapshot));
+                var bytes = (byte*)snapshot.Data.GetUnsafePtr();
+                ((ushort*)bytes)[2] = 4;
+                var end = 0;
+                while (end <= snapshot.Length - 4 && *(uint*)(bytes + end) != trailingBytes) end++;
+                Assert.LessOrEqual(end, snapshot.Length - 4);
+                UnsafeUtility.MemMove(bytes + end, bytes + end + 4, snapshot.Length - end - 4);
+                snapshot.Data.ResizeUninitialized(snapshot.Length - 4);
+                entities.GetBuffer<DamageEntry>(row).Clear();
+                var sides = new KindEntrySides(entities.AddBuffer<KindEntryProvenance>(row), 0);
+                var entry = new global::Tl.KindEntry { Flags = global::Tl.KindEntryFlags.Pulse };
+                sides.Set(0, &entry, 12, new global::Tl.KindProvenance { Batch = 1 });
+                Assert.AreEqual(1, sides.DeferredCount);
+                Assert.IsTrue(snapshotter.Restore(entities, in snapshot));
+                var buffer = entities.GetBuffer<KindEntryProvenance>(row);
+                Assert.AreEqual(0, buffer.Length);
+                Assert.AreEqual(0, new KindEntrySides(buffer, 0).DeferredCount);
+                var restored = entities.GetBuffer<DamageEntry>(row);
+                Assert.AreEqual(1, restored.Length);
+                var restoredBytes = (byte*)restored.GetUnsafeReadOnlyPtr();
+                Assert.AreEqual(17, *(int*)(restoredBytes + 8));
+                Assert.AreEqual(0u, *(uint*)(restoredBytes + 12));
+            }
+            finally
+            {
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        [Test]
+        public void RepublishClearsTheKeyOnASurvivingPlayback()
+        {
+            Steps(1);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 42));
+            _game.Step();
+            Assert.AreEqual(42u, entities.GetBuffer<PlaybackSideState>(row)[0].InstanceKey);
+            Swap(KindWorld.Jump);
+            Assert.AreEqual(0, entities.GetBuffer<PlaybackSideState>(row).Length);
+            Assert.IsTrue(Plays(0, KindWorld.Jump));
+        }
+
+        [Test]
+        public unsafe void KindFreeAdvanceKeepsKeyedHistoryInALibraryWithoutHandovers()
+        {
+            var entities = _game.Entities;
+            var row = entities.CreateEntity(typeof(Playback), typeof(PlaybackSideState));
+            entities.GetBuffer<Playback>(row).Add(new Playback { Timeline = 1, Tick = 1, Flags = global::Tl.PlaybackFlags.HasSideState });
+            entities.GetBuffer<PlaybackSideState>(row).Add(new PlaybackSideState { InstanceKey = 42 });
+            var loop = new global::Tl.LibraryTimeline { Duration = 2, Loop = 1 };
+            using var targets = entities.CreateEntityQuery(ComponentType.ReadWrite<Playback>(), ComponentType.ReadWrite<PlaybackSideState>());
+            var job = new TimelineAdvanceJob
+            {
+                View = new global::Tl.LibraryView { NoNext = true, Timelines = &loop, TimelineCount = 1 },
+                PlaybackHandle = entities.GetBufferTypeHandle<Playback>(false),
+                SideHandle = entities.GetBufferTypeHandle<PlaybackSideState>(false),
+            };
+            job.Run(targets);
+            var side = entities.GetBuffer<PlaybackSideState>(row)[0];
+            Assert.IsFalse(side.History.Empty);
+            Assert.AreEqual(42u, side.InstanceKey);
+            entities.DestroyEntity(row);
+        }
+
+        [Test]
+        public unsafe void DamageEntriesKeepTheirInlineCapacityWithFiringCoordinates()
+        {
+            Assert.AreEqual(16, sizeof(DamageEntry));
+            Assert.AreEqual(10, DamageKind.InlineCapacity);
         }
 
         [Test]

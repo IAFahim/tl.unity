@@ -51,14 +51,17 @@ namespace Tl.Unity
                     if (s.Timeline == 0) continue;
                     if (!IsSwapped(s.Timeline))
                     {
-                        cursor.SetHistory(row, i, default);
+                        if ((s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0)
+                        {
+                            cursor.ClearSlot(row, i);
+                            s.Flags &= ~global::Tl.PlaybackFlags.HasSideState;
+                        }
                         continue;
                     }
                     var tables = Index.Tables;
                     var clock = clocks == null ? (ushort)0 : clocks[row];
                     TimelineTicks.Decode(cells + i, clock);
                     touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i);
-                    if (s.Timeline == 0) cursor.ClearSlot(row, i);
                     TimelineTicks.Encode(cells + i, clock);
                 }
                 if (touched && chunk.Has(ref PlayingHandle))

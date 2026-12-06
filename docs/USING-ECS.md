@@ -123,8 +123,7 @@ What each piece is:
 | `ITlBaker<TClip>` | optional: components the object needs because it plays this clip. Runs once per clip. `AddComponent`/`AddBuffer` add once; `AddBlob` and `AddComponent(value)` keep the first value and warn only when a later clip sets a different one. Without it, the components written by `Apply` are added anyway. |
 | `TlSimulationGroup` | the fixed-step group Tl ticks in (60 ticks per second by default, `Project Settings > Tl`). `OrderLast` runs after the kinds were applied. |
 
-A kind's entry buffer gets an inline capacity of 128 bytes / entry size; `[TlKind(Inline = n)]` sets it. Editing a timeline never compiles
-code.
+A kind’s default inline capacity divides 128 bytes by the entry size before adding firing coordinates to ungrouped kinds. `[TlKind(Inline = n)]` sets the capacity explicitly. Editing a timeline never compiles code.
 
 ## 3. The designer's part
 
