@@ -17,7 +17,7 @@ public sealed partial class TimelineWorld
         return new Requests(players.Consumer, -1, -1);
     }
 
-    public void ApplyRequests(PlaybackTable players) => ApplyRequests(players, true, false);
+    public void ApplyRequests(PlaybackTable players, bool forward = true) => ApplyRequests(players, forward, false);
 
     unsafe void ApplyRequests(PlaybackTable players, bool forward, bool ticking)
     {

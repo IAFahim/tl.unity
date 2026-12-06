@@ -229,6 +229,33 @@ namespace KindPure
         }
 
         [Test]
+        public unsafe void ADirectBufferPulseDrainsAlongsideTheCurrentTimelinePulse([Values] bool dense)
+        {
+            using var world = new PureWorld(1, _first, dense);
+            var entities = world.Entities;
+            var row = world.Rows[0];
+            world.Start(0, PureControls.Arc, 0);
+            world.Step(true);
+            world.Step(true);
+            Assert.IsTrue(world.PulsesPrecombined("KindPure.Damage"));
+            var before = entities.GetComponentData<Vitals_HealthData>(row).Value.Value;
+            using var libraries = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var kind = index.KindOf(DamageKind.Id);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << kind));
+            var buffer = entities.GetBuffer<DamageEntry>(row);
+            buffer.Add(new DamageEntry { Flags = global::Tl.KindEntryFlags.Pulse });
+            *(int*)((byte*)buffer.GetUnsafePtr() + index.ValueOffset(kind)) = 7;
+            entities.SetComponentEnabled<DamageActive>(row, true);
+
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(before - 7 - 3, entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row, true).Length);
+            Assert.IsFalse(entities.IsComponentEnabled<DamageActive>(row));
+        }
+
+        [Test]
         public void AConsumerThatSkipsStepsStillGetsEveryTimelineAndGamePulseExactlyOnce()
         {
             const int Rows = 24, Steps = 120, Skipped = Steps / 4;

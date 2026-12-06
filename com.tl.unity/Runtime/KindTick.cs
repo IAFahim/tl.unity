@@ -291,7 +291,6 @@ namespace Tl.Unity
             var tables = Tables.Timelines != null || Tables.Closure != null ? Tables : Index.Tables;
             tables.FastPulseMask = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;
             var paramChunk = Params.Header != null && Index.ChainedKinds != 0 && chunk.Has(ref ParamRowHandle);
-            if (paramChunk) tables.FastPulseMask = 0;
             var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
             TimelineDenseChunk* info = null;
             if (Space != null && clocks == null && chunk.HasChunkComponent(ref DenseChunkHandle))
@@ -323,6 +322,7 @@ namespace Tl.Unity
                 }
             }
             ctx.Defer();
+            if (paramChunk) tables.FastPulseMask = 0;
             if (!requested && playing.ULong0 == 0 && (count <= 64 || playing.ULong1 == 0)) return;
             if (requested)
             {
@@ -502,7 +502,7 @@ namespace Tl.Unity
             var count = chunk.Count;
             var from = DenseFrom;
             var to = (ushort)(from + StepDir);
-            var fast = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;
+            var fast = tables.FastPulseMask;
             var ready = DenseReady && Dense != null && Dense->Ready;
             var settleAll = DenseForget || !ready || playbackChanged || (Dense->Lanes & ~fast) != 0;
             var leave = ready ? Dense->Leave + (StepDir > 0 ? 0 : Dense->Rows) : null;
@@ -915,12 +915,17 @@ namespace Tl.Unity
             var entry = (byte*)buffer->GetUnsafePtr(row) + (long)length * stride;
             UnsafeUtility.MemClear(entry, stride);
             if (length == 0) SetActive(row, kind, true);
+            MarkSlow(kind);
+            return (global::Tl.KindEntry*)entry;
+        }
+
+        void MarkSlow(int kind)
+        {
             if ((SlowMarked & (1ul << kind)) == 0 && Index->SlowCount != null)
             {
                 System.Threading.Interlocked.Increment(ref Index->SlowCount[kind]);
                 SlowMarked |= 1ul << kind;
             }
-            return (global::Tl.KindEntry*)entry;
         }
 
         public void Purge(int row, byte slot)
@@ -1019,6 +1024,12 @@ namespace Tl.Unity
                 var stride = Index->EntryStride[kind];
                 var active = Chunk.GetEnableableBits(ref *KindHandleSet.Active(Handles, kind));
                 if ((active.ULong0 | active.ULong1) == 0) continue;
+                var bit = 1ul << kind;
+                if ((Tables->FastPulseMask & bit) != 0)
+                {
+                    Tables->FastPulseMask &= ~bit;
+                    MarkSlow(kind);
+                }
                 var buffer = Buffer(kind);
                 for (var word = 0; word < 2; word++)
                     for (var bits = word == 0 ? active.ULong0 : active.ULong1; bits != 0; bits &= bits - 1)

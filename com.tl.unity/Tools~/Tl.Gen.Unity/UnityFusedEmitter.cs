@@ -504,7 +504,7 @@ namespace Tl.Gen.Unity
                         W(writer, "if ((__any & Lm" + g + ") != 0) { if (__row < 64) __n" + g + "_0 |= 1ul << __row; else __n" + g + "_1 |= 1ul << (__row - 64); }");
                         W(writer, "}");
                     }
-                    else EmitFusedEntries(writer, kind, g, args);
+                    else EmitFusedEntries(writer, kind, g, args, Pulses(systems, kind));
                 }
                 for (var g = 0; g < kinds.Count; g++)
                 {
@@ -627,7 +627,7 @@ namespace Tl.Gen.Unity
             W(writer, "}");
         }
 
-        static void EmitFusedEntries(StringBuilder writer, FusedKind kind, int g, string args)
+        static void EmitFusedEntries(StringBuilder writer, FusedKind kind, int g, string args, string evaluator)
         {
             var t = kind.Decl.ValueTypeName;
             W(writer, "if (__ok" + g + " && " + BitOf("__e" + g) + ")");
@@ -639,35 +639,34 @@ namespace Tl.Gen.Unity
             W(writer, "var __buf = __acc" + g + "[__row];");
             W(writer, "var __len = __buf.Length;");
             W(writer, "var __data = (byte*)__buf.GetUnsafePtr();");
-            if (kind.Decl.Each)
-            {
-                W(writer, "if (__slow && __cell != 0)");
-                W(writer, "{");
-                EmitLaneWalk(writer, kind, g, kind.Decl.TypeName + ".Apply(in __v" + args + ");");
-                W(writer, "}");
-                W(writer, "for (var __j = 0; __j < __len; __j++)");
-                W(writer, "{");
-                W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * sizeof(" + kind.Info.Entry + "));");
-                W(writer, "if (__en->Timeline != 0) continue;");
-                W(writer, kind.Decl.TypeName + ".Apply(in *(" + t + "*)((byte*)__en + 8)" + args + ");");
-                W(writer, "}");
-            }
-            else
-            {
-                W(writer, t + " __pt = default; var __ph = false;");
-                W(writer, "if (__slow && __cell != 0)");
-                W(writer, "{");
-                EmitLaneWalk(writer, kind, g, "if (__ph) " + kind.Decl.TypeName + ".Combine(ref __pt, in __v); else { __pt = __v; __ph = true; }");
-                W(writer, "}");
-                W(writer, "for (var __j = 0; __j < __len; __j++)");
-                W(writer, "{");
-                W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * sizeof(" + kind.Info.Entry + "));");
-                W(writer, "if (__en->Timeline != 0) continue;");
-                W(writer, "ref readonly var __ev = ref *(" + t + "*)((byte*)__en + 8);");
-                W(writer, "if (__ph) " + kind.Decl.TypeName + ".Combine(ref __pt, in __ev); else { __pt = __ev; __ph = true; }");
-                W(writer, "}");
-                W(writer, "if (__ph) " + kind.Decl.TypeName + ".Apply(in __pt" + args + ");");
-            }
+            W(writer, "var __stride = sizeof(" + kind.Info.Entry + ");");
+            W(writer, "for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < 1; __batch.Advance())");
+            W(writer, "{");
+            if (!kind.Decl.Each) W(writer, t + " __pt = default; var __ph = false;");
+            var apply = kind.Decl.Each
+                ? kind.Decl.TypeName + ".Apply(in __v" + args + ");"
+                : "if (__ph) " + kind.Decl.TypeName + ".Combine(ref __pt, in __v); else { __pt = __v; __ph = true; }";
+            W(writer, "if (__batch.Substep == 0 && __slow && __cell != 0)");
+            W(writer, "{");
+            EmitLaneWalk(writer, kind, g, apply);
+            W(writer, "}");
+            W(writer, "for (var __j = 0; __j < __len; __j++)");
+            W(writer, "{");
+            W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);");
+            W(writer, "var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));");
+            W(writer, "if (!__batch.Includes(__prov)) continue;");
+            W(writer, t + " __v;");
+            W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0) __v = *(" + t + "*)((byte*)__en + 8);");
+            W(writer, "else");
+            W(writer, "{");
+            W(writer, "if (__en->Owner != 0) continue;");
+            W(writer, "var __def = Index.StepInWindow(__en->Timeline, __en->Step, __prov.Tick);");
+            W(writer, "if (__def == null || !default(" + evaluator + ").Evaluate(__en->Feeder, __def, Index.Timelines + (__en->Timeline - 1), __prov.Tick, __prov.Direction < 0, out __v)) continue;");
+            W(writer, "}");
+            W(writer, apply);
+            W(writer, "}");
+            if (!kind.Decl.Each) W(writer, "if (__ph) " + kind.Decl.TypeName + ".Apply(in __pt" + args + ");");
+            W(writer, "}");
             W(writer, "if (__len != 0)");
             W(writer, "{");
             W(writer, "__buf.ResizeUninitialized(0);");

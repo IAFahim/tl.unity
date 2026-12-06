@@ -724,7 +724,11 @@ public sealed unsafe partial class KindStore : IDisposable
     internal void Defer()
     {
         for (var k = 0; k < _kindCount; k++)
-            if (_owner[k] == k && _tables[k] != null) _tables[k]->Defer();
+            if (_owner[k] == k && HasActive(_tables[k]))
+            {
+                _slowPulseMask |= 1ul << k;
+                _tables[k]->Defer();
+            }
     }
 
     internal void TickPass(bool forward, TlWorkers? workers)
@@ -747,11 +751,7 @@ public sealed unsafe partial class KindStore : IDisposable
         for (var m = fast | _tickTablePulses; m != 0; m &= m - 1)
         {
             var k = Tz(m);
-            if (_pulseHits[k].Count != 0)
-            {
-                FlushPulseHits(k);
-                fast &= ~(1ul << k);
-            }
+            if (_pulseHits[k].Count != 0) { FlushPulseHits(k); fast &= ~(1ul << k); }
             else if ((_slowPulseMask >> k & 1) != 0)
             {
                 if (HasActive(_tables[k])) fast &= ~(1ul << k);
