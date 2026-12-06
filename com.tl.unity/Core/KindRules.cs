@@ -130,30 +130,16 @@ public static unsafe class KindRules
         return PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount);
     }
 
-    public static void Close<TRows>(in KindTables t, ref TRows rows, int row, ref Playback s, int slot) where TRows : struct, IKindRows
+    public static void Close<TRows>(in KindTables t, ref TRows rows, int row, ref Playback s, int slot, int stepDir = 1) where TRows : struct, IKindRows
     {
-        Stop(in t, ref rows, row, in s, slot);
+        if ((s.Flags & (PlaybackFlags.StartPending | PlaybackFlags.Ended)) == 0)
+            Boundary(in t, ref rows, row, slot, in s, Direction(s.Flags, stepDir), 0, true);
         rows.SetHistory(row, slot, default);
         rows.ClearSlot(row, slot);
         s.Flags = (s.Flags & (PlaybackFlags.Reverse | PlaybackFlags.Paused | PlaybackFlags.Ended | PlaybackFlags.StartPending)) | PlaybackFlags.Stopping;
     }
 
-    static void Stop<TRows>(in KindTables t, ref TRows rows, int row, in Playback s, int slot) where TRows : struct, IKindRows
-    {
-        if (t.KindCount == 0 || (s.Flags & (PlaybackFlags.StartPending | PlaybackFlags.Ended)) != 0) return;
-        var id = s.Timeline;
-        var tk = t.Sec.Timelines + (id - 1);
-        if (tk->KindMask == 0) return;
-        var windows = t.Sec.Windows(tk);
-        int tick = s.Tick;
-        for (var k = t.PairStart[id - 1]; k < t.PairStart[id]; k++)
-        {
-            var w = (int)(t.Pairs[k] >> 16);
-            if (tick < windows[w].Start || tick >= windows[w].End) continue;
-            var feeder = t.Sec.Feeders + (t.Pairs[k] & 0xffff);
-            if (feeder->Trigger == 2 && tick < windows[w].End - 1) Append(ref rows, row, feeder, slot, id, w, KindEntryFlags.Pulse | KindEntryFlags.Interrupted, tick, 0);
-        }
-    }
+    static int Direction(PlaybackFlags flags, int step) => (flags & PlaybackFlags.Reverse) == 0 ? step : -step;
 
     public const int MaxSampleSlots = PlaybackTable.MaxSlots * 16;
 
@@ -277,7 +263,7 @@ public static unsafe class KindRules
             return true;
         }
         if (PlaybackRules.IsParked(s->Flags) && !PlaybackRules.Unpark(ref *s, stepDir > 0)) return true;
-        var dir = (s->Flags & PlaybackFlags.Reverse) != 0 ? -stepDir : stepDir;
+        var dir = Direction(s->Flags, stepDir);
         if ((s->Flags & PlaybackFlags.StartPending) != 0)
         {
             if (fastMask != 0) Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
@@ -377,7 +363,7 @@ public static unsafe class KindRules
                 if (pid == 0 || (p->Flags & ~PlaybackFlags.Reverse) != 0 || p->Rate != 0) continue;
                 var pb = t.PulseBase[pid - 1];
                 if (pb < 0) continue;
-                var dir = (p->Flags & PlaybackFlags.Reverse) == 0 ? stepDir : -stepDir;
+                var dir = Direction(p->Flags, stepDir);
                 var d = dir > 0 ? 0 : 1;
                 int tick = p->Tick;
                 if (tick == 0 && dir < 0 || (t.PulseBits[pb + tick] & (1 << d)) == 0) continue;
@@ -390,28 +376,38 @@ public static unsafe class KindRules
     static void Begin<TRows>(in KindTables t, ref TRows rows, int row, int i, Playback* s, int dir, byte substep) where TRows : struct, IKindRows
     {
         s->Flags = (s->Flags & ~PlaybackFlags.StartPending) | PlaybackFlags.Began;
-        var id = s->Timeline;
+        Boundary(in t, ref rows, row, i, in *s, dir, substep, false);
+    }
+
+    static void Boundary<TRows>(in KindTables t, ref TRows rows, int row, int i, in Playback s, int dir, byte substep, bool closing) where TRows : struct, IKindRows
+    {
+        var id = s.Timeline;
         if (t.KindCount == 0 || t.Sec.Timelines[id - 1].KindMask == 0) return;
         var windows = t.Sec.Windows(t.Sec.Timelines + (id - 1));
-        int tick = s->Tick;
+        int tick = s.Tick;
         ulong fired = 0;
         for (var k = t.PairStart[id - 1]; k < t.PairStart[id]; k++)
         {
             var w = (int)(t.Pairs[k] >> 16);
             var window = windows[w];
             var feeder = t.Sec.Feeders + (t.Pairs[k] & 0xffff);
-            if (!(feeder->Trigger switch
+            var flags = KindEntryFlags.Pulse;
+            if (closing)
+            {
+                if (feeder->Trigger != 2 || tick < window.Start || tick >= window.End - 1) continue;
+                flags |= KindEntryFlags.Interrupted;
+            }
+            else if (!(feeder->Trigger switch
             {
                 0 => false,
                 1 => tick >= window.Start && tick < window.End,
                 2 => tick == window.End - 1,
                 _ => tick == window.Start,
             })) continue;
-            var flags = KindEntryFlags.Pulse;
-            if (feeder->Trigger == 1 && tick != window.Start) flags |= KindEntryFlags.Synthetic;
+            else if (feeder->Trigger == 1 && tick != window.Start) flags |= KindEntryFlags.Synthetic;
             if (Append(ref rows, row, feeder, i, id, w, flags, tick, dir, substep)) fired |= 1ul << feeder->Kind;
         }
-        if (fired != 0 && tick == 0 && dir > 0)
+        if (!closing && fired != 0 && tick == 0 && dir > 0)
         {
             var history = rows.HistoryOf(row, i);
             history.Mask = fired;

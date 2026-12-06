@@ -33,7 +33,7 @@ namespace Tl.Unity
     public unsafe struct TimelineSnapshotter : IDisposable
     {
         private const uint Magic = 0x544C534Eu;
-        private const ushort FormatVersion = 2;
+        private const ushort FormatVersion = 3;
         private const byte FlagZeroSized = 1;
         private const byte FlagEnableable = 2;
 
@@ -646,6 +646,7 @@ namespace Tl.Unity
             WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkSequence : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)*index.TickFastPulses : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)(*index.TickFastPulses >> 32) : 0);
+            WriteValue(ref data, index.TickOrderVersion != null ? *index.TickOrderVersion : 0);
             WriteValue(ref data, index.SampledCount != null ? *index.SampledCount : 0);
             WriteValue(ref data, index.PrevSampledCount != null ? *index.PrevSampledCount : 0);
             WriteBytes(ref data, index.HeldBufferKinds, kinds);
@@ -665,7 +666,7 @@ namespace Tl.Unity
             var kinds = index.KindCount;
             if (!reader.TryReadFlag(out var hasDense) || (hasDense && index.Dense == null) ||
                 !reader.TryRead(out uint walk) || !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
-                !reader.TryRead(out int sampled) || !reader.TryRead(out int prevSampled) ||
+                !reader.TryRead(out int orderVersion) || !reader.TryRead(out int sampled) || !reader.TryRead(out int prevSampled) ||
                 !reader.TryTake(kinds, 1, out var heldKinds) ||
                 !reader.TryTake(kinds, sizeof(int), out var slowCounts) ||
                 !reader.TryTake(kinds, sizeof(int), out var spillCounts) ||
@@ -691,6 +692,8 @@ namespace Tl.Unity
                 index.Dense->WalkSequence = walk;
             if (index.TickFastPulses != null)
                 *index.TickFastPulses = ((ulong)fastHi << 32) | fastLo;
+            if (index.TickOrderVersion != null)
+                *index.TickOrderVersion = orderVersion;
             if (index.SampledCount != null)
                 *index.SampledCount = sampled;
             if (index.PrevSampledCount != null)

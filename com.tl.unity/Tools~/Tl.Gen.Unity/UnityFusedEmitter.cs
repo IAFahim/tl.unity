@@ -615,7 +615,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __dst = __data + (long)(__at + __p) * sizeof(" + entry + ");");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(__dst, sizeof(" + entry + "));");
             W(writer, "*(global::Tl.KindEntry*)__dst = new global::Tl.KindEntry { Timeline = __s[__i].Timeline, Slot = (byte)__i, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "*(global::Tl.KindProvenance*)(__dst + sizeof(" + entry + ") - 4) = Index.PulseProvenance((int)__c - 1, __s[__i].Timeline);");
+            W(writer, "*(global::Tl.KindProvenance*)(__dst + sizeof(" + entry + ") - sizeof(global::Tl.KindProvenance)) = Index.PulseProvenance((int)__c - 1, __s[__i].Timeline);");
             W(writer, "*(" + kind.Decl.ValueTypeName + "*)(__dst + 8) = ((" + kind.Decl.ValueTypeName + "*)Values" + g + ")[__st[0] + __p];");
             W(writer, "}");
             W(writer, "__at += __cnt;");

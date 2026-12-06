@@ -535,11 +535,11 @@ public sealed unsafe partial class KindStore : IDisposable
         buf->Count = kept;
     }
 
-    internal void Close(int entity, int slot, ref Playback playback)
+    internal void Close(int entity, int slot, ref Playback playback, bool forward)
     {
         _players.SetPlaying(entity, true);
         if (_closedEntity != null) { _closedEntity[entity >> 6] |= 1ul << (entity & 63); _hasClosed = true; }
-        KindRules.Close(in _t, ref _kindRows, entity, ref playback, slot);
+        KindRules.Close(in _t, ref _kindRows, entity, ref playback, slot, forward ? 1 : -1);
     }
 
     internal struct Rows : IKindRows
@@ -691,7 +691,7 @@ public sealed unsafe partial class KindStore : IDisposable
                     {
                         var entry = table->At(row, index);
                         *entry = new KindEntry { Timeline = timeline, Slot = hit.Slot, Flags = KindEntryFlags.Pulse | KindEntryFlags.Ready };
-                        table->SetProvenance(row, index, new KindProvenance((ushort)((cell >> 1) - _pulseBase[timeline - 1]), (sbyte)((cell & 1) == 0 ? 1 : -1), 0));
+                        table->SetProvenance(row, index, new KindProvenance((ushort)((cell >> 1) - _pulseBase[timeline - 1]), (sbyte)((cell & 1) == 0 ? 1 : -1), 0) { Batch = 1 });
                         index++;
                         CopyValue((byte*)entry + table->ValueAt, values->Data + (nuint)n * (nuint)bytes, bytes);
                     }
@@ -721,11 +721,16 @@ public sealed unsafe partial class KindStore : IDisposable
         _sampled = false;
     }
 
+    internal void Defer()
+    {
+        for (var k = 0; k < _kindCount; k++)
+            if (_owner[k] == k && _tables[k] != null) _tables[k]->Defer();
+    }
+
     internal void TickPass(bool forward, TlWorkers? workers)
     {
         Sync();
         var words = _players.PlayingWords;
-        var hadSamples = _sampled;
         ClearSamples();
         var h = _players.Params.Header;
         if (_boundKinds != 0 && h != null && h->Bound != 0)
@@ -753,9 +758,6 @@ public sealed unsafe partial class KindStore : IDisposable
                 else _slowPulseMask &= ~(1ul << k);
             }
         }
-        if (hadSamples)
-            for (var k = 0; k < _kindCount; k++)
-                if (_owner[k] == k && _tables[k] != null) _tables[k]->Defer();
         _tickTablePulses = fast;
         _t.FastPulseMask = fast;
         DenseBegin(forward ? 1 : -1);
@@ -808,7 +810,7 @@ public sealed unsafe partial class KindStore : IDisposable
                 }
                 if (!table->IsEnabled(row)) continue;
                 _slowPulseMask |= 1ul << k;
-                var entry = table->AppendValue(row);
+                var entry = table->Append(row);
                 *entry = new KindEntry { Flags = KindEntryFlags.Pulse };
                 if (table->Grouped) *(ushort*)((byte*)entry + KindEntry.Bytes) = (ushort)k;
                 CopyValue((byte*)entry + table->ValueAt, at + 4, _valueBytes[k]);

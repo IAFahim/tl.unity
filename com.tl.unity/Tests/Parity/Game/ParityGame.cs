@@ -24,6 +24,30 @@ namespace ParityGame
             => result = new ReelClip { Reel = first.Reel + (int)((second.Reel - first.Reel) * factor) };
     }
 
+    [TlClip("Parity/Batch")]
+    public struct BatchClip
+    {
+        public int Value;
+    }
+
+    public struct BatchTrack : ITlTrack<BatchClip>
+    {
+        [Pulse(typeof(ScorePulse), On = ClipEvent.Start)]
+        public static int Fire(in TlFrame<BatchClip> frame) => frame.Clip.Value;
+    }
+
+    [TlClip("Parity/Interrupt")]
+    public struct InterruptClip
+    {
+        public int Value;
+    }
+
+    public struct InterruptTrack : ITlTrack<InterruptClip>
+    {
+        [Pulse(typeof(ScorePulse), On = ClipEvent.End)]
+        public static int Fire(in TlFrame<InterruptClip> frame) => frame.Direction * frame.Clip.Value;
+    }
+
     public struct LineTrack : ITlTrack<LineClip>
     {
         [Feeds(typeof(Caption))]

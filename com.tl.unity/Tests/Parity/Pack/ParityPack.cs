@@ -33,6 +33,19 @@ namespace ParityPack
         public static void Apply(in int reel, ref Screen screen) => screen.Reel = reel;
     }
 
+    [TlState]
+    public partial struct Score
+    {
+        public int Value;
+    }
+
+    [TlKind(Accepts = KindEntries.Pulses)]
+    public struct ScorePulse
+    {
+        public static void Combine(ref int total, in int next) => total += next;
+        public static void Apply(in int total, ref Score score) => score.Value = total;
+    }
+
     [TlClip("Parity/Mood")]
     public struct MoodClip
     {

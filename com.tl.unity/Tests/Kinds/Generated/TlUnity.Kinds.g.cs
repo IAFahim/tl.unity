@@ -6,7 +6,7 @@ using Unity.Collections;
 namespace KindGame
 {
 [InternalBufferCapacity(global::KindGame.KindCapacity.Damage)]
-[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
+[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 20)]
 public struct DamageEntry : IBufferElementData
 {
 public ushort Timeline; public ushort Step; public byte Slot; public byte Feeder; public global::Tl.KindEntryFlags Flags; public byte Reserved;
@@ -22,7 +22,7 @@ public static void Init(global::Unity.Entities.EntityManager entities, global::U
 public static global::Tl.Unity.KindPulses<int> Pulses(global::Tl.Unity.KindPulseWriter writer) { return new global::Tl.Unity.KindPulses<int>(writer, Id); }
 }
 [InternalBufferCapacity(global::KindGame.KindCapacity.Lift)]
-[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
+[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 20)]
 public struct LiftEntry : IBufferElementData
 {
 public ushort Timeline; public ushort Step; public byte Slot; public byte Feeder; public global::Tl.KindEntryFlags Flags; public byte Reserved;
@@ -37,7 +37,7 @@ public static global::Unity.Entities.ComponentType[] Types { get { return new gl
 public static void Init(global::Unity.Entities.EntityManager entities, global::Unity.Entities.Entity entity) { entities.SetComponentEnabled<LiftActive>(entity, false); }
 }
 [InternalBufferCapacity(global::KindGame.KindCapacity.Locomotion)]
-[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 20)]
+[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 24)]
 public struct LocomotionEntry : IBufferElementData
 {
 public ushort Timeline; public ushort Step; public byte Slot; public byte Feeder; public global::Tl.KindEntryFlags Flags; public byte Reserved;
@@ -52,7 +52,7 @@ public static global::Unity.Entities.ComponentType[] Types { get { return new gl
 public static void Init(global::Unity.Entities.EntityManager entities, global::Unity.Entities.Entity entity) { entities.SetComponentEnabled<LocomotionActive>(entity, false); }
 }
 [InternalBufferCapacity(global::KindGame.KindCapacity.StatChange)]
-[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
+[global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, Size = 20)]
 public struct StatChangeEntry : IBufferElementData
 {
 public ushort Timeline; public ushort Step; public byte Slot; public byte Feeder; public global::Tl.KindEntryFlags Flags; public byte Reserved;
@@ -115,10 +115,10 @@ default: return;
 public void Register(global::Tl.Unity.KindRegistry registry)
 {
 registry.AddEvents(typeof(global::Tl.Unity.TimelineEvent<global::KindGame.Cue>));
-registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Damage", typeof(global::KindGame.DamageEntry), typeof(global::KindGame.DamageActive), typeof(global::KindGame.DamageEnabled), 4, 16, "KindGame.Hit.Start:1", new global::System.Type[] { typeof(global::KindGame.Vitals_HealthData) }));
-registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Lift", typeof(global::KindGame.LiftEntry), typeof(global::KindGame.LiftActive), typeof(global::KindGame.LiftEnabled), 4, 16, "KindGame.Jump.Evaluate:0", new global::System.Type[] { typeof(global::KindGame.Movement_JumpPowerData), typeof(global::KindGame.Movement_MotionData) }));
-registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Locomotion", typeof(global::KindGame.LocomotionEntry), typeof(global::KindGame.LocomotionActive), typeof(global::KindGame.LocomotionEnabled), 8, 20, "KindGame.Walk.Evaluate:0", new global::System.Type[] { typeof(global::KindGame.Movement_MotionData), typeof(global::KindGame.Movement_TargetData), typeof(global::KindGame.Movement_WalkStatData) }));
-registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.StatChange", typeof(global::KindGame.StatChangeEntry), typeof(global::KindGame.StatChangeActive), typeof(global::KindGame.StatChangeEnabled), 4, 16, "KindGame.ChangeStat.Start:1\nKindGame.Steps.OnStep:3", new global::System.Type[] { typeof(global::KindGame.Movement_StaminaData) }));
+registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Damage", typeof(global::KindGame.DamageEntry), typeof(global::KindGame.DamageActive), typeof(global::KindGame.DamageEnabled), 4, 20, "KindGame.Hit.Start:1", new global::System.Type[] { typeof(global::KindGame.Vitals_HealthData) }));
+registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Lift", typeof(global::KindGame.LiftEntry), typeof(global::KindGame.LiftActive), typeof(global::KindGame.LiftEnabled), 4, 20, "KindGame.Jump.Evaluate:0", new global::System.Type[] { typeof(global::KindGame.Movement_JumpPowerData), typeof(global::KindGame.Movement_MotionData) }));
+registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.Locomotion", typeof(global::KindGame.LocomotionEntry), typeof(global::KindGame.LocomotionActive), typeof(global::KindGame.LocomotionEnabled), 8, 24, "KindGame.Walk.Evaluate:0", new global::System.Type[] { typeof(global::KindGame.Movement_MotionData), typeof(global::KindGame.Movement_TargetData), typeof(global::KindGame.Movement_WalkStatData) }));
+registry.Add(new global::Tl.Unity.KindDescriptor("KindGame.StatChange", typeof(global::KindGame.StatChangeEntry), typeof(global::KindGame.StatChangeActive), typeof(global::KindGame.StatChangeEnabled), 4, 20, "KindGame.ChangeStat.Start:1\nKindGame.Steps.OnStep:3", new global::System.Type[] { typeof(global::KindGame.Movement_StaminaData) }));
 }
 }
 internal static unsafe class TlUnityFrames

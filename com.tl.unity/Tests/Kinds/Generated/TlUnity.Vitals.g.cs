@@ -74,15 +74,15 @@ var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;
 var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();
 var __sampled = __cross != null;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __sj = 0; __sj < __sk; __sj++)
+for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
 {
 int __total = default;
 var __has = false;
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - 4);
-if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;
+var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
+if (!__batch.Includes(__prov)) continue;
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
@@ -281,6 +281,7 @@ while (end < n && items[end].Entity == e) end++;
 if (!Storage.Exists(e)) { i = end; continue; }
 var info = Storage[e];
 var chunk = info.Chunk;
+if (!chunk.Has(ref EnabledHandle)) { i = end; continue; }
 var __row = info.IndexInChunk;
 if (!lastValid || !chunk.Equals(lastChunk))
 {
@@ -328,7 +329,7 @@ for (var p = 0; p < cnt; p++)
 var dst = dstBase + (long)at * stride;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);
 *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[j].Timeline, Slot = items[j].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-*(global::Tl.KindProvenance*)(dst + stride - 4) = items[j].Provenance;
+*(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = items[j].Provenance;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);
 at++;
 }
@@ -376,7 +377,7 @@ for (var p = 0; p < cnt; p++)
 var dst = dstBase + (long)p * stride;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);
 *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[i].Timeline, Slot = items[i].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-*(global::Tl.KindProvenance*)(dst + stride - 4) = items[i].Provenance;
+*(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = items[i].Provenance;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);
 }
 if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);

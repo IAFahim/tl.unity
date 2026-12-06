@@ -301,6 +301,32 @@ namespace KindPure
         }
 
         [Test]
+        public unsafe void DenseRewindConsumesTheTickZeroInverseOnArrivalOnly()
+        {
+            using var dense = new PureWorld(1, PureControls.TickZeroLibrary(), true);
+            var entity = dense.Rows[0];
+            int Stamina() => dense.Entities.GetComponentData<Movement_StaminaData>(entity).Value.Value;
+            var initial = Stamina();
+            dense.Start(0, PureControls.Loop, 0);
+            for (var i = 0; i < 5; i++) dense.Step(true);
+            Assert.IsTrue(dense.PulsesPrecombined("KindPure.StatChange"));
+            Assert.AreEqual(initial + 3, Stamina());
+
+            for (var i = 0; i < 3; i++) dense.Step(false);
+            Assert.AreEqual(1, dense.DenseRows());
+            var slot = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(dense.Entities, entity, &slot, 1));
+            Assert.AreEqual(1, slot.Tick);
+
+            dense.Step(false);
+            Assert.AreEqual(1, TimelineTicks.Read(dense.Entities, entity, &slot, 1));
+            Assert.AreEqual(0, slot.Tick);
+            Assert.AreEqual(initial, Stamina());
+            dense.Step(false);
+            Assert.AreEqual(initial, Stamina());
+        }
+
+        [Test]
         public unsafe void FlushedHitsKeepTheExplicitEntryOrderWhenTheConsumerSkipsAStep()
         {
             using var dense = new PureWorld(1, _first, true);

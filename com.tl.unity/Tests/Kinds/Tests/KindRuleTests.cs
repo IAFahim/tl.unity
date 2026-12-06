@@ -564,6 +564,50 @@ namespace KindGame
         }
 
         [Test]
+        public unsafe void RestoringFastPulsesUsesTheOriginalEntityAfterAChunkMove()
+        {
+            Steps(2);
+            _game.Start(0, KindWorld.Stomp);
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            using var library = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = library.GetSingleton<TimelineLibrary>().Kinds;
+            var damage = index.KindOf(DamageKind.Id);
+            Assert.GreaterOrEqual(damage, 0);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << damage));
+            var hits = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
+            Assert.AreEqual(1, hits);
+            var oldChunk = entities.GetChunk(row);
+
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(entities, ref snapshot));
+                entities.AddComponentData(row, new Aim { Target = _game.Rows[1] });
+                Assert.AreNotEqual(oldChunk, entities.GetChunk(row));
+                _game.TickHandle.Update(_game.World.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+
+                Assert.IsTrue(snapshotter.Restore(entities, in snapshot));
+                _game.VitalsHandle.Update(_game.World.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+                Assert.AreEqual(975, _game.Health(0));
+                for (var i = 1; i < Rows; i++) Assert.AreEqual(1000, _game.Health(i));
+            }
+            finally
+            {
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        [Test]
         public void BackToBackTicksWithoutVitalsPreserveFastPulses()
         {
             _game.Step();

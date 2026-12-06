@@ -174,6 +174,96 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void KindFreeSceneRowsAdvanceAndRaiseClipEvents()
+        {
+            var timeline = Timeline("KindFree");
+            var track = timeline.CreateTrack<TlTrack>(null, "Toll");
+            track.Template = new AutoKinds_TollClip_TlData();
+            var clip = track.CreateClip<TlClip>();
+            clip.start = 2 / 60.0;
+            clip.duration = 3 / 60.0;
+            ((AutoKinds_TollClip_TlData)((TlClip)clip.asset).Data).Rings = 17;
+            using var library = PackTestLibrary(timeline);
+            Assert.AreEqual(0, library.Component.Kinds.KindCount);
+
+            using var world = new World("KindFreeScene");
+            var entities = world.EntityManager;
+            library.Publish(entities);
+            var scene = new TlSceneData();
+            scene.Entities.Add(new TlSceneData.EntityData());
+            var row = TlSceneRun.Spawn(entities, scene)[0];
+            Assert.IsTrue(entities.HasComponent<TimelinePlaying>(row));
+            entities.AddBuffer<TimelineEvent<AutoKinds.Ding>>(row);
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, library.Find("KindFree")));
+
+            var requests = world.CreateSystem<TimelineRequestSystem>();
+            var advance = world.CreateSystem<TimelineAdvanceSystem>();
+            var kinds = world.CreateSystem<TimelineKindTickSystem>();
+            var jobs = typeof(AutoKinds.TollTrack).Assembly.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs", true);
+            var events = world.CreateSystem(typeof(TlKindSystem<>).MakeGenericType(jobs));
+            for (var tick = 1; tick <= 3; tick++)
+            {
+                requests.Update(world.Unmanaged);
+                advance.Update(world.Unmanaged);
+                kinds.Update(world.Unmanaged);
+                events.Update(world.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+                Assert.AreEqual(tick, entities.GetBuffer<Playback>(row)[0].Tick);
+                Assert.AreEqual(tick == 2 ? "17" : "", Rings(entities.GetBuffer<TimelineEvent<AutoKinds.Ding>>(row), static ding => ding.Rings));
+            }
+        }
+
+        [Test]
+        public void ADeferredLocalInterruptionKeepsTheDirectionOfTheStop()
+        {
+            var timeline = Timeline("ReversedFade");
+            var track = timeline.CreateTrack<TlTrack>(null, "Fade");
+            track.Template = new AutoKinds_FadeClip_TlData();
+            var clip = track.CreateClip<TlClip>();
+            clip.start = 0;
+            clip.duration = 1;
+            using var library = PackTestLibrary(timeline, typeof(AutoKinds.FadeTrack).Assembly);
+            using var world = new World("LocalInterruption");
+            var entities = world.EntityManager;
+            library.Publish(entities);
+            var row = entities.CreateEntity(typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(AutoKinds.Lamp));
+            var reach = world.CreateSystem<TlKindReachSystem>();
+            var tick = world.CreateSystem<TimelineKindTickSystem>();
+            var jobs = typeof(AutoKinds.FadeTrack).Assembly.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs", true);
+            var apply = world.CreateSystem(typeof(TlKindSystem<>).MakeGenericType(jobs));
+            void Step(bool dispatch)
+            {
+                reach.Update(world.Unmanaged);
+                tick.Update(world.Unmanaged);
+                if (dispatch) apply.Update(world.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+            }
+            var timelineId = library.Find("ReversedFade");
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, timelineId, 4));
+            Step(true);
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Reverse(0, timelineId, true));
+            Step(true);
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Stop(0, timelineId));
+            Step(false);
+            Assert.AreEqual(0, entities.GetComponentData<AutoKinds.Lamp>(row).Ends);
+            using var step = entities.CreateEntityQuery(typeof(TimelineStep));
+            step.SetSingleton(new TimelineStep { Forward = false });
+            Step(true);
+            Assert.AreEqual(-1, entities.GetComponentData<AutoKinds.Lamp>(row).Ends);
+        }
+
+        static TlLibrary PackTestLibrary(TimelineAsset timeline, params Assembly[] kindSources)
+        {
+            var catalog = global::Tl.Gen.Tlb.LibraryBake.Kinds(kindSources);
+            var baker = new TlBaker(null, Entity.Null, new HashSet<ComponentType>(), null);
+            using var blob = TlTimelinePacker.Pack(timeline, 60, catalog, ref baker, timeline, out _);
+            using var library = new TlLibrary();
+            var errors = new List<string>();
+            Assert.IsTrue(library.Add(new[] { blob }, errors), string.Join("\n", errors));
+            return TlLibrary.FromBytes(library.Bytes);
+        }
+
+        [Test]
         public void TheMarkerMenuStubBecomesATlMarkerInOneUndoStep()
         {
             var timeline = Timeline("Bells");

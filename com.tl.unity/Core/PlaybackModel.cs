@@ -429,12 +429,12 @@ public sealed unsafe class PlaybackTable : IDisposable
         return _blocks + offset;
     }
 
-    internal void CloseSlot(int entity, int slot)
+    internal void CloseSlot(int entity, int slot, bool forward)
     {
         var slots = SlotsOf(entity);
         ClosingList.Add(_closing, entity, slot, in slots[slot]);
         if (_kinds == null) RemoveSlot(entity, slot);
-        else _kinds.Close(entity, slot, ref slots[slot]);
+        else _kinds.Close(entity, slot, ref slots[slot], forward);
     }
 
     internal void ResetEntity(int entity)
@@ -481,12 +481,14 @@ public sealed unsafe class PlaybackTable : IDisposable
     {
         readonly PlaybackTable _table;
         readonly int _entity;
+        readonly bool _forward;
         Playback* _items;
 
-        public Slots(PlaybackTable table, int entity)
+        public Slots(PlaybackTable table, int entity, bool forward = true)
         {
             _table = table;
             _entity = entity;
+            _forward = forward;
             _items = table.SlotsOf(entity);
         }
 
@@ -533,7 +535,7 @@ public sealed unsafe class PlaybackTable : IDisposable
 
         public void Close(int index)
         {
-            _table.CloseSlot(_entity, index);
+            _table.CloseSlot(_entity, index, _forward);
             _items = _table.SlotsOf(_entity);
         }
 

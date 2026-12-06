@@ -323,7 +323,11 @@ namespace KindPure
             return timeline;
         }
 
-        public static byte[] Library(bool second)
+        public static byte[] Library(bool second) => BakeLibrary(second, false);
+
+        public static byte[] TickZeroLibrary() => BakeLibrary(false, true);
+
+        static byte[] BakeLibrary(bool second, bool zeroStat)
         {
             var lift = second ? 1 : 0;
             var timelines = new List<TypedTimeline>
@@ -331,7 +335,7 @@ namespace KindPure
                 Timeline("arc", 20, false, false, "walk", Arcs(lift, (0, 12, 2), (8, 18, 3)), Walks(lift, (4, 16, 1)), Hits(lift, 2, 9, 3), Stats(lift, 5, 15, 2)),
                 Timeline("end", 18, false, false, null, Arcs(lift, (3, 15, 1)), Walks(lift, (0, 18, 0)), Walks(lift, (6, 12, 2)), Hits(lift, 10, 14, 4)),
                 Timeline("hold", 16, false, true, null, Walks(lift, (2, 14, 1)), Arcs(lift, (0, 16, 4)), Stats(lift, 3, 8, 1)),
-                Timeline("loop", 24, true, false, null, Arcs(lift, (0, 10, 1), (6, 16, 2)), Walks(lift, (4, 20, 2)), Walks(lift, (0, 24, 0)), Hits(lift, 0, 3, 2), Stats(lift, 12, 20, 3)),
+                Timeline("loop", 24, true, false, null, Arcs(lift, (0, 10, 1), (6, 16, 2)), Walks(lift, (4, 20, 2)), Walks(lift, (0, 24, 0)), Hits(lift, 0, 3, 2), Stats(lift, zeroStat ? 0u : 12u, 20, 3)),
                 Timeline("walk", 30, true, false, null, Walks(lift, (0, 10, 1), (6, 16, 2)), Walks(lift, (4, 20, 0)), Arcs(lift, (2, 28, 3)), Hits(lift, 15, 25, 1), Stats(lift, 1, 29, 1)),
             };
             var names = new List<string>();

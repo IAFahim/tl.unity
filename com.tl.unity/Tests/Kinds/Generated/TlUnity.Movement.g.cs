@@ -119,10 +119,13 @@ var __clock = __clocks == null ? (ushort)0 : __clocks[__row];
 var __listed = false;
 var __sampled = __smp != 0;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __sj = 0; __sj < __sk; __sj++)
+for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
 {
 float __total = default;
 var __has = false;
+var __sj = __batch.Substep;
+if (__sj >= 0)
+{
 var __spans = (Index.SpanKinds >> __kid & 1) != 0;
 for (var __q = 0; __spans && __q < __cnt + __smp; __q++)
 {
@@ -184,11 +187,12 @@ if (__has) global::KindGame.Lift.Combine(ref __total, in __v);
 else { __total = __v; __has = true; }
 }
 }
+}
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - 4);
-if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;
+var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
+if (!__batch.Includes(__prov)) continue;
 float __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(float*)((byte*)__en + 8);
@@ -297,10 +301,13 @@ var __clock = __clocks == null ? (ushort)0 : __clocks[__row];
 var __listed = false;
 var __sampled = __smp != 0;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __sj = 0; __sj < __sk; __sj++)
+for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
 {
 global::KindGame.Speed __total = default;
 var __has = false;
+var __sj = __batch.Substep;
+if (__sj >= 0)
+{
 var __spans = (Index.SpanKinds >> __kid & 1) != 0;
 for (var __q = 0; __spans && __q < __cnt + __smp; __q++)
 {
@@ -352,11 +359,12 @@ if (__has) global::KindGame.Locomotion.Combine(ref __total, in __v);
 else { __total = __v; __has = true; }
 }
 }
+}
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - 4);
-if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;
+var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
+if (!__batch.Includes(__prov)) continue;
 global::KindGame.Speed __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(global::KindGame.Speed*)((byte*)__en + 8);
@@ -447,13 +455,13 @@ var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;
 var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();
 var __sampled = __cross != null;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __sj = 0; __sj < __sk; __sj++)
+for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
 {
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - 4);
-if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;
+var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
+if (!__batch.Includes(__prov)) continue;
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);

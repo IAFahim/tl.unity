@@ -17,7 +17,9 @@ public sealed partial class TimelineWorld
         return new Requests(players.Consumer, -1, -1);
     }
 
-    public unsafe void ApplyRequests(PlaybackTable players)
+    public void ApplyRequests(PlaybackTable players) => ApplyRequests(players, true, false);
+
+    unsafe void ApplyRequests(PlaybackTable players, bool forward, bool ticking)
     {
         if (players is null) throw new ArgumentNullException(nameof(players));
         if (players.Kinds != null) players.Kinds.Sync();
@@ -29,8 +31,9 @@ public sealed partial class TimelineWorld
             RequestQueue.Clear(players.Pending);
             throw bad;
         }
-        Drain(players, players.Consumer);
-        Drain(players, players.Pending);
+        if (ticking) players.Kinds!.Defer();
+        Drain(players, players.Consumer, forward);
+        Drain(players, players.Pending, forward);
     }
 
     unsafe Exception? Invalid(PlaybackTable players, RequestQueue* queue)
@@ -54,7 +57,7 @@ public sealed partial class TimelineWorld
         if (players is null) throw new ArgumentNullException(nameof(players));
         var kinds = players.Kinds ?? throw new InvalidOperationException("Tick needs a KindStore attached to the PlaybackTable; use Advance for kind-free playback.");
         ClosingList.Clear(players.Closing);
-        ApplyRequests(players);
+        ApplyRequests(players, forward, true);
         kinds.TickPass(forward, workers);
     }
 
@@ -202,11 +205,11 @@ public sealed partial class TimelineWorld
         return AdvanceResult.Kept;
     }
 
-    unsafe void Drain(PlaybackTable players, RequestQueue* queue)
+    unsafe void Drain(PlaybackTable players, RequestQueue* queue, bool forward)
     {
         var drained = queue->Count;
         RequestQueue.SortStable(queue);
-        for (var i = 0; i < queue->Count; i++) ApplyRecord(players, queue->Item(i));
+        for (var i = 0; i < queue->Count; i++) ApplyRecord(players, queue->Item(i), forward);
         RequestQueue.Clear(queue);
         RequestQueue.Trim(queue, drained);
     }
@@ -239,14 +242,14 @@ public sealed partial class TimelineWorld
         players.LibraryEpoch = PlaybackEpoch;
     }
 
-    unsafe void ApplyRecord(PlaybackTable players, in RequestRecord record)
+    unsafe void ApplyRecord(PlaybackTable players, in RequestRecord record, bool forward)
     {
         if (record.Op == RequestOp.Start && record.Timeline == 0) return;
         players.Edit(record.Entity);
         try
         {
             if (record.Op == RequestOp.Reset) { players.ResetEntity(record.Entity); return; }
-            var slots = new PlaybackTable.Slots(players, record.Entity);
+            var slots = new PlaybackTable.Slots(players, record.Entity, forward);
             PlaybackRules.Apply(ref slots, _view.Timelines, _view.TimelineCount, record.Op, record.Timeline, record.At, record.InstanceKey);
             players.SetPlaying(record.Entity, true);
         }

@@ -249,7 +249,7 @@ namespace Tl.Unity
                             }
                             else
                             {
-                                exact = Stops(in index, pulseBase, next, dir, lanes);
+                                exact = next == 0 || Stops(in index, pulseBase, next, dir, lanes);
                                 arrives = exact;
                             }
                             var gap = arrives ? 1u : 1u + (leave[row + step] & 0xFFFFu);

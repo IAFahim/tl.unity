@@ -52,24 +52,29 @@ namespace ParityTests
                 Apply = World.CreateSystem(typeof(TlKindSystem<>).MakeGenericType(typeof(Caption).Assembly.GetType("Tl.Generated.TlAuto_Tl_Unity_ParityPack_Jobs", true)));
                 for (var e = 0; e < Rows_; e++)
                 {
-                    var types = new System.Collections.Generic.List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Screen), typeof(Stage) };
+                    var types = new System.Collections.Generic.List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Screen), typeof(Score), typeof(Stage) };
                     types.AddRange(CaptionKind.Types);
                     types.AddRange(MoodKind.Types);
                     types.AddRange(ReelKind.Types);
+                    types.AddRange(ScorePulseKind.Types);
                     Rows[e] = Entities.CreateEntity(types.ToArray());
                     Entities.SetComponentEnabled<TimelinePlaying>(Rows[e], false);
                     CaptionKind.Init(Entities, Rows[e]);
                     MoodKind.Init(Entities, Rows[e]);
                     ReelKind.Init(Entities, Rows[e]);
+                    ScorePulseKind.Init(Entities, Rows[e]);
                     Entities.SetComponentData(Rows[e], new Stage { Offset = e * 100 });
                 }
             }
 
-            public void Step()
+            public void Step(bool dispatch = true)
             {
                 Tick.Update(World.Unmanaged);
-                Feed.Update(World.Unmanaged);
-                Apply.Update(World.Unmanaged);
+                if (dispatch)
+                {
+                    Feed.Update(World.Unmanaged);
+                    Apply.Update(World.Unmanaged);
+                }
                 Entities.CompleteAllTrackedJobs();
             }
 
@@ -77,6 +82,43 @@ namespace ParityTests
             {
                 World.Dispose();
                 Library.Dispose();
+            }
+        }
+
+        [TestCase(0, 13)]
+        [TestCase(1, 19)]
+        [TestCase(2, -23)]
+        [TestCase(3, 19)]
+        public void DeferredPulseResultsMatchImmediateDispatchAndDotNet(int scenario, int expected)
+        {
+            foreach (var defer in new[] { false, true })
+            {
+                using var rig = new Rig();
+                var row = rig.Rows[0];
+                void Request(TimelineRequest request) => rig.Entities.GetBuffer<TimelineRequest>(row).Add(request);
+                if (scenario == 2)
+                {
+                    Request(TimelineRequest.Start(0, 7, 4));
+                    rig.Step();
+                    Request(TimelineRequest.Reverse(0, 7, true));
+                    rig.Step();
+                    Request(TimelineRequest.Stop(0, 7));
+                    rig.Step(!defer);
+                    using var step = rig.Entities.CreateEntityQuery(typeof(TimelineStep));
+                    step.SetSingleton(new TimelineStep { Forward = false });
+                }
+                else
+                {
+                    Request(TimelineRequest.Start(0, 6));
+                    rig.Step();
+                    Request(TimelineRequest.SetSpeed(0, 6, 32));
+                    rig.Step(!defer);
+                    Request(TimelineRequest.SetSpeed(0, 6, 16));
+                    if (scenario is 1 or 3) rig.Step(!defer);
+                    if (scenario == 1) rig.Step(!defer);
+                }
+                rig.Step();
+                Assert.AreEqual(expected, rig.Entities.GetComponentData<Score>(row).Value, "defer = " + defer);
             }
         }
 

@@ -26,11 +26,33 @@ public struct KindEntry
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
-public readonly struct KindProvenance(ushort tick, sbyte direction, byte substep)
+public struct KindProvenance(ushort tick, sbyte direction, byte substep)
 {
     public readonly ushort Tick = tick;
     public readonly sbyte Direction = direction;
     public readonly byte Substep = substep;
+    public int Batch;
+}
+
+[EditorBrowsable(EditorBrowsableState.Never)]
+public struct KindBatch(int entries)
+{
+    int _batch = entries == 0 ? 0 : 1;
+    int _next;
+    public readonly int Substep => Math.Max(-1, -_batch);
+
+    public bool Includes(KindProvenance value)
+    {
+        if (_batch <= 0) return value.Batch == 0 && value.Substep == -_batch;
+        if (value.Batch > _batch && (_next == 0 || value.Batch < _next)) _next = value.Batch;
+        return value.Batch == _batch;
+    }
+
+    public void Advance()
+    {
+        _batch = _batch > 0 ? _next : _batch - 1;
+        _next = 0;
+    }
 }
 
 public unsafe struct KindTable
@@ -80,18 +102,14 @@ public unsafe struct KindTable
     internal static void Free(KindTable* t)
     {
         if (t == null) return;
-        if (t->_heap != null)
+        for (var r = 0; r < t->Rows; r++)
         {
-            for (var r = 0; r < t->Rows; r++)
-                NativeMemory.AlignedFree(t->_heap[r]);
-            NativeMemory.AlignedFree(t->_heap);
+            if (t->IsSpilled(r)) NativeMemory.AlignedFree(t->HeapOf(r));
+            NativeMemory.AlignedFree(t->_provenance[r]);
         }
-        if (t->Inline != 0)
-            for (var r = 0; r < t->Rows; r++)
-                if (t->IsSpilled(r)) NativeMemory.AlignedFree(*(byte**)(t->_inline + (nuint)r * (nuint)t->Inline * (nuint)t->Stride));
-        KindStore.Free4(t->Entity, t->_inline, t->Length, t->Spilled);
-        for (var r = 0; r < t->Rows; r++) NativeMemory.AlignedFree(t->_provenance[r]);
-        KindStore.Free4(t->Active, t->Enabled, t->_provenance, t);
+        KindStore.Free4(t->Entity, t->_inline, t->Length, t->_heap);
+        KindStore.Free4(t->Active, t->Enabled, t->_provenance, t->Spilled);
+        NativeMemory.AlignedFree(t);
     }
 
     public long StorageBytesPerRow => 6 + (long)Inline * Stride;
@@ -124,23 +142,13 @@ public unsafe struct KindTable
 
     public KindEntry* Append(int row)
     {
-        ClearProvenance(row, Length[row]);
-        return AppendValue(row);
-    }
-
-    internal KindEntry* AppendValue(int row)
-    {
         var length = Length[row];
+        var values = _provenance[row];
+        if (values != null && length < *(int*)values) values[length + 1] = default;
         if (length == Capacity(row)) Grow(row);
         Length[row] = (ushort)(length + 1);
         SetBit(Active, row, true);
         return At(row, length);
-    }
-
-    internal void ClearProvenance(int row, int index)
-    {
-        var values = _provenance[row];
-        if (values != null && index < *(int*)values) values[index + 1] = default;
     }
 
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -238,10 +246,14 @@ public unsafe struct KindTable
             {
                 var row = (w << 6) + KindStore.Tz(active);
                 var length = Length[row];
+                var first = 1;
+                for (var j = 0; j < length; j++) first = Math.Max(first, Provenance(row, j).Batch + 1);
                 for (var j = 0; j < length; j++)
                 {
-                    var entry = At(row, j);
-                    if ((entry->Flags & KindEntryFlags.Pulse) != 0) entry->Flags |= KindEntryFlags.Deferred;
+                    var provenance = Provenance(row, j);
+                    if (provenance.Batch != 0 || (At(row, j)->Flags & KindEntryFlags.Pulse) == 0) continue;
+                    provenance.Batch = first + provenance.Substep;
+                    SetProvenance(row, j, provenance);
                 }
             }
     }

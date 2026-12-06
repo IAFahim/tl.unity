@@ -24,8 +24,8 @@ namespace Tl.Unity
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
-            _requestQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineRequest>().WithAllRW<Playback>().WithAbsent<TimelinePlaying>().Build(ref state);
-            _bare = new EntityQueryBuilder(Allocator.Temp).WithAll<Playback>().WithAbsent<TimelinePlaying>().WithAbsent<PlaybackSideState>().Build(ref state);
+            _requestQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineRequest>().WithAllRW<Playback>().Build(ref state);
+            _bare = new EntityQueryBuilder(Allocator.Temp).WithAll<Playback>().WithAbsent<PlaybackSideState>().Build(ref state);
             _closedQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>().WithAllRW<ClosedPlayback>().Build(ref state);
             state.RequireForUpdate<TimelineLibrary>();
         }
@@ -33,9 +33,10 @@ namespace Tl.Unity
         [BurstCompile]
         public unsafe void OnUpdate(ref SystemState state)
         {
-            var view = SystemAPI.GetSingleton<TimelineLibrary>().View;
-            if (!view.Kinds.IsEmpty)
+            var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            if (library.Kinds.KindCount != 0)
                 return;
+            var view = library.View;
             if (!_bare.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<PlaybackSideState>(_bare);
             var sweep = (++_steps & 63) == 0;
             var entities = _requestQuery.ToEntityArray(Allocator.Temp);
@@ -87,16 +88,17 @@ namespace Tl.Unity
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
-            _playbackQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>().WithAbsent<TimelinePlaying>().Build(ref state);
+            _playbackQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>().Build(ref state);
             state.RequireForUpdate<TimelineLibrary>();
         }
 
         [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
-            var view = SystemAPI.GetSingleton<TimelineLibrary>().View;
-            if (!view.Kinds.IsEmpty)
+            var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            if (library.Kinds.KindCount != 0)
                 return;
+            var view = library.View;
             var forward = !SystemAPI.TryGetSingleton<TimelineStep>(out var step) || step.Forward;
             state.Dependency = TimelineJobs.ScheduleAdvance(ref state, _playbackQuery, view, forward, state.Dependency);
         }

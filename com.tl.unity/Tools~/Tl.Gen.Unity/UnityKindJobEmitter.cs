@@ -688,6 +688,7 @@ namespace Tl.Gen.Unity
             W(writer, "if (!Storage.Exists(e)) { i = end; continue; }");
             W(writer, "var info = Storage[e];");
             W(writer, "var chunk = info.Chunk;");
+            W(writer, "if (!chunk.Has(ref EnabledHandle)) { i = end; continue; }");
             W(writer, "var __row = info.IndexInChunk;");
             W(writer, "if (!lastValid || !chunk.Equals(lastChunk))");
             W(writer, "{");
@@ -752,7 +753,7 @@ namespace Tl.Gen.Unity
             W(writer, "var dst = dstBase + (long)at * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
             W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[j].Timeline, Slot = items[j].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - 4) = items[j].Provenance;");
+            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = items[j].Provenance;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "at++;");
             W(writer, "}");
@@ -800,7 +801,7 @@ namespace Tl.Gen.Unity
             W(writer, "var dst = dstBase + (long)p * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
             W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[i].Timeline, Slot = items[i].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
-            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - 4) = items[i].Provenance;");
+            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = items[i].Provenance;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "}");
             W(writer, "if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);");
@@ -1218,8 +1219,8 @@ namespace Tl.Gen.Unity
             W(writer, "for (var __j = 0; __j < __len; __j++)");
             W(writer, "{");
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * " + strideVar + ");");
-            W(writer, "var __prov = *(global::Tl.KindProvenance*)((byte*)__en + " + strideVar + " - 4);");
-            W(writer, "if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;");
+            W(writer, "var __prov = *(global::Tl.KindProvenance*)((byte*)__en + " + strideVar + " - sizeof(global::Tl.KindProvenance));");
+            W(writer, "if (!__batch.Includes(__prov)) continue;");
             W(writer, value + " __v = default;");
             W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)");
             W(writer, "__v = *(" + value + "*)((byte*)__en + " + (kind.Group.Length == 0 ? 8 : 12) + ");");
@@ -1464,11 +1465,12 @@ namespace Tl.Gen.Unity
                 W(writer, "__buf = __acc" + i + "[__row]; __len = __buf.Length; __data = (byte*)__buf.GetUnsafePtr();");
                 W(writer, "}");
                 W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");
-                W(writer, "for (var __sj = 0; __sj < __sk; __sj++)");
+                W(writer, "for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())");
                 W(writer, "{");
-                W(writer, value + " __total = __ft" + i + ";");
-                W(writer, "var __has = __fh" + i + ";");
-                W(writer, "if (__sampled)");
+                W(writer, "var __sj = __batch.Substep;");
+                W(writer, value + " __total = __sj >= 0 ? __ft" + i + " : default;");
+                W(writer, "var __has = __sj >= 0 && __fh" + i + ";");
+                W(writer, "if (__sj >= 0 && __sampled)");
                 W(writer, "{");
                 EmitValueWalk(writer, kind);
                 W(writer, "}");
@@ -1584,12 +1586,18 @@ namespace Tl.Gen.Unity
                 W(writer, "var __sampled = __smp != 0;");
                 W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");
             }
-            W(writer, "for (var __sj = 0; __sj < __sk; __sj++)");
+            W(writer, "for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())");
             W(writer, "{");
             if (!kind.Each)
             {
                 W(writer, value + " __total = default;");
                 W(writer, "var __has = false;");
+            }
+            if (!spanless)
+            {
+                W(writer, "var __sj = __batch.Substep;");
+                W(writer, "if (__sj >= 0)");
+                W(writer, "{");
             }
             if (useValues)
             {
@@ -1621,6 +1629,8 @@ namespace Tl.Gen.Unity
                 W(writer, "}");
             }
             if (useValues)
+                W(writer, "}");
+            if (!spanless)
                 W(writer, "}");
             EmitEntryWalk(writer, shape, assignment, assignmentIndex, kind, feeders, "__stride", tail);
             if (!kind.Each)
