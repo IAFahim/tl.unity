@@ -11,67 +11,72 @@ namespace Tl.Unity.Editor
     {
         public static List<TimelineAsset> Collect(IBaker baker, PlayableDirector director, TlAlsoPlays alsoPlays = null)
         {
-            var result = new List<TimelineAsset>();
-            var visited = new HashSet<TimelineAsset>();
-            var queue = new Queue<TimelineAsset>();
             baker.DependsOn(director.playableAsset);
+            return Closure(Roots(director, alsoPlays), baker).Where(HasTl).ToList();
+        }
+
+        internal static IEnumerable<TimelineAsset> Roots(PlayableDirector director, TlAlsoPlays alsoPlays)
+        {
             if (director.playableAsset is TimelineAsset first)
-                queue.Enqueue(first);
+                yield return first;
             if (alsoPlays != null)
                 foreach (var other in alsoPlays.Timelines.Concat(alsoPlays.PlayOnAwake))
                     if (other != null)
-                    {
-                        baker.DependsOn(other);
-                        queue.Enqueue(other);
-                    }
+                        yield return other;
+        }
+
+        internal static IEnumerable<TimelineAsset> Closure(IEnumerable<TimelineAsset> roots, IBaker baker = null)
+        {
+            var visited = new HashSet<TimelineAsset>();
+            var queue = new Queue<TimelineAsset>(roots);
             while (queue.Count > 0)
             {
                 var timeline = queue.Dequeue();
                 if (timeline == null || !visited.Add(timeline))
                     continue;
-                baker.DependsOn(timeline);
+                baker?.DependsOn(timeline);
                 if (timeline.markerTrack != null)
-                    baker.DependsOn(timeline.markerTrack);
+                    baker?.DependsOn(timeline.markerTrack);
                 var settings = Settings(timeline);
                 if (settings != null)
                 {
-                    baker.DependsOn(settings);
+                    baker?.DependsOn(settings);
                     if (settings.Next != null)
-                        baker.DependsOn(settings.Next);
+                        baker?.DependsOn(settings.Next);
                     if (settings.End == TlEnd.Next && settings.Next != null)
                         queue.Enqueue(settings.Next);
                 }
-                var tracks = 0;
-                foreach (var track in timeline.GetOutputTracks())
+                foreach (var track in timeline.GetOutputTracks().OfType<TlTrack>())
                 {
-                    if (track is not TlTrack tl)
-                        continue;
-                    baker.DependsOn(tl);
-                    for (var parent = tl.parent as TrackAsset; parent != null; parent = parent.parent as TrackAsset)
-                        baker.DependsOn(parent);
-                    foreach (var clip in tl.GetClips())
+                    baker?.DependsOn(track);
+                    for (var parent = track.parent as TrackAsset; parent != null; parent = parent.parent as TrackAsset)
+                        baker?.DependsOn(parent);
+                    foreach (var clip in track.GetClips())
                     {
-                        baker.DependsOn(clip.asset);
+                        baker?.DependsOn(clip.asset);
                         foreach (var target in Targets((clip.asset as TlClip)?.Data))
                         {
-                            baker.DependsOn(target);
+                            baker?.DependsOn(target);
                             queue.Enqueue(target);
                         }
                     }
-                    tracks++;
                 }
                 foreach (var marker in Markers(timeline))
                 {
-                    baker.DependsOn(marker);
+                    baker?.DependsOn(marker);
                     if (marker.parent != null)
-                        baker.DependsOn(marker.parent);
-                    tracks++;
+                        baker?.DependsOn(marker.parent);
+                    foreach (var target in Targets(marker.Data))
+                    {
+                        baker?.DependsOn(target);
+                        queue.Enqueue(target);
+                    }
                 }
-                if (tracks > 0)
-                    result.Add(timeline);
+                yield return timeline;
             }
-            return result;
         }
+
+        internal static bool HasTl(TimelineAsset timeline) => timeline != null && (timeline.GetOutputTracks().OfType<TlTrack>().Any() || Markers(timeline).Any());
 
         public static IEnumerable<TlMarker> Markers(TimelineAsset timeline) => AllMarkers(timeline).Where(marker => marker.Data != null);
 

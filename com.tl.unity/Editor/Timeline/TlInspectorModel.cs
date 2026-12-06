@@ -19,15 +19,26 @@ namespace Tl.Unity.Editor
         {
             if (timeline == null)
                 return "";
-            var tracks = timeline.GetOutputTracks().OfType<TlTrack>().ToList();
-            if (tracks.Count == 0)
-                return NoTlTracks;
-            var clips = tracks.Sum(t => t.GetClips().Count());
             var settings = TlDirectorTimelines.Settings(timeline);
-            if (settings != null && settings.End == TlEnd.Next && settings.Next == timeline && clips == 0)
+            var problem = EndProblem(settings);
+            if (problem != null)
+                return problem;
+            if (!TlDirectorTimelines.HasTl(timeline))
+                return NoTlTracks;
+            var tracks = timeline.GetOutputTracks().OfType<TlTrack>().ToList();
+            var markers = TlDirectorTimelines.Markers(timeline).Count();
+            if (tracks.Count == 0)
+                return "OK. " + Count(markers, "Tl marker") + ".";
+            var clips = tracks.Sum(t => t.GetClips().Count());
+            if (settings != null && settings.End == TlEnd.Next && settings.Next == timeline && clips == 0 && markers == 0)
                 return "Play next is this same timeline and it is empty. It would restart forever.";
-            return "OK. " + Count(tracks.Count, "Tl track") + ", " + Count(clips, "clip") + ".";
+            return "OK. " + Count(tracks.Count, "Tl track") + ", " + Count(clips, "clip") + (markers > 0 ? ", " + Count(markers, "Tl marker") : "") + ".";
         }
+
+        internal static string EndProblem(TlTimelineSettings settings)
+            => settings != null && settings.End == TlEnd.Next && settings.Next == null
+                ? "Choose a Timeline in Play next, or change When it ends to Stop."
+                : null;
 
         public static string FrameRateHint(TimelineAsset timeline, uint ticksPerSecond)
         {
@@ -48,46 +59,18 @@ namespace Tl.Unity.Editor
                 messages.Add(NoTimeline);
                 return messages;
             }
-            if (timelines.Any(t => TlTracks(t) > 0) && !director.gameObject.scene.isSubScene)
+            if (timelines.Any(TlDirectorTimelines.HasTl) && !director.gameObject.scene.isSubScene)
                 messages.Add(NotInSubScene);
-            if (director.playableAsset is TimelineAsset first && TlTracks(first) == 0)
+            if (director.playableAsset is TimelineAsset first && !TlDirectorTimelines.HasTl(first))
                 messages.Add(first.name + ": " + NoTlTracks);
             return messages;
         }
 
         public static List<TimelineAsset> Plays(PlayableDirector director, TlAlsoPlays alsoPlays)
-        {
-            var roots = new List<TimelineAsset>();
-            if (director.playableAsset is TimelineAsset first)
-                roots.Add(first);
-            if (alsoPlays != null)
-            {
-                roots.AddRange(alsoPlays.Timelines);
-                roots.AddRange(alsoPlays.PlayOnAwake);
-            }
-            return Closure(roots);
-        }
+            => Closure(TlDirectorTimelines.Roots(director, alsoPlays));
 
         public static List<TimelineAsset> Closure(IEnumerable<TimelineAsset> roots)
-        {
-            var result = new List<TimelineAsset>();
-            var queue = new Queue<TimelineAsset>(roots);
-            while (queue.Count > 0)
-            {
-                var timeline = queue.Dequeue();
-                if (timeline == null || result.Contains(timeline))
-                    continue;
-                result.Add(timeline);
-                var settings = TlDirectorTimelines.Settings(timeline);
-                if (settings != null && settings.End == TlEnd.Next && settings.Next != null)
-                    queue.Enqueue(settings.Next);
-                foreach (var track in timeline.GetOutputTracks().OfType<TlTrack>())
-                    foreach (var clip in track.GetClips())
-                        foreach (var target in TlDirectorTimelines.Targets((clip.asset as TlClip)?.Data))
-                            queue.Enqueue(target);
-            }
-            return result;
-        }
+            => TlDirectorTimelines.Closure(roots).ToList();
 
         public static void SetSettings(TimelineAsset timeline, TlEnd end, TimelineAsset next, int channel)
         {

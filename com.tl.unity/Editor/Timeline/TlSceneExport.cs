@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text.Json;
 using Tl.Gen.Tlb;
 using Unity.Collections;
 using Unity.Entities;
@@ -24,28 +23,37 @@ namespace Tl.Unity.Editor
             var objects = Selection.GetFiltered<GameObject>(SelectionMode.Editable | SelectionMode.TopLevel);
             if (objects.Length == 0)
             {
-                EditorUtility.DisplayDialog("Export Scene JSON", "Select one or more objects with a Playable Director that plays Tl tracks in the Hierarchy first.", "OK");
+                EditorUtility.DisplayDialog("Export Scene JSON", "Select one or more objects with a Playable Director that plays Tl timelines in the Hierarchy first.", "OK");
                 return;
             }
             var directory = EditorUtility.SaveFolderPanel("Export Scene JSON", "", "");
             if (string.IsNullOrEmpty(directory))
                 return;
-            Debug.Log("Tl exported the timelines, tl.project.json and the scene to " + Export(objects, directory));
+            try
+            {
+                var path = Export(objects, directory, "Export Scene JSON");
+                if (path != null)
+                    Debug.Log("Tl exported the timelines, tl.project.json and the scene to " + path);
+            }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("Export Scene JSON", error.Message, "OK");
+            }
         }
 
         public static string Export(IReadOnlyList<GameObject> objects, string directory)
+            => Export(objects, directory, null);
+
+        static string Export(IReadOnlyList<GameObject> objects, string directory, string dialogTitle)
         {
-            var directors = objects.Select(o => o.GetComponent<PlayableDirector>()).Where(d => d != null && d.playableAsset is TimelineAsset).ToList();
-            if (directors.Count == 0)
+            var roots = objects.SelectMany(o => o.GetComponentsInChildren<PlayableDirector>(true))
+                .SelectMany(d => TlDirectorTimelines.Roots(d, d.GetComponent<TlAlsoPlays>())).ToList();
+            if (roots.Count == 0)
                 throw new InvalidOperationException("Tl: none of the objects has a Playable Director with a Timeline.");
-            var names = TlExport.ExportJson(directors.Select(d => (TimelineAsset)d.playableAsset).Distinct().ToList(), directory);
-            var rate = TlProjectSettings.instance.TicksPerSecond;
-            string[] channels;
-            using (var project = TlJson.ReadProject(TlExport.WithoutParams(File.ReadAllBytes(Path.Combine(directory, "tl.project.json")), new List<(string, global::Tl.ParamType)>())))
-                channels = project.RootElement.GetProperty("channels").EnumerateArray().Select(e => e.GetString()).ToArray();
+            var files = TlExport.PrepareJson(roots, out var names, out var channels, out var rate);
             var sorted = names.OrderBy(n => n, StringComparer.Ordinal).ToList();
             var manifest = LibraryBake.Manifest(sorted, channels, rate);
-            var scene = new TlScene { Project = "tl.project.json" };
+            var scene = new TlScene { Project = TlExport.ProjectFile };
             var columns = KindColumns();
             var hybrid = typeof(Baker<>).Assembly;
             var utility = hybrid.GetType("Unity.Entities.BakingUtility", true);
@@ -66,22 +74,32 @@ namespace Tl.Unity.Editor
                     if (bytes != null)
                         item.States.Add((type, bytes));
                 }
+                var set = manager.GetBuffer<TlTimelineSet>(entity, true);
                 if (manager.HasComponent<TlPlayOnAwake>(entity))
                 {
-                    var set = manager.GetBuffer<TlTimelineSet>(entity, true);
                     var start = manager.GetComponentData<TlPlayOnAwake>(entity);
-                    if (start.Slot >= 0 && start.Slot < set.Length)
-                        item.Play.Add(((ushort)(sorted.IndexOf(BlobName(set[start.Slot])) + 1), start.At));
-                    if (manager.HasBuffer<TlAlsoPlayOnAwake>(entity))
-                        foreach (var alsoOnAwake in manager.GetBuffer<TlAlsoPlayOnAwake>(entity, true))
-                            if (alsoOnAwake.Slot >= 0 && alsoOnAwake.Slot < set.Length)
-                                item.Play.Add(((ushort)(sorted.IndexOf(BlobName(set[alsoOnAwake.Slot])) + 1), (ushort)0));
+                    if (start.Slot != -1)
+                        item.Play.Add((AwakeId(item.Name, start.Slot, set, sorted), start.At));
                 }
+                if (manager.HasBuffer<TlAlsoPlayOnAwake>(entity))
+                    foreach (var alsoOnAwake in manager.GetBuffer<TlAlsoPlayOnAwake>(entity, true))
+                        item.Play.Add((AwakeId(item.Name, alsoOnAwake.Slot, set, sorted), (ushort)0));
                 scene.Entities.Add(item);
             }
-            var path = Path.Combine(directory, SceneFile);
-            File.WriteAllText(path, scene.ToJson(manifest));
-            return path;
+            files.Add((SceneFile, scene.ToJson(manifest)));
+            return TlExport.WriteJson(directory, files, dialogTitle) ? Path.Combine(directory, SceneFile) : null;
+        }
+
+        static ushort AwakeId(string entity, int slot, DynamicBuffer<TlTimelineSet> set, List<string> names)
+        {
+            if (slot < 0 || slot >= set.Length || !set[slot].Blob.IsCreated)
+                throw new InvalidOperationException("Tl: " + entity + " has an invalid Play On Awake timeline slot (" + slot + ").");
+            var blob = set[slot].Blob;
+            var name = TlTimelineBlobs.NameOf(ref blob.Value);
+            var index = names.IndexOf(name);
+            if (index < 0 || index >= ushort.MaxValue)
+                throw new InvalidOperationException("Tl: " + entity + " plays " + name + " on awake, but that Timeline is missing from the export.");
+            return (ushort)(index + 1);
         }
 
         static List<Type> KindColumns()
@@ -92,15 +110,6 @@ namespace Tl.Unity.Editor
                 foreach (var column in registry[k].Columns)
                     found[(column.Namespace == null ? string.Empty : column.Namespace + ".") + column.Name] = column;
             return found.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value).ToList();
-        }
-
-        static string BlobName(TlTimelineSet entry)
-        {
-            ref var bytes = ref entry.Blob.Value.Name;
-            var text = new byte[bytes.Length];
-            for (var i = 0; i < text.Length; i++)
-                text[i] = bytes[i];
-            return System.Text.Encoding.UTF8.GetString(text);
         }
     }
 }
