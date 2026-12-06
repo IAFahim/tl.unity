@@ -28,15 +28,9 @@ namespace Tl.Unity
                 for (var i = 0; i < length; i++)
                 {
                     if (cells[i].Timeline == 0) continue;
-                    var boundary = cells[i].Rate != 0 || global::Tl.PlaybackRules.HistoryBoundary(in cells[i], View.Timelines, View.TimelineCount);
-                    var history = boundary ? side.Read(i).History : default;
-                    var result = global::Tl.PlaybackRules.Step(ref cells[i], View.Timelines, View.TimelineCount, !Backward, ref history);
-                    if (result == global::Tl.AdvanceResult.Kept)
-                    {
-                        if (boundary) side.SetHistory(i, history);
-                        continue;
-                    }
-                    side.Clear(i);
+                    var result = cells[i].Rate == 0 && global::Tl.PlaybackRules.TryAdvance(ref cells[i], View.Timelines, View.TimelineCount, !Backward) ? global::Tl.AdvanceResult.Kept : AdvanceBoundary(ref cells[i], i, ref side);
+                    if (result == global::Tl.AdvanceResult.Kept) continue;
+                    if ((cells[i].Flags & global::Tl.PlaybackFlags.HasSideState) != 0) side.Clear(i);
                     cells[i] = default;
                     removed = true;
                 }
@@ -46,6 +40,17 @@ namespace Tl.Unity
                     length--;
                 slots.ResizeUninitialized(length);
             }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        global::Tl.AdvanceResult AdvanceBoundary(ref global::Tl.Playback slot, int index, ref PlaybackSideRows side)
+        {
+            if (View.NoNext || (slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && ((uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
+                return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
+            var history = side.Read(index).History;
+            var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);
+            if (result == global::Tl.AdvanceResult.Kept) side.SetHistory(index, ref slot, history);
+            return result;
         }
     }
 

@@ -19,6 +19,6 @@
     "z_terminal_cues.json"
   ],
   "kinds": {
-    "KindGame.Damage": { "gamePulses": 8, "maxInlineBytes": 132 }
+    "KindGame.Damage": { "gamePulses": 8, "maxInlineBytes": 128 }
   }
 }

@@ -1,5 +1,8 @@
 using System.ComponentModel;
 
+using static Tl.KindEntryFlags;
+using static Tl.KindStore;
+
 namespace Tl;
 
 [Flags]
@@ -11,6 +14,7 @@ public enum KindEntryFlags : byte
     Interrupted = 8,
     Ready = 16,
     Deferred = 32,
+    HasProvenance = 64,
 }
 
 [StructLayout(LayoutKind.Sequential, Size = 8)]
@@ -67,6 +71,7 @@ public unsafe struct KindTable
     public int* Entity;
     byte* _inline;
     public ushort* Length;
+    public ushort* Deferred;
     public ulong* Spilled;
     byte** _heap;
     KindProvenance** _provenance;
@@ -77,7 +82,7 @@ public unsafe struct KindTable
 
     internal static KindTable* Create(int kind, ReadOnlySpan<int> entities, int inlineCapacity, int entryBytes, bool grouped = false)
     {
-        var t = KindStore.Zeroed<KindTable>(1);
+        var t = Zeroed<KindTable>(1);
         t->Kind = kind;
         t->Grouped = grouped;
         t->ValueAt = grouped ? KindEntry.GroupBytes : KindEntry.Bytes;
@@ -85,15 +90,16 @@ public unsafe struct KindTable
         t->Inline = inlineCapacity;
         t->Stride = entryBytes;
         t->Words = (t->Rows + 63) >> 6;
-        t->Entity = KindStore.Zeroed<int>(t->Rows);
+        t->Entity = Zeroed<int>(t->Rows);
         for (var r = 0; r < t->Rows; r++) t->Entity[r] = entities[r];
-        t->_inline = (byte*)KindStore.Zeroed((nuint)t->Rows * (nuint)inlineCapacity * (nuint)entryBytes);
-        t->Length = KindStore.Zeroed<ushort>(t->Rows);
-        t->Spilled = KindStore.Zeroed<ulong>(t->Words);
-        if (inlineCapacity == 0) t->_heap = (byte**)KindStore.Zeroed((nuint)t->Rows * (nuint)sizeof(nint));
-        t->_provenance = (KindProvenance**)KindStore.Zeroed((nuint)t->Rows * (nuint)sizeof(nint));
-        t->Active = KindStore.Zeroed<ulong>(t->Words);
-        t->Enabled = KindStore.Zeroed<ulong>(t->Words);
+        t->_inline = (byte*)Zeroed((nuint)t->Rows * (nuint)inlineCapacity * (nuint)entryBytes);
+        t->Length = Zeroed<ushort>(2 * t->Rows);
+        t->Deferred = t->Length + t->Rows;
+        t->Spilled = Zeroed<ulong>(t->Words);
+        if (inlineCapacity == 0) t->_heap = (byte**)Zeroed((nuint)t->Rows * (nuint)sizeof(nint));
+        t->_provenance = (KindProvenance**)Zeroed((nuint)t->Rows * (nuint)sizeof(nint));
+        t->Active = Zeroed<ulong>(t->Words);
+        t->Enabled = Zeroed<ulong>(t->Words);
         for (var w = 0; w < t->Words; w++) t->Enabled[w] = ~0ul;
         if ((t->Rows & 63) != 0) t->Enabled[t->Words - 1] = (1ul << (t->Rows & 63)) - 1;
         return t;
@@ -107,8 +113,8 @@ public unsafe struct KindTable
             if (t->IsSpilled(r)) NativeMemory.AlignedFree(t->HeapOf(r));
             NativeMemory.AlignedFree(t->_provenance[r]);
         }
-        KindStore.Free4(t->Entity, t->_inline, t->Length, t->_heap);
-        KindStore.Free4(t->Active, t->Enabled, t->_provenance, t->Spilled);
+        Free4(t->Entity, t->_inline, t->Length, t->_heap);
+        Free4(t->Active, t->Enabled, t->_provenance, t->Spilled);
         NativeMemory.AlignedFree(t);
     }
 
@@ -143,49 +149,57 @@ public unsafe struct KindTable
     public KindEntry* Append(int row)
     {
         var length = Length[row];
-        var values = _provenance[row];
-        if (values != null && length < *(int*)values) values[length + 1] = default;
         if (length == Capacity(row)) Grow(row);
         Length[row] = (ushort)(length + 1);
         SetBit(Active, row, true);
-        return At(row, length);
+        var entry = At(row, length);
+        entry->Flags = default;
+        return entry;
     }
 
     [EditorBrowsable(EditorBrowsableState.Never)]
     public KindProvenance Provenance(int row, int index)
-    {
-        var values = _provenance[row];
-        return values == null || index >= *(int*)values ? default : values[index + 1];
-    }
+        => (At(row, index)->Flags & HasProvenance) == 0 ? default : _provenance[row][index + 1];
 
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public void SetProvenance(int row, int index, KindProvenance provenance)
+    public void SetProvenance(int row, int index, KindProvenance value)
+    {
+        var entry = At(row, index);
+        if (value.Batch != 0 && (entry->Flags & KindEntryFlags.Deferred) == 0)
+        {
+            entry->Flags |= KindEntryFlags.Deferred;
+            Deferred[row]++;
+        }
+        entry->Flags |= HasProvenance;
+        WriteProvenance(row, index, value);
+    }
+
+    void WriteProvenance(int row, int index, KindProvenance value)
     {
         var values = _provenance[row];
         var capacity = values == null ? 0 : *(int*)values;
         if (index >= capacity)
         {
             var size = Math.Max(index + 1, Math.Max(4, capacity * 2));
-            values = _provenance[row] = KindStore.Resize(values, values == null ? 0 : capacity + 1, size + 1);
+            values = _provenance[row] = Resize(values, values == null ? 0 : capacity + 1, size + 1);
             *(int*)values = size;
         }
-        values[index + 1] = provenance;
+        values[index + 1] = value;
     }
 
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void CopyEntry(int row, int from, int to)
     {
-        Buffer.MemoryCopy(At(row, from), At(row, to), Stride, Stride);
-        var values = _provenance[row];
-        if (values != null && (from < *(int*)values || to < *(int*)values))
-            SetProvenance(row, to, Provenance(row, from));
+        var entry = At(row, from);
+        if ((entry->Flags & HasProvenance) != 0) WriteProvenance(row, to, Provenance(row, from));
+        Buffer.MemoryCopy(entry, At(row, to), Stride, Stride);
     }
 
     void Grow(int row)
     {
         var capacity = Math.Min(Math.Max(4, Capacity(row) * 2), ushort.MaxValue);
         if (capacity == Capacity(row)) throw new InvalidOperationException($"kind {Kind} row {row} holds more than 65,535 entries.");
-        var raw = (byte*)KindStore.Zeroed(8u + (nuint)capacity * (nuint)Stride);
+        var raw = (byte*)Zeroed(8u + (nuint)capacity * (nuint)Stride);
         *(int*)raw = capacity;
         var length = Length[row];
         if (length > 0)
@@ -200,6 +214,7 @@ public unsafe struct KindTable
     {
         m.Io(Active, Words * 8L);
         m.Io(Enabled, Words * 8L);
+        m.Io(Deferred, Rows * 2L);
         for (var r = 0; r < Rows; r++)
         {
             var n = m.Of(Length[r]);
@@ -210,7 +225,7 @@ public unsafe struct KindTable
             var count = m.Of(values == null ? 0 : Math.Min(n, *(int*)values));
             if (!m.Saving)
             {
-                if (count != 0) SetProvenance(r, count - 1, default);
+                if (count != 0) WriteProvenance(r, count - 1, default);
                 values = _provenance[r];
                 if (values != null) new Span<KindProvenance>(values + 1 + count, *(int*)values - count).Clear();
             }
@@ -231,7 +246,11 @@ public unsafe struct KindTable
         for (var i = 0; i < length; i++)
         {
             var entry = (KindEntry*)(data + (nuint)i * (nuint)Stride);
-            if (entry->Slot == slot && entry->Timeline != 0 && (timeline == 0 || entry->Timeline == timeline)) continue;
+            if (entry->Slot == slot && entry->Timeline != 0 && (timeline == 0 || entry->Timeline == timeline))
+            {
+                if ((entry->Flags & KindEntryFlags.Deferred) != 0) Deferred[row]--;
+                continue;
+            }
             if (kept != i) CopyEntry(row, i, kept);
             kept++;
         }
@@ -244,14 +263,17 @@ public unsafe struct KindTable
         for (var w = 0; w < Words; w++)
             for (var active = Active[w]; active != 0; active &= active - 1)
             {
-                var row = (w << 6) + KindStore.Tz(active);
+                var row = (w << 6) + Tz(active);
                 var length = Length[row];
                 var first = 1;
-                for (var j = 0; j < length; j++) first = Math.Max(first, Provenance(row, j).Batch + 1);
+                if (Deferred[row] != 0)
+                    for (var j = 0; j < length; j++)
+                        if ((At(row, j)->Flags & KindEntryFlags.Deferred) != 0) first = Math.Max(first, Provenance(row, j).Batch + 1);
                 for (var j = 0; j < length; j++)
                 {
-                    var provenance = Provenance(row, j);
-                    if (provenance.Batch != 0 || (At(row, j)->Flags & KindEntryFlags.Pulse) == 0) continue;
+                    var flags = At(row, j)->Flags;
+                    if ((flags & (Pulse | KindEntryFlags.Deferred)) != Pulse) continue;
+                    var provenance = (flags & HasProvenance) != 0 ? Provenance(row, j) : default;
                     provenance.Batch = first + provenance.Substep;
                     SetProvenance(row, j, provenance);
                 }
@@ -266,7 +288,7 @@ public unsafe struct KindTable
             if (Inline == 0) _heap[row] = null;
             SetBit(Spilled, row, false);
         }
-        Length[row] = 0;
+        Length[row] = Deferred[row] = 0;
         SetBit(Active, row, false);
     }
 

@@ -14,7 +14,7 @@ namespace KindGame
         public const ushort Whistle = 9;
         public const ushort ZCrossChannel = 10;
         public const ushort ZTerminalCues = 11;
-        public const string LibraryDigest = "c5dcea225f689d09d6e5615b087bb81ad827743e3b985f27907cda47e873fd93";
+        public const string LibraryDigest = "e3c77c74d7f559746b7dc80e9546455da425b131492caeb6b4803111e31c8de2";
         public const uint TickRate = 60;
     }
 }

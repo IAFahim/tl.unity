@@ -115,6 +115,7 @@ namespace Tl.Unity
                 SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
                 CrossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false),
                 DeferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false),
+                ProvenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false),
                 ClockHandle = _clockHandle,
                 Space = dense.Space,
                 DenseClock = dense.Clock,

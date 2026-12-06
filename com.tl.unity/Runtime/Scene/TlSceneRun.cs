@@ -84,7 +84,7 @@ namespace Tl.Unity
             {
                 var entity = scene.Entities[e];
                 var states = entity.States.Select(s => ResolveType(resolved, s.Type)).ToList();
-                var types = new List<ComponentType> { typeof(Playback), typeof(PlaybackSideState), typeof(PlaybackCrossing), typeof(DeferredKindPulse), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(TimelineHorizon) };
+                var types = new List<ComponentType> { typeof(Playback), typeof(PlaybackSideState), typeof(PlaybackCrossing), typeof(DeferredKindPulse), typeof(KindEntryProvenance), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(TimelineHorizon) };
                 types.AddRange(states.Select(t => ComponentType.ReadWrite(t)));
                 var kinds = new List<KindDescriptor>();
                 for (var k = 0; k < registry.Count; k++)

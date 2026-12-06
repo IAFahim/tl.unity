@@ -1,3 +1,7 @@
+using static Tl.KindStore;
+
+using static Tl.PlaybackFlags;
+
 namespace Tl;
 
 public unsafe interface IKindSteps
@@ -23,27 +27,27 @@ public unsafe struct KindScore
     public int Cells;
     public int TimelineCount;
 
-    [MethodImpl(KindStore.Inline)]
+    [MethodImpl(Inline)]
     public int CellOf(ushort timeline, int tick, int kind)
     {
         if ((uint)(timeline - 1) >= (uint)TimelineCount) return -1;
         var mask = Masks[timeline - 1].KindMask;
         var bit = 1ul << kind;
-        return (mask & bit) == 0 ? -1 : CellBase[timeline - 1] + tick * KindStore.Pop(mask) + KindStore.Pop(mask & (bit - 1));
+        return (mask & bit) == 0 ? -1 : CellBase[timeline - 1] + tick * Pop(mask) + Pop(mask & (bit - 1));
     }
 
-    public static bool Listed(PlaybackFlags f) => (f & (PlaybackFlags.StartPending | PlaybackFlags.Ended | PlaybackFlags.Stopping)) == 0 && (f & (PlaybackFlags.ReenterPending | PlaybackFlags.Began)) != PlaybackFlags.ReenterPending;
+    public static bool Listed(PlaybackFlags f) => (f & (StartPending | Ended | Stopping)) == 0 && (f & (ReenterPending | Began)) != ReenterPending;
 
     public static bool Synthetic(PlaybackFlags f, int tick, LibraryStep* step, bool backward)
-        => (f & PlaybackFlags.Began) != 0 && ((f & PlaybackFlags.ReenterPending) != 0 || tick != (backward ? step->WindowEnd - 1 : step->WindowStart));
+        => (f & Began) != 0 && ((f & ReenterPending) != 0 || tick != (backward ? step->WindowEnd - 1 : step->WindowStart));
 
     public static KindScore Build<TSteps>(in KindTables t, ref TSteps steps) where TSteps : struct, IKindSteps
     {
-        var s = new KindScore { CellBase = KindStore.Zeroed<int>(t.TimelineCount + 1), Masks = t.Sec.Timelines, TimelineCount = t.KindCount == 0 ? 0 : t.TimelineCount };
+        var s = new KindScore { CellBase = Zeroed<int>(t.TimelineCount + 1), Masks = t.Sec.Timelines, TimelineCount = t.KindCount == 0 ? 0 : t.TimelineCount };
         for (var i = 0; i < s.TimelineCount; i++)
         {
             s.CellBase[i] = s.Cells;
-            s.Cells += (int)t.Timelines[i].Duration * KindStore.Pop(t.Sec.Timelines[i].KindMask);
+            s.Cells += (int)t.Timelines[i].Duration * Pop(t.Sec.Timelines[i].KindMask);
         }
         s.CellBase[s.TimelineCount] = s.Cells;
         var cells = new List<int>();
@@ -72,8 +76,8 @@ public unsafe struct KindScore
                 }
             }
         }
-        s.Start = KindStore.Zeroed<int>(s.Cells + 1);
-        s.Spans = (KindSpan*)KindStore.Zeroed((nuint)Math.Max(1, spans.Count) * 16);
+        s.Start = Zeroed<int>(s.Cells + 1);
+        s.Spans = Zeroed<KindSpan>(Math.Max(1, spans.Count));
         foreach (var cell in cells) s.Start[cell]++;
         for (var n = 1; n <= s.Cells; n++) s.Start[n] += s.Start[n - 1];
         for (var n = cells.Count; n-- > 0;) s.Spans[--s.Start[cells[n]]] = spans[n];
@@ -208,7 +212,7 @@ public unsafe struct KindValues
     public int Reversed;
     public long Bytes;
 
-    [MethodImpl(KindStore.Inline)]
+    [MethodImpl(Inline)]
     public uint* HeadOf(ushort timeline, ushort tick)
     {
         var t = (uint)(timeline - 1);
@@ -216,7 +220,7 @@ public unsafe struct KindValues
         return (uint*)(Data + (nuint)(Row[t] + tick) * (nuint)Stride);
     }
 
-    [MethodImpl(KindStore.Inline)]
+    [MethodImpl(Inline)]
     public byte* RowOf(ushort timeline, ushort tick)
     {
         var head = HeadOf(timeline, tick);
@@ -296,7 +300,7 @@ public unsafe struct KindPulseValues
         for (var tl = 0; tl < t.TimelineCount; tl++)
             if (t.PulseBase != null && t.PulseBase[tl] >= 0)
                 cells = Math.Max(cells, (t.PulseBase[tl] + (int)t.Timelines[tl].Duration) * 2);
-        var start = KindStore.Zeroed<int>(cells + 1);
+        var start = Zeroed<int>(cells + 1);
         byte* data = null;
         try
         {
@@ -336,7 +340,7 @@ public unsafe struct KindPulseValues
             }
             start[cells] = vals.Count;
             var stride = sizeof(T);
-            data = (byte*)KindStore.Zeroed((nuint)Math.Max(1, vals.Count) * (nuint)stride);
+            data = (byte*)Zeroed((nuint)Math.Max(1, vals.Count) * (nuint)stride);
             for (var i = 0; i < vals.Count; i++) *(T*)(data + (nuint)i * (nuint)stride) = vals[i];
             return new KindPulseValues
             {

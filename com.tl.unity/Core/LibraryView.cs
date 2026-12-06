@@ -33,7 +33,7 @@ namespace Tl
 
     public unsafe struct LibraryView
     {
-        public const uint AbiVersion = 4u;
+        public const uint AbiVersion = 5u;
         public uint Version;
         public int TimelineCount;
         public LibraryTimeline* Timelines;
@@ -41,6 +41,7 @@ namespace Tl
         public KindSectionView Kinds;
         public int TextCount;
         public LibraryText* Texts;
+        public bool NoNext;
     }
 
     public unsafe struct LibraryTimeline

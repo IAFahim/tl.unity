@@ -57,7 +57,7 @@ namespace Tl.Unity
         public void Close(int index)
         {
             if (_closed.IsCreated) _closed.Add(new ClosedPlayback { Entity = _entity, Slot = index, Value = *(Playback*)(_items + index) });
-            Side.Clear(index);
+            if ((_items[index].Flags & global::Tl.PlaybackFlags.HasSideState) != 0) Side.Clear(index);
             _items[index] = default;
             while (_length > 0 && _items[_length - 1].Timeline == 0) _length--;
             _buffer.ResizeUninitialized(_length);
@@ -65,11 +65,19 @@ namespace Tl.Unity
 
         public uint InstanceKeyOf(int slot) => Side.Read(slot).InstanceKey;
 
-        public void SetInstanceKey(int slot, uint key) => Side.SetKey(slot, key);
+        public void SetInstanceKey(int slot, uint key)
+        {
+            if (key != 0 || HasSide(slot)) Side.SetKey(slot, key);
+        }
 
         public global::Tl.MotionHistory HistoryOf(int slot) => Side.Read(slot).History;
 
-        public void SetHistory(int slot, in global::Tl.MotionHistory history) => Side.SetHistory(slot, history);
+        public void SetHistory(int slot, in global::Tl.MotionHistory history)
+        {
+            if (HasSide(slot) || !history.Empty) Side.SetHistory(slot, ref _items[slot], history);
+        }
+
+        bool HasSide(int slot) => (_items[slot].Flags & global::Tl.PlaybackFlags.HasSideState) != 0;
 
         public void Purge(int index)
         {
@@ -102,12 +110,14 @@ namespace Tl.Unity
             Write(index, entry);
         }
 
-        public void SetHistory(int slot, in global::Tl.MotionHistory history)
+        public void SetHistory(int slot, ref global::Tl.Playback playback, in global::Tl.MotionHistory history)
         {
             var index = Find(slot);
             var entry = index < 0 ? new PlaybackSideState { Slot = (byte)slot } : Buffer[index];
             entry.History = history;
             Write(index, entry);
+            if (history.Empty && entry.InstanceKey == 0) playback.Flags &= ~global::Tl.PlaybackFlags.HasSideState;
+            else playback.Flags |= global::Tl.PlaybackFlags.HasSideState;
         }
 
         void Write(int index, PlaybackSideState entry)

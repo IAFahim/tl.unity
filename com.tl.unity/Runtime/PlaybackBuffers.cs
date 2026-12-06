@@ -36,6 +36,142 @@ namespace Tl.Unity
         public byte Kind, Slot;
     }
 
+    [InternalBufferCapacity(0)]
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+    public struct KindEntryProvenance : IBufferElementData
+    {
+        [System.Runtime.InteropServices.FieldOffset(0)] public global::Tl.KindProvenance Value;
+        [System.Runtime.InteropServices.FieldOffset(0)] public ulong DeferredKinds;
+        [System.Runtime.InteropServices.FieldOffset(8)] public int Kind;
+        [System.Runtime.InteropServices.FieldOffset(12)] public int Index;
+    }
+
+    public unsafe struct KindEntrySides
+    {
+        DynamicBuffer<KindEntryProvenance> _items;
+        readonly int _kind;
+
+        public KindEntrySides(DynamicBuffer<KindEntryProvenance> items, int kind)
+        {
+            _items = items;
+            _kind = kind;
+        }
+
+        int Find(int index)
+        {
+            if (_items.IsCreated)
+                for (var i = 0; i < _items.Length; i++)
+                    if (_items[i].Kind == _kind && _items[i].Index == index) return i;
+            return -1;
+        }
+
+        public int DeferredCount => _items.IsCreated && _items.Length != 0 && (_items[0].DeferredKinds & (1ul << _kind)) != 0
+            ? Read(-1).Batch : 0;
+
+        public global::Tl.KindProvenance Read(int index)
+        {
+            var at = Find(index);
+            return at < 0 ? default : _items[at].Value;
+        }
+
+        public void Set(int index, global::Tl.KindEntry* entry, global::Tl.KindProvenance provenance)
+        {
+            if (provenance.Batch != 0 && (entry->Flags & global::Tl.KindEntryFlags.Deferred) == 0)
+            {
+                entry->Flags |= global::Tl.KindEntryFlags.Deferred;
+                ChangeCount(1);
+            }
+            entry->Flags |= global::Tl.KindEntryFlags.HasProvenance;
+            Write(index, provenance);
+        }
+
+        void Write(int index, global::Tl.KindProvenance value)
+        {
+            var at = Find(index);
+            var item = new KindEntryProvenance { Kind = _kind, Index = index, Value = value };
+            if (at < 0)
+            {
+                if (_items.Length == 0) _items.Add(new KindEntryProvenance { Kind = -1 });
+                _items.Add(item);
+            }
+            else _items[at] = item;
+        }
+
+        void ChangeCount(int delta)
+        {
+            var count = DeferredCount + delta;
+            if (count == 0) _items.RemoveAtSwapBack(Find(-1));
+            else Write(-1, new global::Tl.KindProvenance { Batch = count });
+            var header = _items[0];
+            var bit = 1ul << _kind;
+            header.DeferredKinds = count == 0 ? header.DeferredKinds & ~bit : header.DeferredKinds | bit;
+            _items[0] = header;
+        }
+
+        public void Insert(int index, int length)
+        {
+            for (var i = 0; i < _items.Length; i++)
+            {
+                var item = _items[i];
+                if (item.Kind != _kind || item.Index < index) continue;
+                item.Index += length;
+                _items[i] = item;
+            }
+        }
+
+        public void Move(int from, int to, global::Tl.KindEntryFlags flags)
+        {
+            if ((flags & global::Tl.KindEntryFlags.HasProvenance) == 0) return;
+            var at = Find(from);
+            var item = _items[at];
+            item.Index = to;
+            _items[at] = item;
+        }
+
+        public void Drop(int index, global::Tl.KindEntryFlags flags)
+        {
+            if ((flags & global::Tl.KindEntryFlags.HasProvenance) == 0) return;
+            _items.RemoveAtSwapBack(Find(index));
+            if ((flags & global::Tl.KindEntryFlags.Deferred) != 0) ChangeCount(-1);
+            if (_items.Length == 1) _items.Clear();
+        }
+
+        public void Clear()
+        {
+            if (!_items.IsCreated) return;
+            for (var i = _items.Length - 1; i > 0; i--)
+                if (_items[i].Kind == _kind) _items.RemoveAtSwapBack(i);
+            if (_items.Length == 1) _items.Clear();
+            else if (_items.Length != 0)
+            {
+                var header = _items[0];
+                header.DeferredKinds &= ~(1ul << _kind);
+                _items[0] = header;
+            }
+        }
+
+        internal void Defer(byte* data, int length, int stride)
+        {
+            var first = 1;
+            if (DeferredCount != 0)
+                for (var i = 0; i < _items.Length; i++)
+                {
+                    var item = _items[i];
+                    if (item.Kind == _kind && item.Index >= 0) first = System.Math.Max(first, item.Value.Batch + 1);
+                }
+            for (var i = 0; i < length; i++)
+            {
+                var entry = (global::Tl.KindEntry*)(data + (long)i * stride);
+                var flags = entry->Flags;
+                const global::Tl.KindEntryFlags pulse = global::Tl.KindEntryFlags.Pulse;
+                if ((flags & (pulse | global::Tl.KindEntryFlags.Deferred)) != pulse) continue;
+                var provenance = (flags & global::Tl.KindEntryFlags.HasProvenance) == 0 ? default : Read(i);
+                provenance.Batch = first + provenance.Substep;
+                Set(i, entry, provenance);
+            }
+        }
+    }
+
     [InternalBufferCapacity(4)]
     public struct TimelineSlot : IBufferElementData
     {

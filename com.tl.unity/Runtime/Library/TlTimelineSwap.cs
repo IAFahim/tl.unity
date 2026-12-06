@@ -15,6 +15,7 @@ namespace Tl.Unity
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public BufferTypeHandle<PlaybackCrossing> CrossingHandle;
         public BufferTypeHandle<DeferredKindPulse> DeferredHandle;
+        public BufferTypeHandle<KindEntryProvenance> ProvenanceHandle;
         public ComponentTypeHandle<TimelinePlaying> PlayingHandle;
         [ReadOnly] public ComponentTypeHandle<TimelineClock> ClockHandle;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
@@ -30,9 +31,11 @@ namespace Tl.Unity
             var buffers = stackalloc UnsafeUntypedBufferAccessor[kinds > 0 ? kinds : 1];
             var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles), Buffers = buffers,
                 PlayingHandlePtr = chunk.Has(ref PlayingHandle) ? (ComponentTypeHandle<TimelinePlaying>*)UnsafeUtility.AddressOf(ref PlayingHandle) : null,
+                Playbacks = playbacks,
                 Sides = chunk.Has(ref SideHandle) ? chunk.GetBufferAccessor(ref SideHandle) : default,
                 Crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default,
-                Deferred = chunk.Has(ref DeferredHandle) ? chunk.GetBufferAccessor(ref DeferredHandle) : default };
+                Deferred = chunk.Has(ref DeferredHandle) ? chunk.GetBufferAccessor(ref DeferredHandle) : default,
+                Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
             if (kinds > 0)
                 cursor.Bind(in chunk);
             for (var row = 0; row < chunk.Count; row++)
@@ -40,10 +43,11 @@ namespace Tl.Unity
                 var slots = playbacks[row];
                 if (Space != null && DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafePtr(), slots.Length))
                     DenseSlots.Settle(Space, (global::Tl.Playback*)slots.GetUnsafePtr(), slots.Length, DenseClock);
+                var cells = (global::Tl.Playback*)slots.GetUnsafePtr();
                 var touched = false;
                 for (var i = 0; i < slots.Length; i++)
                 {
-                    var s = slots[i];
+                    ref var s = ref cells[i];
                     if (s.Timeline == 0) continue;
                     if (!IsSwapped(s.Timeline))
                     {
@@ -52,11 +56,10 @@ namespace Tl.Unity
                     }
                     var tables = Index.Tables;
                     var clock = clocks == null ? (ushort)0 : clocks[row];
-                    TimelineTicks.Decode((global::Tl.Playback*)&s, clock);
-                    touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref *(global::Tl.Playback*)&s, i);
+                    TimelineTicks.Decode(cells + i, clock);
+                    touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i);
                     if (s.Timeline == 0) cursor.ClearSlot(row, i);
-                    TimelineTicks.Encode((global::Tl.Playback*)&s, clock);
-                    slots[i] = s;
+                    TimelineTicks.Encode(cells + i, clock);
                 }
                 if (touched && chunk.Has(ref PlayingHandle))
                     chunk.SetComponentEnabled(ref PlayingHandle, row, true);

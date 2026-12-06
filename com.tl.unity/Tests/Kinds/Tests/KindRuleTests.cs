@@ -267,6 +267,37 @@ namespace KindGame
         }
 
         [Test]
+        public unsafe void ProvenanceFollowsEntriesAcrossInsertionAndRemoval()
+        {
+            var entity = _game.Entities.CreateEntity(typeof(KindEntryProvenance));
+            var buffer = _game.Entities.GetBuffer<KindEntryProvenance>(entity);
+            var firstKind = new KindEntrySides(buffer, 0);
+            var secondKind = new KindEntrySides(buffer, 1);
+            global::Tl.KindEntry first = default, second = default;
+            firstKind.Set(2, &first, new global::Tl.KindProvenance(19, -1, 2) { Batch = 7 });
+            secondKind.Set(2, &second, new global::Tl.KindProvenance(11, 1, 0));
+            firstKind.Insert(1, 3);
+            firstKind.Move(5, 0, first.Flags);
+            Assert.AreEqual(1, firstKind.DeferredCount);
+            Assert.AreEqual(0, secondKind.DeferredCount);
+            Assert.AreEqual(19, firstKind.Read(0).Tick);
+            Assert.AreEqual(11, secondKind.Read(2).Tick);
+            firstKind.Drop(0, first.Flags);
+            Assert.AreEqual(0, firstKind.DeferredCount);
+            Assert.AreEqual(11, secondKind.Read(2).Tick);
+            secondKind.Clear();
+            Assert.AreEqual(0, buffer.Length);
+            _game.Entities.DestroyEntity(entity);
+        }
+
+        [Test]
+        public unsafe void DamageEntriesFitInTheInlineBudget()
+        {
+            Assert.AreEqual(12, sizeof(DamageEntry));
+            Assert.LessOrEqual(DamageKind.InlineCapacity * sizeof(DamageEntry), 128);
+        }
+
+        [Test]
         public void AFiniteTimelineEndRemovesItsEntriesAndFreesTheSlot()
         {
             _game.Start(0, KindWorld.SpeedBoost);

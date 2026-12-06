@@ -22,6 +22,7 @@ namespace Tl.Unity.Editor
                     continue;
                 }
                 var descriptor = registry[index];
+                Add(baker, entity, added, ComponentType.ReadWrite<KindEntryProvenance>());
                 Add(baker, entity, added, ComponentType.ReadWrite(descriptor.Entry));
                 Add(baker, entity, added, ComponentType.ReadWrite(descriptor.Active));
                 Add(baker, entity, added, ComponentType.ReadWrite(descriptor.Enabled));

@@ -63,6 +63,7 @@ namespace Tl.Unity
         public bool AllowFastPulses;
         [ReadOnly] public BufferLookup<TimelineRequest> Requests;
         public BufferLookup<DeferredKindPulse> Deferred;
+        public BufferLookup<KindEntryProvenance> Provenance;
         public int OrderVersion;
         [ReadOnly] public EntityStorageInfoLookup Storage;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
@@ -152,8 +153,9 @@ namespace Tl.Unity
                         acc.ResizeUninitialized(info.IndexInChunk, len + cnt);
                         var rowBase = (byte*)acc.GetUnsafePtr(info.IndexInChunk);
                         UnsafeUtility.MemMove(rowBase + (long)(insertAt + cnt) * stride, rowBase + (long)insertAt * stride, (long)(len - insertAt) * stride);
+                        var sides = new KindEntrySides(Provenance[e], kind);
+                        sides.Insert(insertAt, cnt);
                         var dstBase = rowBase + (long)insertAt * stride;
-                        insertAt += cnt;
                         var src = pv->Data + (long)s * vbytes;
                         for (var p = 0; p < cnt; p++)
                         {
@@ -161,9 +163,10 @@ namespace Tl.Unity
                             UnsafeUtility.MemClear(dst, stride);
                             *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Slot = hit.Slot, Timeline = hit.Timeline,
                                 Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-                            *(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = provenance;
+                            sides.Set(insertAt + p, (global::Tl.KindEntry*)dst, provenance);
                             UnsafeUtility.MemCpy(dst + Index.ValueOffset(kind), src + (long)p * vbytes, vbytes);
                         }
+                        insertAt += cnt;
                         if (len == 0) info.Chunk.SetComponentEnabled(ref *activeHandle, info.IndexInChunk, true);
                     }
                     lane->Count = 0;
@@ -187,6 +190,7 @@ namespace Tl.Unity
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public BufferTypeHandle<PlaybackCrossing> CrossingHandle;
         public BufferTypeHandle<DeferredKindPulse> DeferredHandle;
+        public BufferTypeHandle<KindEntryProvenance> ProvenanceHandle;
         public BufferTypeHandle<TimelineRequest> RequestHandle;
         public ComponentTypeHandle<TimelinePlaying> PlayingHandle;
         public ComponentTypeHandle<TimelineHorizon> HorizonHandle;
@@ -309,6 +313,7 @@ namespace Tl.Unity
                 Sides = chunk.GetBufferAccessor(ref SideHandle),
                 Crossings = chunk.GetBufferAccessor(ref CrossingHandle),
                 Deferred = chunk.GetBufferAccessor(ref DeferredHandle),
+                Provenance = chunk.GetBufferAccessor(ref ProvenanceHandle),
                 StepDir = StepDir,
             };
             ctx.Bind(in chunk);
@@ -589,7 +594,7 @@ namespace Tl.Unity
                     continue;
                 }
                 var t = s->Timeline - 1;
-                if ((uint)t >= (uint)space->Timelines || (s->Flags & ~global::Tl.PlaybackFlags.Reverse) != 0 || (s->Rate | s->Phase) != 0) return false;
+                if ((uint)t >= (uint)space->Timelines || (s->Flags & ~(global::Tl.PlaybackFlags.Reverse | global::Tl.PlaybackFlags.HasSideState)) != 0 || (s->Rate | s->Phase) != 0) return false;
                 if (Dense->Eligible[t] == 0 || s->Tick >= space->Duration[t] || s->Channel != space->Channel[t]) return false;
                 live = true;
             }
@@ -598,10 +603,10 @@ namespace Tl.Unity
             {
                 var s = raw + i;
                 if (s->Timeline == 0) continue;
-                var at = space->RowOf(s->Timeline, s->Flags != 0, s->Tick);
+                var at = space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick);
                 var record = leave[at];
                 s->Tick = (ushort)(at - from);
-                DenseSlots.SetDue(s, (ushort)(from + StepDir * (int)(record & 0xFFFFu)), DenseSlots.ExactEnd(record));
+                DenseSlots.SetDue(s, (ushort)(from + StepDir * (int)(record & DenseSlots.GapMask)), DenseSlots.ExactEnd(record, s->Flags));
             }
             raw->Phase |= DenseSlots.Marker;
             return true;
@@ -762,9 +767,17 @@ namespace Tl.Unity
         }
 
         public uint InstanceKeyOf(int slot) => _cursor->Side(_row).Read(slot).InstanceKey;
-        public void SetInstanceKey(int slot, uint key) => _cursor->Side(_row).SetKey(slot, key);
+        public void SetInstanceKey(int slot, uint key)
+        {
+            if (key != 0 || HasSide(slot)) _cursor->Side(_row).SetKey(slot, key);
+        }
         public global::Tl.MotionHistory HistoryOf(int slot) => _cursor->HistoryOf(_row, slot);
-        public void SetHistory(int slot, in global::Tl.MotionHistory history) => _cursor->SetHistory(_row, slot, history);
+        public void SetHistory(int slot, in global::Tl.MotionHistory history)
+        {
+            if (HasSide(slot) || !history.Empty) _cursor->SetHistory(_row, slot, history);
+        }
+
+        bool HasSide(int slot) => (_items[slot].Flags & global::Tl.PlaybackFlags.HasSideState) != 0;
         public void Purge(int index) => _cursor->Purge(_row, (byte)index);
     }
 
@@ -793,11 +806,16 @@ namespace Tl.Unity
         public BufferAccessor<PlaybackSideState> Sides;
         public BufferAccessor<PlaybackCrossing> Crossings;
         public BufferAccessor<DeferredKindPulse> Deferred;
+        public BufferAccessor<KindEntryProvenance> Provenance;
 
         internal PlaybackSideRows Side(int row) => new PlaybackSideRows { Buffer = Sides.Length == 0 ? default : Sides[row] };
 
         public global::Tl.MotionHistory HistoryOf(int row, int slot) => Side(row).Read(slot).History;
-        public void SetHistory(int row, int slot, in global::Tl.MotionHistory history) => Side(row).SetHistory(slot, history);
+        public void SetHistory(int row, int slot, in global::Tl.MotionHistory history)
+        {
+            var cells = (global::Tl.Playback*)Playbacks[row].GetUnsafePtr();
+            Side(row).SetHistory(slot, ref cells[slot], history);
+        }
         public void ClearSlot(int row, int slot) => Side(row).Clear(slot);
 
         internal bool Enabled(int row, int kind)
@@ -900,7 +918,7 @@ namespace Tl.Unity
             var route = Index->Routes[feeder - Index->Sec.Feeders];
             entry->Feeder = (byte)route;
             entry->Owner = (byte)(route >> 8);
-            *(global::Tl.KindProvenance*)((byte*)entry + Index->EntryStride[feeder->Kind] - sizeof(global::Tl.KindProvenance)) = provenance;
+            new KindEntrySides(Provenance[row], feeder->Kind).Set(Buffer(feeder->Kind)->GetBufferLength(row) - 1, entry, provenance);
             return entry;
         }
 
@@ -955,12 +973,21 @@ namespace Tl.Unity
                 var length = buffer->GetBufferLength(row);
                 if (length == 0) continue;
                 var data = (byte*)buffer->GetUnsafePtr(row);
+                var sides = SidesOf(row, kind);
                 var kept = 0;
                 for (var i = 0; i < length; i++)
                 {
                     var e = (global::Tl.KindEntry*)(data + (long)i * stride);
-                    if (e->Slot == slot && e->Timeline != 0) continue;
-                    if (kept != i) UnsafeUtility.MemCpy(data + (long)kept * stride, e, stride);
+                    if (e->Slot == slot && e->Timeline != 0)
+                    {
+                        sides.Drop(i, e->Flags);
+                        continue;
+                    }
+                    if (kept != i)
+                    {
+                        sides.Move(i, kept, e->Flags);
+                        UnsafeUtility.MemCpy(data + (long)kept * stride, e, stride);
+                    }
                     kept++;
                 }
                 if (kept == length) continue;
@@ -984,6 +1011,8 @@ namespace Tl.Unity
                 var old = buffer->GetBufferLength(row);
                 buffer->ResizeUninitialized(row, old + count);
                 var target = (byte*)buffer->GetUnsafePtr(row);
+                var sides = SidesOf(row, hit.Kind);
+                sides.Insert(0, count);
                 UnsafeUtility.MemMove(target + (long)count * stride, target, (long)old * stride);
                 for (var i = 0; i < count; i++)
                 {
@@ -991,7 +1020,7 @@ namespace Tl.Unity
                     UnsafeUtility.MemClear(dst, stride);
                     *(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = hit.Timeline, Slot = hit.Slot,
                         Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-                    *(global::Tl.KindProvenance*)(dst + stride - sizeof(global::Tl.KindProvenance)) = hit.Provenance;
+                    sides.Set(i, (global::Tl.KindEntry*)dst, hit.Provenance);
                     UnsafeUtility.MemCpy(dst + Index->ValueOffset(hit.Kind), values->Data + (long)(first + i) * values->Stride, values->Stride);
                 }
                 if (old == 0) SetActive(row, hit.Kind, true);
@@ -1002,6 +1031,7 @@ namespace Tl.Unity
         internal void Reset(int row)
         {
             Deferred[row].Clear();
+            if (Provenance.Length != 0) Provenance[row].Clear();
             Sampled(row, 0);
             var crossings = Crossings[row];
             crossings.Clear();
@@ -1036,28 +1066,12 @@ namespace Tl.Unity
                     {
                         var row = (word << 6) + (int)global::Unity.Mathematics.math.tzcnt(bits);
                         if (row >= Chunk.Count) break;
-                        DeferRow((byte*)buffer->GetUnsafePtr(row), buffer->GetBufferLength(row), stride);
+                        SidesOf(row, kind).Defer((byte*)buffer->GetUnsafePtr(row), buffer->GetBufferLength(row), stride);
                     }
             }
         }
 
-        static void DeferRow(byte* data, int length, int stride)
-        {
-            var provenanceOffset = stride - sizeof(global::Tl.KindProvenance);
-            var first = 1;
-            for (var i = 0; i < length; i++)
-            {
-                var provenance = (global::Tl.KindProvenance*)(data + (long)i * stride + provenanceOffset);
-                first = System.Math.Max(first, provenance->Batch + 1);
-            }
-            for (var i = 0; i < length; i++)
-            {
-                var entry = (global::Tl.KindEntry*)(data + (long)i * stride);
-                var provenance = (global::Tl.KindProvenance*)((byte*)entry + provenanceOffset);
-                if (provenance->Batch == 0 && (entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0)
-                    provenance->Batch = first + provenance->Substep;
-            }
-        }
+        KindEntrySides SidesOf(int row, int kind) => new KindEntrySides(Provenance.Length == 0 ? default : Provenance[row], kind);
 
         public global::Tl.KindCrossing* ReserveCrossings(int row, ushort length)
         {

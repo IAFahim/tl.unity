@@ -33,7 +33,7 @@ namespace Tl.Unity
     public unsafe struct TimelineSnapshotter : IDisposable
     {
         private const uint Magic = 0x544C534Eu;
-        private const ushort FormatVersion = 3;
+        private const ushort FormatVersion = 4;
         private const byte FlagZeroSized = 1;
         private const byte FlagEnableable = 2;
 
@@ -572,6 +572,7 @@ namespace Tl.Unity
             _builtGeneration = currentGen;
 
             _entries.Clear();
+            _entries.Add(DescribeBuffer(typeof(KindEntryProvenance)));
             _actives.Clear();
             _enableds.Clear();
             _columns.Clear();

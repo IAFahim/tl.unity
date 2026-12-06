@@ -78,6 +78,7 @@ namespace Tl.Unity
 
     public static unsafe class DenseSlots
     {
+        internal const uint SideBoundary = 0x8000u, GapMask = 0x7FFFu;
         public const byte Marker = 0x80;
         public const byte ExactAtDue = 0x40;
 
@@ -88,7 +89,9 @@ namespace Tl.Unity
         public static ushort DueOf(global::Tl.Playback* slot) => (ushort)(slot->Channel | slot->Rate << 8);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool ExactEnd(uint record) => (record & 0xFFFFu) == 1 ? record >> 16 == 0 : (record & 0x10000u) != 0;
+        public static bool ExactEnd(uint record, global::Tl.PlaybackFlags flags)
+            => (record & SideBoundary) != 0 && (flags & global::Tl.PlaybackFlags.HasSideState) != 0 ||
+                ((record & GapMask) == 1 ? record >> 16 == 0 && (record & SideBoundary) == 0 : (record & 0x10000u) != 0);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SetDue(global::Tl.Playback* slot, ushort due, bool exact)
@@ -104,7 +107,7 @@ namespace Tl.Unity
             var origin = (ushort)(slot->Tick + (short)(leave[(ushort)(slot->Tick + from)] >> 16));
             slot->Tick = origin;
             var record = leave[(ushort)(origin + to)];
-            SetDue(slot, (ushort)(to + step * (int)(record & 0xFFFFu)), ExactEnd(record));
+            SetDue(slot, (ushort)(to + step * (int)(record & GapMask)), ExactEnd(record, slot->Flags));
         }
 
         public static void Settle(DenseSpace* space, global::Tl.Playback* slots, int count, ushort clock)
@@ -117,7 +120,7 @@ namespace Tl.Unity
                     *(ulong*)s = 0;
                     continue;
                 }
-                s->Tick = space->TickAt(s->Timeline, s->Flags != 0, (ushort)(s->Tick + clock));
+                s->Tick = space->TickAt(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, (ushort)(s->Tick + clock));
                 s->Channel = space->Channel[s->Timeline - 1];
                 s->Rate = 0;
                 s->Phase = 0;
@@ -212,6 +215,7 @@ namespace Tl.Unity
 
         static void BuildLeave(in KindIndex index, KindDense* dense, ulong lanes)
         {
+            const uint side = DenseSlots.SideBoundary;
             var half = dense->Half;
             var rows = dense->Rows;
             dense->Leave = (uint*)Zeroed((long)2 * rows * 4);
@@ -237,24 +241,30 @@ namespace Tl.Unity
                             var exact = false;
                             var shift = 0;
                             var arrives = true;
+                            var boundary = 0u;
                             if ((uint)next >= (uint)duration)
                             {
                                 if (loops)
                                 {
                                     next = next < 0 ? duration - 1 : 0;
                                     shift = start + (reverse != 0 ? duration - 1 - next : next) - row - step;
-                                    exact = true;
+                                    exact = Stops(in index, pulseBase, next, dir, lanes);
+                                    if (!exact) boundary = side;
                                 }
                                 else exact = true;
                             }
                             else
                             {
-                                exact = next == 0 || Stops(in index, pulseBase, next, dir, lanes);
-                                arrives = exact;
+                                exact = Stops(in index, pulseBase, next, dir, lanes);
+                                if (next == 0 && dir < 0) boundary = side;
+                                arrives = exact || boundary != 0;
                             }
-                            var gap = arrives ? 1u : 1u + (leave[row + step] & 0xFFFFu);
-                            var end = arrives ? exact : DenseSlots.ExactEnd(leave[row + step]);
-                            leave[row] = arrives ? gap | (exact ? 0u : (uint)(ushort)shift << 16) : gap | (end ? 0x10000u : 0u);
+                            if (arrives) leave[row] = 1u | boundary | (exact ? 0u : (uint)(ushort)shift << 16);
+                            else
+                            {
+                                var after = leave[row + step];
+                                leave[row] = 1u + (after & DenseSlots.GapMask) | (after & side) | (DenseSlots.ExactEnd(after, 0) ? 0x10000u : 0u);
+                            }
                         }
                     }
                 }
@@ -263,9 +273,10 @@ namespace Tl.Unity
 
         static bool Stops(in KindIndex index, int pulseBase, int tick, int dir, ulong lanes)
         {
-            if (pulseBase < 0) return false;
+            if (pulseBase < 0 || tick == 0 && dir < 0) return false;
             var d = dir > 0 ? 0 : 1;
             if ((index.PulseBits[pulseBase + tick] & (1 << d)) == 0) return false;
+            if (tick == 0) return true;
             return (index.PulseMasks[((pulseBase + tick) << 1) + d] & ~lanes) != 0;
         }
 
@@ -409,7 +420,7 @@ namespace Tl.Unity
                 var duration = (int)Timelines[t].Duration;
                 for (var tick = 0; tick < duration; tick++)
                 {
-                    var bits = PulseBits[pb + tick];
+                    var bits = PulseBits[pb + tick] & (tick == 0 ? 1 : 3);
                     if (bits == 0) continue;
                     for (var h = 0; h < 2; h++)
                     {

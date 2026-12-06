@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
+using static Tl.LibraryError;
+
 namespace Tl
 {
     internal enum LibraryError : byte
@@ -160,6 +162,8 @@ namespace Tl
             _glideViewEscaped = true;
             Free();
             _view = view;
+            _view.NoNext = true;
+            for (var i = 0; i < view.TimelineCount && _view.NoNext; i++) _view.NoNext = view.Timelines[i].Next == 0;
             _ownsView = false;
         }
 
@@ -234,36 +238,36 @@ namespace Tl
 
         static (LibraryError, int, string) CheckCore(ReadOnlySpan<byte> library)
         {
-            if (library.Length < 96) return (LibraryError.Truncated, 0, "game.tlib truncated.");
-            if (U32(library) != LibraryLayout.LibraryMagic) return (LibraryError.BadMagic, 0, "game.tlib magic invalid; rebake with current tl.");
+            if (library.Length < 96) return (Truncated, 0, "game.tlib truncated.");
+            if (U32(library) != LibraryLayout.LibraryMagic) return (BadMagic, 0, "game.tlib magic invalid; rebake with current tl.");
             var version = U32(library, 4);
-            if (version - 1u > 2u) return (LibraryError.BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
+            if (version - 1u > 2u) return (BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
             var count = U32(library, 8);
             var manifestOff = U32(library, 12);
             var blobOff = U32(library, 16);
             var total = U32(library, 20);
-            if (total != (uint)library.Length) return (LibraryError.SizeMismatch, 20, "game.tlib size mismatch.");
-            if (total < 32) return (LibraryError.Truncated, 20, "game.tlib truncated.");
-            if (manifestOff < 64 || manifestOff % 8 != 0 || blobOff % 8 != 0) return (LibraryError.BadOffsets, 12, "game.tlib offsets must be 8-aligned.");
-            if (manifestOff + count * 32u > blobOff || blobOff > total - 32u) return (LibraryError.SectionsOutOfBounds, 12, "game.tlib sections out of bounds.");
-            if (count > 65535) return (LibraryError.TooManyTimelines, 8, "game.tlib declares more than 65535 timelines.");
+            if (total != (uint)library.Length) return (SizeMismatch, 20, "game.tlib size mismatch.");
+            if (total < 32) return (Truncated, 20, "game.tlib truncated.");
+            if (manifestOff < 64 || manifestOff % 8 != 0 || blobOff % 8 != 0) return (BadOffsets, 12, "game.tlib offsets must be 8-aligned.");
+            if (manifestOff + count * 32u > blobOff || blobOff > total - 32u) return (SectionsOutOfBounds, 12, "game.tlib sections out of bounds.");
+            if (count > 65535) return (TooManyTimelines, 8, "game.tlib declares more than 65535 timelines.");
             var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
             var kindOff = kinds ? U32(library, 28) : 0u;
             var kindLen = kinds ? U32(library, 32) : 0u;
             if (kinds && (kindOff % 8 != 0 || kindOff < blobOff || kindLen < 64 || (ulong)kindOff + kindLen > total - 32u))
-                return (LibraryError.KindSectionOutOfBounds, 28, "game.tlib kind section out of bounds; rebake with current tl.");
+                return (KindSectionOutOfBounds, 28, "game.tlib kind section out of bounds; rebake with current tl.");
             var digestAt = (int)(total - 32u);
 #if NET
             Span<byte> calc = stackalloc byte[32];
-            if (!SHA256.TryHashData(library.Slice(0, digestAt), calc, out _)) return (LibraryError.DigestFailure, digestAt, "game.tlib digest failure.");
+            if (!SHA256.TryHashData(library.Slice(0, digestAt), calc, out _)) return (DigestFailure, digestAt, "game.tlib digest failure.");
             var calcSpan = calc;
 #else
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             sha.AppendData(library.Slice(0, digestAt));
             var calcSpan = sha.GetHashAndReset();
 #endif
-            if (!library.Slice(digestAt).SequenceEqual(calcSpan)) return (LibraryError.DigestMismatch, digestAt, "game.tlib digest mismatch; file is corrupt or truncated.");
-            if (count == 0) return (LibraryError.None, -1, "");
+            if (!library.Slice(digestAt).SequenceEqual(calcSpan)) return (DigestMismatch, digestAt, "game.tlib digest mismatch; file is corrupt or truncated.");
+            if (count == 0) return (None, -1, "");
             var durations = new LibraryTimeline[count];
             Dictionary<ulong, string>? texts = null;
             string? prev = null;
@@ -276,26 +280,26 @@ namespace Tl
                 var nameLen = U32(library, at + 12);
                 var tlbOff = U32(library, at + 16);
                 var tlbLen = U32(library, at + 20);
-                if (id != i + 1) return (LibraryError.ManifestIdNotDense, at, $"game.tlib manifest entry {i} id {id} is not dense manifest order (expected {i + 1}).");
-                if (nameOff + nameLen > total - 32u) return (LibraryError.ManifestNameOutOfBounds, at, $"game.tlib manifest entry {i} name out of bounds.");
+                if (id != i + 1) return (ManifestIdNotDense, at, $"game.tlib manifest entry {i} id {id} is not dense manifest order (expected {i + 1}).");
+                if (nameOff + nameLen > total - 32u) return (ManifestNameOutOfBounds, at, $"game.tlib manifest entry {i} name out of bounds.");
                 string name;
                 try { name = Encoding.UTF8.GetString(library.Slice((int)nameOff, (int)nameLen)); }
-                catch { return (LibraryError.ManifestNameNotUtf8, at, $"game.tlib manifest entry {i} name is not valid UTF-8."); }
-                if (prev != null && string.CompareOrdinal(prev, name) >= 0) return (LibraryError.ManifestNameOrder, at, $"game.tlib manifest names must sort ordinally (entry {i} '{name}' breaks order).");
+                catch { return (ManifestNameNotUtf8, at, $"game.tlib manifest entry {i} name is not valid UTF-8."); }
+                if (prev != null && string.CompareOrdinal(prev, name) >= 0) return (ManifestNameOrder, at, $"game.tlib manifest names must sort ordinally (entry {i} '{name}' breaks order).");
                 prev = name;
                 if (tlbOff % 8 != 0 || tlbOff < blobOff || (ulong)tlbOff + tlbLen > total - 32u)
-                    return (LibraryError.ManifestBlobOutOfBounds, at, $"game.tlib manifest entry {i} '{name}' blob out of bounds.");
-                if (channel > 65535) return (LibraryError.ManifestChannelOutOfRange, at, $"game.tlib manifest entry {i} channel out of range.");
+                    return (ManifestBlobOutOfBounds, at, $"game.tlib manifest entry {i} '{name}' blob out of bounds.");
+                if (channel > 65535) return (ManifestChannelOutOfRange, at, $"game.tlib manifest entry {i} channel out of range.");
                 var blob = library.Slice((int)tlbOff, (int)tlbLen);
                 try { TimelineRef.Validate(blob); }
-                catch (ArgumentException ex) { return (LibraryError.TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}': {ex.Message}"); }
-                catch { return (LibraryError.TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}' is invalid."); }
+                catch (ArgumentException ex) { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}': {ex.Message}"); }
+                catch { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}' is invalid."); }
                 durations[i].Duration = U32(blob, 12);
                 var blobVersion = U32(blob, 4);
                 var blobChannel = blobVersion == 6 ? U32(blob, 56) : 0u;
                 var blobNext = blobVersion == 6 ? U32(blob, 52) : 0u;
-                if (channel != blobChannel) return (LibraryError.ChannelMismatch, (int)tlbOff, $"game.tlib manifest entry '{name}' channel {channel} does not match timeline channel {blobChannel}.");
-                if (blobNext > count) return (LibraryError.UnknownNext, (int)tlbOff, "game.tlib timeline has unknown next id; file is corrupt or truncated.");
+                if (channel != blobChannel) return (ChannelMismatch, (int)tlbOff, $"game.tlib manifest entry '{name}' channel {channel} does not match timeline channel {blobChannel}.");
+                if (blobNext > count) return (UnknownNext, (int)tlbOff, "game.tlib timeline has unknown next id; file is corrupt or truncated.");
                 var textCount = TimelineRef.TextCount(blob, out var textAt);
                 for (var t = 0; t < textCount; t++)
                 {
@@ -311,7 +315,7 @@ namespace Tl
                     texts[key] = text;
                 }
             }
-            if (version == 3u && ParamsInvalid(library, blobOff, total, count) is { } bad) return (LibraryError.ParamSection, 36, bad);
+            if (version == 3u && ParamsInvalid(library, blobOff, total, count) is { } bad) return (ParamSection, 36, bad);
             if (kinds)
             {
                 try
@@ -320,15 +324,15 @@ namespace Tl
                     fixed (LibraryTimeline* tlsPtr = durations)
                         KindSectionReader.Create(libPtr + kindOff, kindLen, (int)count, tlsPtr);
                 }
-                catch (ArgumentException ex) { return (LibraryError.KindSection, (int)kindOff, ex.Message); }
-                catch { return (LibraryError.KindSection, (int)kindOff, "game.tlib kind section invalid; rebake with current tl."); }
+                catch (ArgumentException ex) { return (KindSection, (int)kindOff, ex.Message); }
+                catch { return (KindSection, (int)kindOff, "game.tlib kind section invalid; rebake with current tl."); }
             }
-            return (LibraryError.None, -1, "");
+            return (None, -1, "");
         }
 
         static void Validate(ReadOnlySpan<byte> library)
         {
-            if (Check(library, out _, out var msg) != LibraryError.None) throw new ArgumentException(msg);
+            if (Check(library, out _, out var msg) != None) throw new ArgumentException(msg);
         }
 
         unsafe void LoadLibrary(ReadOnlySpan<byte> library)
@@ -351,6 +355,7 @@ namespace Tl
             _view.Kinds = default;
             _manifestOff = manifestOff;
             _manifestCount = (int)count;
+            _view.NoNext = true;
             if (count == 0) { _view.Timelines = null; return; }
             var timelines = (LibraryTimeline*)TrackZero((nuint)(count * (uint)sizeof(LibraryTimeline)));
             _view.Timelines = timelines;
@@ -360,6 +365,7 @@ namespace Tl
                 var id = U32(library, at);
                 var tlbOff = U32(library, at + 16);
                 BuildTimeline(timelines + i, (ushort)id, _base + tlbOff);
+                _view.NoNext &= timelines[i].Next == 0;
             }
             if (version == 3u) StampParams(timelines, count, _paramOff = U32(library, 36));
             if (kinds) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count, timelines);

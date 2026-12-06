@@ -83,7 +83,7 @@ public sealed unsafe partial class KindStore : IDisposable
     KindPulseValues* _pulseValues;
     ulong* _closedEntity;
     ulong _tablePulses;
-    ulong _boundKinds;
+    ulong _boundKinds, _reachable;
     ulong _tickTablePulses;
     ulong _slowPulseMask;
     bool _hasClosed;
@@ -229,7 +229,7 @@ public sealed unsafe partial class KindStore : IDisposable
         q->Count++;
     }
 
-    public KindTable* Table(int kind) => (uint)kind < (uint)_kindCount ? _tables[kind] : null;
+    public KindTable* Table(int kind) => (uint)kind < (uint)_kindCount && (_reachable >> kind & 1) != 0 ? _tables[kind] : null;
 
     public KindScore Score => _score;
 
@@ -418,7 +418,7 @@ public sealed unsafe partial class KindStore : IDisposable
             var routes = _routes[k];
             if (routes == null)
             {
-                routes = (ushort*)Zeroed(256 * 2);
+                routes = Zeroed<ushort>(256);
                 for (var i = 0; i < 256; i++) routes[i] = 0xFFFF;
                 _routes[k] = routes;
             }
@@ -568,7 +568,7 @@ public sealed unsafe partial class KindStore : IDisposable
             Store._sampled = true;
         }
 
-        public void ClearSlot(int row, int slot) => Store._players.ClearKey(row, slot);
+        public void ClearSlot(int row, int slot) => Store._players.ClearSlot(row, slot);
 
         public MotionHistory HistoryOf(int entity, int slot) => Store._players.HistoryOf(entity, slot);
 
@@ -795,6 +795,7 @@ public sealed unsafe partial class KindStore : IDisposable
         {
             var q = _queues + k;
             if (q->Count == 0) continue;
+            _slowPulseMask |= 1ul << k;
             var table = _tables[k];
             var count = q->Count;
             q->Count = 0;
@@ -809,7 +810,6 @@ public sealed unsafe partial class KindStore : IDisposable
                     continue;
                 }
                 if (!table->IsEnabled(row)) continue;
-                _slowPulseMask |= 1ul << k;
                 var entry = table->Append(row);
                 *entry = new KindEntry { Flags = KindEntryFlags.Pulse };
                 if (table->Grouped) *(ushort*)((byte*)entry + KindEntry.Bytes) = (ushort)k;
@@ -849,7 +849,7 @@ public sealed unsafe partial class KindStore : IDisposable
                     if (pass == 1)
                     {
                         if (KindRules.Rebind(in _t, ref _kindRows, e, ref *s, i)) p.SetPlaying(e, true);
-                        else p.ClearKey(e, i);
+                        else p.ClearSlot(e, i);
                         continue;
                     }
                     if ((s->Flags & PlaybackFlags.Stopping) != 0) continue;
@@ -910,10 +910,12 @@ public sealed unsafe partial class KindStore : IDisposable
         }
         _offset = Zeroed<int>(entities);
         var refs = 0;
+        _reachable = 0;
         for (var e = 0; e < entities; e++)
         {
             _offset[e] = refs;
             refs += Pop(_mask[e]);
+            _reachable |= _mask[e];
         }
         _rows = Zeroed<int>(Math.Max(1, refs));
         _tables = (KindTable**)Zeroed((nuint)Math.Max(1, _kindCount) * (nuint)sizeof(nint));
@@ -996,7 +998,7 @@ public sealed unsafe partial class KindStore : IDisposable
             for (var n = 0u; n < tk->EventCount; n++)
                 if (events[n].Op >= (byte)KindEventOp.PulseStart) { _pulseBase[t] = pulseTicks; pulseTicks += (int)dur; break; }
         }
-        _pulseBits = (byte*)Zeroed((nuint)Math.Max(1, pulseTicks));
+        _pulseBits = Zeroed<byte>(Math.Max(1, pulseTicks));
         _pulseMasks = (ulong*)Zeroed((nuint)Math.Max(1, pulseTicks) * 16);
         if (_kindCount != 0)
         {

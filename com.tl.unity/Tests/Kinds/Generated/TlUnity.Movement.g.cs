@@ -19,6 +19,7 @@ public bool Forward;
 [ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;
 [ReadOnly] public BufferTypeHandle<global::Tl.Unity.PlaybackCrossing> CrossingHandle;
+public BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> ProvenanceHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;
 [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;
@@ -89,6 +90,7 @@ if (!chunk.Has(ref LiftEntryHandle)) return;
 var __kid = KindSlot_0 != 0 ? KindSlot_0 - 2 : Index.KindOf(-1807956668);
 if (__kid < 0) return;
 var __crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default;
+var __provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
 var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);
 var __epl = __Keep(chunk.GetEnableableBits(ref PlayingHandle));
 var __acc = chunk.GetBufferAccessor(ref LiftEntryHandle);
@@ -119,7 +121,8 @@ var __clock = __clocks == null ? (ushort)0 : __clocks[__row];
 var __listed = false;
 var __sampled = __smp != 0;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
+var __side = new global::Tl.Unity.KindEntrySides(__provenance.Length == 0 ? default : __provenance[__row], __kid);
+for (var __batch = new global::Tl.KindBatch(__len == 0 ? 0 : __side.DeferredCount); __batch.Substep < __sk; __batch.Advance())
 {
 float __total = default;
 var __has = false;
@@ -191,14 +194,15 @@ else { __total = __v; __has = true; }
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
-if (!__batch.Includes(__prov)) continue;
+if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
+else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
 float __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(float*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
+var __prov = __side.Read(__j);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;
@@ -252,8 +256,8 @@ var __kept = 0;
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-if ((__en->Flags & global::Tl.KindEntryFlags.Pulse) != 0 || __en->Timeline == 0) continue;
-if (__kept != __j) global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__data + (long)__kept * __stride, __en, __stride);
+if ((__en->Flags & global::Tl.KindEntryFlags.Pulse) != 0 || __en->Timeline == 0) { __side.Drop(__j, __en->Flags); continue; }
+if (__kept != __j) { __side.Move(__j, __kept, __en->Flags); global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__data + (long)__kept * __stride, __en, __stride); }
 __kept++;
 }
 __buf.ResizeUninitialized(__kept);
@@ -271,6 +275,7 @@ if (!chunk.Has(ref LocomotionEntryHandle)) return;
 var __kid = KindSlot_1 != 0 ? KindSlot_1 - 2 : Index.KindOf(762452220);
 if (__kid < 0) return;
 var __crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default;
+var __provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
 var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);
 var __epl = __Keep(chunk.GetEnableableBits(ref PlayingHandle));
 var __acc = chunk.GetBufferAccessor(ref LocomotionEntryHandle);
@@ -301,7 +306,8 @@ var __clock = __clocks == null ? (ushort)0 : __clocks[__row];
 var __listed = false;
 var __sampled = __smp != 0;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
+var __side = new global::Tl.Unity.KindEntrySides(__provenance.Length == 0 ? default : __provenance[__row], __kid);
+for (var __batch = new global::Tl.KindBatch(__len == 0 ? 0 : __side.DeferredCount); __batch.Substep < __sk; __batch.Advance())
 {
 global::KindGame.Speed __total = default;
 var __has = false;
@@ -363,14 +369,15 @@ else { __total = __v; __has = true; }
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
-if (!__batch.Includes(__prov)) continue;
+if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
+else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
 global::KindGame.Speed __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(global::KindGame.Speed*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
+var __prov = __side.Read(__j);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;
@@ -414,8 +421,8 @@ var __kept = 0;
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-if ((__en->Flags & global::Tl.KindEntryFlags.Pulse) != 0 || __en->Timeline == 0) continue;
-if (__kept != __j) global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__data + (long)__kept * __stride, __en, __stride);
+if ((__en->Flags & global::Tl.KindEntryFlags.Pulse) != 0 || __en->Timeline == 0) { __side.Drop(__j, __en->Flags); continue; }
+if (__kept != __j) { __side.Move(__j, __kept, __en->Flags); global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__data + (long)__kept * __stride, __en, __stride); }
 __kept++;
 }
 __buf.ResizeUninitialized(__kept);
@@ -432,6 +439,7 @@ if (!chunk.Has(ref StatChangeEntryHandle)) return;
 var __kid = KindSlot_2 != 0 ? KindSlot_2 - 2 : Index.KindOf(-1931731205);
 if (__kid < 0) return;
 var __crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default;
+var __provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
 var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);
 var __acc = chunk.GetBufferAccessor(ref StatChangeEntryHandle);
 var __ema = __Keep(chunk.GetEnableableBits(ref StatChangeActiveHandle));
@@ -455,19 +463,21 @@ var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;
 var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();
 var __sampled = __cross != null;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
-for (var __batch = new global::Tl.KindBatch(__len); __batch.Substep < __sk; __batch.Advance())
+var __side = new global::Tl.Unity.KindEntrySides(__provenance.Length == 0 ? default : __provenance[__row], __kid);
+for (var __batch = new global::Tl.KindBatch(__len == 0 ? 0 : __side.DeferredCount); __batch.Substep < __sk; __batch.Advance())
 {
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - sizeof(global::Tl.KindProvenance));
-if (!__batch.Includes(__prov)) continue;
+if ((__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0) { if (!__batch.Includes(__side.Read(__j))) continue; }
+else if (__batch.Substep != (__sampled && (__en->Flags & global::Tl.KindEntryFlags.HasProvenance) != 0 ? __side.Read(__j).Substep : 0)) continue;
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
 else if (__en->Owner != 0) continue;
 else
 {
+var __prov = __side.Read(__j);
 var __tl = Index.Timelines + (__en->Timeline - 1);
 var __tick = __prov.Tick;
 var __backward = __prov.Direction < 0;
@@ -513,7 +523,7 @@ if (!__ok) continue;
 global::KindGame.StatChange.Apply(in __v, ref __c4[__row]);
 }
 }
-if (__len != 0) __buf.ResizeUninitialized(0);
+if (__len != 0) { __side.Clear(); __buf.ResizeUninitialized(0); }
 __active[__row] = false;
 if (__buf.Capacity > global::KindGame.KindCapacity.StatChange) __buf.TrimExcess();
 }
@@ -629,6 +639,7 @@ EntityQuery _params;
 BufferTypeHandle<global::Tl.Unity.Playback> _PlaybackHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineClock> _ClockHandle;
 BufferTypeHandle<global::Tl.Unity.PlaybackCrossing> _CrossingHandle;
+BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> _ProvenanceHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _PlayingHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> _ParamRowHandle;
 ComponentTypeHandle<Movement_MotionData> _MotionHandle;
@@ -663,6 +674,7 @@ builder.Dispose();
 jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);
 jobs._ClockHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineClock>(true);
 jobs._CrossingHandle = state.GetBufferTypeHandle<global::Tl.Unity.PlaybackCrossing>(true);
+jobs._ProvenanceHandle = state.GetBufferTypeHandle<global::Tl.Unity.KindEntryProvenance>(false);
 jobs._PlayingHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>(true);
 jobs._ParamRowHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>(true);
 jobs._MotionHandle = state.GetComponentTypeHandle<Movement_MotionData>(false);
@@ -692,6 +704,7 @@ public MovementChunkJob Prepare(ref SystemState state, global::Tl.LibraryView vi
 _PlaybackHandle.Update(ref state);
 _ClockHandle.Update(ref state);
 _CrossingHandle.Update(ref state);
+_ProvenanceHandle.Update(ref state);
 _PlayingHandle.Update(ref state);
 _ParamRowHandle.Update(ref state);
 _MotionHandle.Update(ref state);
@@ -719,6 +732,7 @@ var job = new MovementChunkJob { View = view, Index = index, Forward = forward, 
 , PlaybackHandle = _PlaybackHandle
 , ClockHandle = _ClockHandle
 , CrossingHandle = _CrossingHandle
+, ProvenanceHandle = _ProvenanceHandle
 , PlayingHandle = _PlayingHandle
 , ParamRowHandle = _ParamRowHandle
 , MotionHandle = _MotionHandle
