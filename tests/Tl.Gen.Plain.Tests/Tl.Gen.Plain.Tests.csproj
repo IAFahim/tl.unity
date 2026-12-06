@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <TlKinds>$(MSBuildThisFileDirectory)../../external/tl-kinds/</TlKinds>
@@ -17,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../com.tl.unity/Runtime/TimelineTicks.cs" Link="TimelineTicks.cs" />
     <ProjectReference Include="../../com.tl.unity/Tools~/Tl.Gen.Plain/Tl.Gen.Plain.csproj" />
     <ProjectReference Include="$(TlKinds)src/Tl.Gen.CSharp/Tl.Gen.CSharp.csproj" SetTargetFramework="TargetFramework=netstandard2.0" Aliases="dotnetgen" />
     <ProjectReference Include="$(TlKinds)src/Tl.Core/Tl.Core.csproj" />
