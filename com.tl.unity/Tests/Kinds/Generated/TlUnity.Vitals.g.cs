@@ -15,6 +15,8 @@ public bool Forward;
 [ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;
+[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;
+[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;
 public global::Unity.Burst.Intrinsics.v128 Skip;
 public ComponentTypeHandle<Vitals_HealthData> HealthHandle;
 public BufferTypeHandle<global::KindGame.DamageEntry> DamageEntryHandle;
@@ -121,6 +123,8 @@ float __blend0 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len0 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within0 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir0 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.HitClip __pf0, __ps0;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe0 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first0 = Params.Copy(__first0, (byte*)&__pf0, sizeof(global::KindGame.HitClip), __tl->Binds, __def->FirstBind, __pe0); if (__second0 != null) __second0 = Params.Copy(__second0, (byte*)&__ps0, sizeof(global::KindGame.HitClip), __tl->Binds, __def->SecondBind, __pe0); }
 global::TlUnityGenerated.TlUnityFrames.Frame_1_0(__row0, __first0, __second0, __blend0, __tick, __len0, __within0, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir0, __kflags, out var __t0, out var __cc0, out var __f0);
 __v = global::KindGame.Hit.Start(in __f0);
 __ok = true;
@@ -415,10 +419,12 @@ public static partial class TimelineJobs
 public struct Vitals
 {
 EntityQuery _query;
+EntityQuery _params;
 EntityStorageInfoLookup _Storage;
 BufferTypeHandle<global::Tl.Unity.Playback> _PlaybackHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineClock> _ClockHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _PlayingHandle;
+ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> _ParamRowHandle;
 ComponentTypeHandle<Vitals_HealthData> _HealthHandle;
 BufferTypeHandle<global::KindGame.DamageEntry> _DamageEntryHandle;
 ComponentTypeHandle<global::KindGame.DamageActive> _DamageActiveHandle;
@@ -426,6 +432,7 @@ ComponentTypeHandle<global::KindGame.DamageEnabled> _DamageEnabledHandle;
 public static Vitals Create(ref SystemState state)
 {
 var jobs = default(Vitals);
+jobs._params = state.GetEntityQuery(ComponentType.ReadOnly<global::Tl.Unity.TimelineParams>());
 jobs._Storage = state.GetEntityStorageInfoLookup();
 var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>();
 var any = new NativeList<ComponentType>(1, Allocator.Temp);
@@ -437,6 +444,7 @@ builder.Dispose();
 jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);
 jobs._ClockHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineClock>(true);
 jobs._PlayingHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>(true);
+jobs._ParamRowHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>(true);
 jobs._HealthHandle = state.GetComponentTypeHandle<Vitals_HealthData>(false);
 jobs._DamageEntryHandle = state.GetBufferTypeHandle<global::KindGame.DamageEntry>(false);
 jobs._DamageActiveHandle = state.GetComponentTypeHandle<global::KindGame.DamageActive>(false);
@@ -453,6 +461,7 @@ public VitalsChunkJob Prepare(ref SystemState state, global::Tl.LibraryView view
 _PlaybackHandle.Update(ref state);
 _ClockHandle.Update(ref state);
 _PlayingHandle.Update(ref state);
+_ParamRowHandle.Update(ref state);
 _HealthHandle.Update(ref state);
 _DamageEntryHandle.Update(ref state);
 _DamageActiveHandle.Update(ref state);
@@ -460,11 +469,12 @@ _DamageEnabledHandle.Update(ref state);
 _Storage.Update(ref state);
 var __id0 = index.KindOf(804387256);
 if (index.NeedsPulseValues(__id0)) { dependsOn.Complete(); var __kp0 = default(VitalsChunkJob.KindPulses_0); index.PulseValues<int, VitalsChunkJob.KindPulses_0>(__id0, ref __kp0); }
-var job = new VitalsChunkJob { View = view, Index = index, Forward = forward
+var job = new VitalsChunkJob { View = view, Index = index, Forward = forward, Params = global::Tl.Unity.TimelineParams.Of(_params, index)
 , KindSlot_0 = __id0 + 2
 , PlaybackHandle = _PlaybackHandle
 , ClockHandle = _ClockHandle
 , PlayingHandle = _PlayingHandle
+, ParamRowHandle = _ParamRowHandle
 , HealthHandle = _HealthHandle
 , DamageEntryHandle = _DamageEntryHandle
 , DamageActiveHandle = _DamageActiveHandle

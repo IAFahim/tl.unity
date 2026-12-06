@@ -20,7 +20,9 @@
   <ItemGroup>
     <Compile Include="../../com.tl.unity/Runtime/TimelineTicks.cs" Link="TimelineTicks.cs" />
     <EmbeddedResource Include="../../com.tl.unity/Runtime/Library/TlLibrary.cs" LogicalName="TlLibrary.cs" />
+    <EmbeddedResource Include="../../com.tl.unity/Tests/Kinds/Timelines~/game.tlib" LogicalName="KindGame.tlib" />
     <ProjectReference Include="../../com.tl.unity/Tools~/Tl.Gen.Plain/Tl.Gen.Plain.csproj" />
+    <ProjectReference Include="../../com.tl.unity/Tools~/Tl.Gen.Unity/Tl.Gen.Unity.csproj" />
     <ProjectReference Include="$(TlKinds)src/Tl.Gen.CSharp/Tl.Gen.CSharp.csproj" SetTargetFramework="TargetFramework=netstandard2.0" Aliases="dotnetgen" />
     <ProjectReference Include="$(TlKinds)src/Tl.Core/Tl.Core.csproj" />
   </ItemGroup>

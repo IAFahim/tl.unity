@@ -30,6 +30,8 @@ namespace KindGame
                 _game.Step();
         }
 
+        bool Plays(int row, ushort timeline) => System.Array.Exists(_game.Slots(row), slot => slot.Timeline == timeline);
+
         unsafe void Swap(ushort timeline)
         {
             _game.Entities.CompleteAllTrackedJobs();
@@ -458,6 +460,47 @@ namespace KindGame
             slots = _game.Slots(0);
             Assert.AreEqual(KindWorld.Waltz, slots[0].Timeline);
             Assert.AreEqual(2, slots[0].Tick);
+        }
+
+        [Test]
+        public void AHandedOverPlaybackKeepsItsSourceChannel()
+        {
+            const byte locomotion = 1, action = 2;
+            _game.Start(0, Timelines.Waltz);
+            _game.Step();
+            Assert.AreEqual(locomotion, _game.Slots(0)[0].Channel);
+
+            _game.Start(1, Timelines.ZCrossChannel);
+            _game.Step();
+            Assert.AreEqual(action, _game.Slots(1)[0].Channel);
+            Steps(2);
+            var handed = _game.Slots(1)[0];
+            Assert.AreEqual(Timelines.Waltz, handed.Timeline);
+            Assert.AreEqual(0, handed.Tick);
+            Assert.AreEqual(action, handed.Channel);
+
+            _game.StopChannel(1, locomotion);
+            _game.Step();
+            Assert.IsTrue(Plays(1, Timelines.Waltz));
+            _game.StopChannel(1, action);
+            Steps(2);
+            Assert.IsFalse(Plays(1, Timelines.Waltz));
+        }
+
+        [Test]
+        public void RejectingADuplicateStartKeepsTheOccupiedChannel()
+        {
+            _game.Start(0, Timelines.Run);
+            _game.Start(0, Timelines.ZCrossChannel);
+            Steps(3);
+            Assert.IsTrue(Plays(0, Timelines.Run));
+            Assert.IsTrue(Plays(0, Timelines.Waltz));
+
+            _game.Start(0, Timelines.Waltz);
+            Steps(2);
+            Assert.IsTrue(Plays(0, Timelines.Run));
+            Assert.IsTrue(Plays(0, Timelines.Waltz));
+            Assert.AreEqual(2, _game.Slots(0).Length);
         }
 
         [Test]

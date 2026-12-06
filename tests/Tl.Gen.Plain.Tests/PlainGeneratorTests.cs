@@ -3,6 +3,7 @@ extern alias dotnetgen;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Tl.Gen.Unity;
 using Xunit;
 
 namespace Tl.Gen.Plain.Tests;
@@ -85,6 +86,67 @@ public sealed class PlainGeneratorTests
     public void AssemblyWithoutTimelineDeclarationsGetsNothing()
     {
         Assert.Empty(Run(new TlGenPlainGenerator(), Plain));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APragmaSuppressesWarningsInTheDeclaringTree(bool unity)
+    {
+        const string declaration = """
+            using Tl;
+            [TlState] public partial struct Position
+            {
+            #pragma warning disable TLGEN114
+                public float Unused;
+            #pragma warning restore TLGEN114
+            }
+            """;
+        var parse = CSharpParseOptions.Default;
+        var other = CSharpSyntaxTree.ParseText(Plain, parse, "Shared.cs");
+        var declared = CSharpSyntaxTree.ParseText(declaration, parse, "Shared.cs");
+        var compilation = CSharpCompilation.Create("DiagnosticGame", [other, declared], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, reportSuppressedDiagnostics: true));
+        IIncrementalGenerator generator = unity ? new TlGenUnityGenerator() : new TlGenPlainGenerator();
+        var driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], parseOptions: parse).RunGenerators(compilation);
+        var warning = Assert.Single(driver.GetRunResult().Diagnostics, diagnostic => diagnostic.Id == "TLGEN114");
+        Assert.True(warning.IsSuppressed);
+        Assert.Same(declared, warning.Location.SourceTree);
+        Assert.Equal("Unused", declared.GetText().ToString(warning.Location.SourceSpan));
+
+        var activeDeclaration = declaration.Replace("#pragma", "// #pragma", StringComparison.Ordinal);
+        var active = CSharpSyntaxTree.ParseText(activeDeclaration, parse, "Shared.cs");
+        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(declared, active));
+        warning = Assert.Single(driver.GetRunResult().Diagnostics, diagnostic => diagnostic.Id == "TLGEN114");
+        Assert.False(warning.IsSuppressed);
+        Assert.Same(active, warning.Location.SourceTree);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APragmaCannotSuppressAnInvalidKindError(bool unity)
+    {
+        const string declaration = """
+            using Tl;
+            #pragma warning disable TLGEN116
+            [TlKind(Combine = KindCombine.Or)] public struct GaugeKind
+            {
+                public static void Combine(ref float total, in float next) { }
+                public static void Apply(in float total) { }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(declaration, path: "Gauge.cs");
+        var compilation = CSharpCompilation.Create("DiagnosticGame", [tree], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        IIncrementalGenerator generator = unity ? new TlGenUnityGenerator() : new TlGenPlainGenerator();
+        var result = CSharpGeneratorDriver.Create(generator).RunGenerators(compilation).GetRunResult();
+        var error = Assert.Single(result.Diagnostics, diagnostic => diagnostic.Id == "TLGEN116");
+        Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+        Assert.Contains(WellKnownDiagnosticTags.NotConfigurable, error.Descriptor.CustomTags);
+        Assert.False(error.IsSuppressed);
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Empty(result.GeneratedTrees);
     }
 
     static IReadOnlyList<(string Name, string Text)> Run(IIncrementalGenerator generator, params string[] sources)

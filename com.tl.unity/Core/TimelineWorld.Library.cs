@@ -42,6 +42,8 @@ namespace Tl
         int _byteCount;
         readonly List<nint> _arenas = new();
         internal static long NativeBlockCount;
+        static long _playbackEpoch;
+        internal ulong PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
         uint _manifestOff;
         int _manifestCount;
         uint _paramOff;
@@ -219,6 +221,7 @@ namespace Tl
             _chained = null;
             _chainedCount = 0;
             _generation++;
+            PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
         }
 
         internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset) => Check(library, out offset, out _);
@@ -356,9 +359,7 @@ namespace Tl
                 var at = (int)(manifestOff + i * 32u);
                 var id = U32(library, at);
                 var tlbOff = U32(library, at + 16);
-                var tlbLen = U32(library, at + 20);
-                var blob = new ReadOnlySpan<byte>(_base + tlbOff, (int)tlbLen);
-                BuildTimeline(timelines + i, (ushort)id, blob, tlbOff);
+                BuildTimeline(timelines + i, (ushort)id, _base + tlbOff);
             }
             if (version == 3u) StampParams(timelines, count, _paramOff = U32(library, 36));
             if (kinds) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count, timelines);
@@ -397,67 +398,49 @@ namespace Tl
             return utf8.IsEmpty ? "" : Encoding.UTF8.GetString(utf8);
         }
 
-        unsafe void BuildTimeline(LibraryTimeline* tl, ushort id, ReadOnlySpan<byte> blob, uint tlbOff)
+        void BuildTimeline(LibraryTimeline* tl, ushort id, byte* blob)
         {
-            var version = U32(blob, 4);
-            var loops = U32(blob, 8);
-            var duration = U32(blob, 12);
-            var stageCount = U32(blob, 20);
-            var pairCount = U32(blob, 24);
-            var pairOff = U32(blob, 28);
-            var stageOff = U32(blob, 32);
-            uint next = 0, channel = 0, flags = 0, markerOff = 0, markerCount = 0;
-            if (version == 6)
+            var header = (NativeHeader*)blob;
+            uint markerOff = 0, markerCount = 0;
+            if (header->Version == 6)
             {
-                next = U32(blob, 52);
-                channel = U32(blob, 56);
-                flags = U32(blob, 60);
+                tl->Next = (ushort)U32(blob, 52);
+                tl->Channel = (ushort)U32(blob, 56);
+                tl->Hold = (byte)(U32(blob, 60) & 1u);
                 markerOff = U32(blob, 64);
                 markerCount = U32(blob, 68);
             }
             tl->Id = id;
-            tl->Channel = (ushort)channel;
-            tl->Next = (ushort)next;
-            tl->Loop = (byte)(loops != 0 ? 1 : 0);
-            tl->Hold = (byte)((flags & 1u) != 0 ? 1 : 0);
-            tl->Duration = duration;
+            tl->Loop = (byte)(header->Loops != 0 ? 1 : 0);
+            tl->Duration = header->Duration;
+            var stageCount = header->StageCount;
             tl->StageCount = (int)stageCount;
             if (stageCount == 0) return;
             var stages = (LibraryStage*)TrackZero((nuint)(stageCount * (uint)sizeof(LibraryStage)));
             tl->Stages = stages;
-            var tlbBase = _base + tlbOff;
-            var pairs = (NativePair*)(tlbBase + pairOff);
-            ulong* keys = stackalloc ulong[(int)Math.Max(1u, pairCount)];
-            for (var i = 0; i < (int)pairCount; i++) keys[i] = pairs[i].Key;
+            var pairs = (NativePair*)(blob + header->PairOffset);
+            var source = (NativeStage*)(blob + header->StageOffset);
             var totalSteps = 0;
             for (uint s = 0; s < stageCount; s++)
             {
-                var at = tlbBase + stageOff + s * 16u;
-                var start = U32(at);
-                var end = U32(at, 4);
-                var progCount = U32(at, 12);
-                stages[s].Start = start;
-                stages[s].End = end;
-                stages[s].StepCount = (int)progCount;
-                totalSteps += (int)progCount;
+                stages[s].Start = source[s].Start;
+                stages[s].End = source[s].End;
+                totalSteps += stages[s].StepCount = (int)source[s].ProgramCount;
             }
             var flat = totalSteps > 0 ? (LibraryStep*)TrackZero((nuint)(totalSteps * (uint)sizeof(LibraryStep))) : null;
             var cursor = 0;
             for (uint s = 0; s < stageCount; s++)
             {
-                var at = tlbBase + stageOff + s * 16u;
-                var prog = U32(at, 8);
-                var progCount = U32(at, 12);
+                var program = (NativeStep*)(blob + source[s].ProgramOffset);
+                var progCount = source[s].ProgramCount;
                 stages[s].Steps = progCount > 0 ? flat + cursor : null;
                 for (uint k = 0; k < progCount; k++)
                 {
-                    var stepAt = tlbBase + prog + k * 8u;
-                    var slot = U32(stepAt);
-                    var pair = U32(stepAt, 4);
-                    var row = (SlotRow*)(tlbBase + slot);
+                    var pair = program[k].Pair;
+                    var row = (SlotRow*)(blob + program[k].Slot);
                     var dst = flat + cursor;
                     dst->Pair = pair;
-                    dst->PairKey = keys[pair];
+                    dst->PairKey = pairs[pair].Key;
                     dst->TrackIndex = row->TrackIndex;
                     dst->WindowStart = row->WindowStart;
                     dst->WindowEnd = row->WindowEnd;
@@ -470,8 +453,8 @@ namespace Tl
                     cursor++;
                 }
             }
-            BuildEvents(tl, tlbBase, markerOff, markerCount, totalSteps, flat);
-            MaterializeSteps(tl, tlbBase, pairs, pairCount, flat, totalSteps, duration, markerOff, markerCount);
+            BuildEvents(tl, blob, markerOff, markerCount, totalSteps, flat);
+            MaterializeSteps(tl, blob, pairs, header->PairCount, flat, totalSteps, header->Duration, markerOff, markerCount);
         }
         static nuint Align16(nuint v) => (v + 15u) & ~(nuint)15u;
 

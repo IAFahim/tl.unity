@@ -25,8 +25,7 @@ public static unsafe class Horizon
             int tick = slots[i].Tick;
             if (duration == 0 || duration > ushort.MaxValue || tick >= duration) return 0;
             var forward = SlotWord.MovesForward(word, worldReverse);
-            var at = calm.Start == null ? -1 : calm.Start[index];
-            var steps = at >= 0 ? (forward ? calm.Forward : calm.Backward)[at + tick] : forward ? (int)duration - 1 - tick : tick;
+            var steps = calm.StepsBeforeEdge((int)index, tick, (int)duration, forward);
             if (steps <= 0) return 0;
             if (steps < horizon) horizon = steps;
             plain = true;

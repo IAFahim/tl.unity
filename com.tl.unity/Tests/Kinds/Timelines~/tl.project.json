@@ -14,7 +14,9 @@
     "stomp.json",
     "vault.json",
     "waltz.json",
-    "whistle.json"
+    "whistle.json",
+    "z_cross_channel.json",
+    "z_terminal_cues.json"
   ],
   "kinds": {
     "KindGame.Damage": { "gamePulses": 8, "maxInlineBytes": 132 }

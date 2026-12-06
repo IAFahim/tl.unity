@@ -83,15 +83,23 @@ public static class LibraryAssembler
                 section = Write(catalog!, payloads, capacities);
                 break;
             }
-        return Emit(parts, tlbs, tickRate, section, ParamSection(parts, settings.Params));
+        return Emit(parts, tlbs, tickRate, section, ParamSection(parts, tlbs, settings.Params));
     }
 
-    static byte[]? ParamSection(IReadOnlyList<LibraryPart> parts, IReadOnlyList<LibraryParamDecl>? declared)
+    static byte[]? ParamSection(IReadOnlyList<LibraryPart> parts, byte[][] tlbs, IReadOnlyList<LibraryParamDecl>? declared)
     {
-        var rows = new List<(ushort Timeline, byte Track, uint Start, ushort Offset, byte Width, string Name)>();
+        var rows = new List<((ushort Timeline, byte Track, uint Start, ushort Offset) Key, LibraryParam Binding)>();
         for (var i = 0; i < parts.Count; i++)
-            foreach (var p in parts[i].Params ?? Array.Empty<LibraryParam>())
-                rows.Add(((ushort)(i + 1), p.Track, p.ClipStart, p.FieldOffset, p.Width, p.Name));
+        {
+            if (parts[i].Params is not { Length: > 0 } bindings) continue;
+            TimelineRef.Validate(tlbs[i]);
+            foreach (var p in bindings)
+            {
+                if (TimelineRef.ParameterClipBytes(tlbs[i], p.Track, p.ClipStart) < p.FieldOffset + p.Width)
+                    throw new InvalidOperationException($"Tl: timeline '{parts[i].Name}' track {p.Track} tick {p.ClipStart}: param '{p.Name}' must fit a single clip; check the field range and use a distinct start or track.");
+                rows.Add((((ushort)(i + 1), p.Track, p.ClipStart, p.FieldOffset), p));
+            }
+        }
         if (rows.Count == 0) return null;
         var decls = new List<LibraryParamDecl>(declared ?? Array.Empty<LibraryParamDecl>());
         decls.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -103,7 +111,7 @@ public static class LibraryAssembler
             names[d] = Encoding.UTF8.GetBytes(decls[d].Name);
             nameBytes += names[d].Length;
         }
-        rows.Sort((a, b) => a.Timeline != b.Timeline ? a.Timeline.CompareTo(b.Timeline) : a.Track != b.Track ? a.Track.CompareTo(b.Track) : a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.Offset.CompareTo(b.Offset));
+        rows.Sort((a, b) => a.Key.CompareTo(b.Key));
         var declAt = LibraryLayout.ParamHead;
         var entryAt = declAt + decls.Count * LibraryLayout.ParamDecl;
         var nameAt = entryAt + rows.Count * LibraryLayout.ParamRow;
@@ -125,16 +133,16 @@ public static class LibraryAssembler
         }
         for (var r = 0; r < rows.Count; r++)
         {
-            var row = rows[r];
-            var param = decls.FindIndex(d => d.Name == row.Name);
-            if (param < 0 || !ParamFits(decls[param].Type, row.Width) || r > 0 && rows[r - 1].Timeline == row.Timeline && rows[r - 1].Track == row.Track && rows[r - 1].Start == row.Start && rows[r - 1].Offset == row.Offset)
-                throw new InvalidOperationException("Tl: timeline '" + parts[row.Timeline - 1].Name + "' track " + row.Track + " tick " + row.Start + ": param '" + row.Name + "' is undeclared, does not fit the field, or the field is chained twice.");
+            var (key, binding) = rows[r];
+            var param = decls.FindIndex(d => d.Name == binding.Name);
+            if (param < 0 || !ParamFits(decls[param].Type, binding.Width) || r > 0 && rows[r - 1].Key == key)
+                throw new InvalidOperationException($"Tl: timeline '{parts[key.Timeline - 1].Name}' track {key.Track} tick {key.Start}: param '{binding.Name}' is undeclared, does not fit the field, or the field is chained twice.");
             var at = entryAt + r * LibraryLayout.ParamRow;
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at), row.Timeline);
-            section[at + 2] = row.Track;
-            section[at + 3] = row.Width;
-            Put(span, at + 4, row.Start);
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 8), row.Offset);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at), key.Timeline);
+            section[at + 2] = key.Track;
+            section[at + 3] = binding.Width;
+            Put(span, at + 4, key.Start);
+            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 8), key.Offset);
             BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 10), (ushort)param);
         }
         return section;

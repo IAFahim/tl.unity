@@ -187,13 +187,8 @@ namespace Tl.Gen.Unity
             {
                 if (diagnostic.Code == "TLGEN107")
                     continue;
-                var info = diagnostic.Code == "TLGEN115";
-                var warning = diagnostic.Code is "TLGEN98" or "TLGEN113" or "TLGEN114" or "TLGEN117";
-                if (!warning && !info)
-                    failed = true;
-                context.ReportDiagnostic(Diagnostic.Create(
-                    new DiagnosticDescriptor(diagnostic.Code, "Invalid timeline declaration", "{0}", "Tl.Generation", info ? DiagnosticSeverity.Info : warning ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, true),
-                    Location(diagnostic), diagnostic.Message));
+                failed |= diagnostic.Severity == DiagnosticSeverity.Error;
+                context.ReportDiagnostic(GeneratorDiagnostic.Create(diagnostic, csharp));
             }
             foreach (var model in models)
             {
@@ -315,18 +310,6 @@ namespace Tl.Gen.Unity
             for (var i = 0; i < name.Length; i++)
                 chars[i] = char.IsLetterOrDigit(name[i]) ? name[i] : '_';
             return new string(chars);
-        }
-
-        static Location Location(DeclarationDiagnostic diagnostic)
-        {
-            return diagnostic.SpanStart < 0 || diagnostic.File == null
-                ? Microsoft.CodeAnalysis.Location.None
-                : Microsoft.CodeAnalysis.Location.Create(
-                    diagnostic.File,
-                    new TextSpan(diagnostic.SpanStart, diagnostic.SpanLength),
-                    new LinePositionSpan(
-                        new LinePosition(diagnostic.Line - 1, diagnostic.Column - 1),
-                        new LinePosition(diagnostic.EndLine - 1, diagnostic.EndColumn - 1)));
         }
     }
 }

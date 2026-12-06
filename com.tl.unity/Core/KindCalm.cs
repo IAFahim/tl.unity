@@ -6,6 +6,14 @@ public unsafe struct KindCalm
     public byte* Backward;
     public int* Start;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly int StepsBeforeEdge(int timelineIndex, int tick, int duration, bool forward)
+    {
+        var start = Start == null ? -1 : Start[timelineIndex];
+        if (start >= 0) return (forward ? Forward : Backward)[start + tick];
+        return forward ? duration - 1 - tick : tick;
+    }
+
     public static int Length(in KindTables tables)
     {
         var total = 0L;

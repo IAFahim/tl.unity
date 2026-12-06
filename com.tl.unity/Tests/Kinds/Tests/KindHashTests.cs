@@ -1,10 +1,15 @@
 using NUnit.Framework;
+using Unity.Entities;
 
 namespace KindGame
 {
     [TestFixture]
     public class KindHashTests
     {
+        public struct SplitMarker : IComponentData
+        {
+        }
+
         static bool Plays(KindWorld game, int row, ushort timeline) => System.Array.Exists(game.Slots(row), slot => slot.Timeline == timeline);
 
         [Test]
@@ -68,6 +73,30 @@ namespace KindGame
                 Assert.AreEqual(KindScript.EventsPinned, hash);
                 Assert.AreEqual(0, game.Tick.DroppedStarts);
             }
+        }
+
+        [Test]
+        public void EventsHashIsIndependentOfChunkPartitioning()
+        {
+            using var unsplit = new KindWorld(KindScript.Rows, true);
+            using var split = new KindWorld(KindScript.Rows, true);
+            var originalChunk = unsplit.Entities.GetChunk(unsplit.Rows[0]);
+            for (var row = 1; row < KindScript.Rows; row++)
+                Assert.AreEqual(originalChunk, unsplit.Entities.GetChunk(unsplit.Rows[row]));
+
+            split.Entities.AddComponent<SplitMarker>(split.Rows[2]);
+            split.Entities.AddComponent<SplitMarker>(split.Rows[3]);
+            var untagged = split.Entities.GetChunk(split.Rows[0]);
+            var tagged = split.Entities.GetChunk(split.Rows[2]);
+            Assert.AreEqual(untagged, split.Entities.GetChunk(split.Rows[1]));
+            Assert.AreEqual(tagged, split.Entities.GetChunk(split.Rows[3]));
+            Assert.AreNotEqual(untagged.Archetype, tagged.Archetype);
+
+            var expected = KindScript.PlayEvents(unsplit, KindScript.Steps);
+            Assert.AreEqual(KindScript.EventsPinned, expected);
+            Assert.AreEqual(expected, KindScript.PlayEvents(split, KindScript.Steps));
+            Assert.AreEqual(0, split.Tick.DroppedPulses);
+            Assert.AreEqual(0, split.Tick.DroppedStarts);
         }
 
         [Test]

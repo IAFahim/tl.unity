@@ -300,6 +300,7 @@ public static unsafe class KindRules
             {
                 slots[at] = *s;
                 slots[at].Phase = (byte)j;
+                slots[at].Channel = (byte)i;
                 samples++;
             }
             if (!live || s->Timeline == 0 || (s->Flags & (PlaybackFlags.Ended | PlaybackFlags.Paused)) != 0) break;
@@ -336,7 +337,7 @@ public static unsafe class KindRules
                 Backfill(in t, slots, i, ref rows, row, stepDir, ref hitFast, ref pulse);
                 fastMask = 0;
             }
-            Begin(in t, ref rows, row, i, s, stepDir);
+            Begin(in t, ref rows, row, i, s);
             return true;
         }
         if ((s->Flags & PlaybackFlags.ReenterPending) != 0)
@@ -362,7 +363,7 @@ public static unsafe class KindRules
                     Backfill(in t, slots, i, ref rows, row, stepDir, ref hitFast, ref pulse);
                     fastMask = 0;
                 }
-                Begin(in t, ref rows, row, i, s, stepDir);
+                Begin(in t, ref rows, row, i, s);
                 return true;
             case PlaybackMotion.Parked:
                 return true;
@@ -433,7 +434,7 @@ public static unsafe class KindRules
         hitFast = 0;
     }
 
-    static void Begin<TRows>(in KindTables t, ref TRows rows, int row, int i, Playback* s, int stepDir) where TRows : struct, IKindRows
+    static void Begin<TRows>(in KindTables t, ref TRows rows, int row, int i, Playback* s) where TRows : struct, IKindRows
     {
         s->Flags = (s->Flags & ~PlaybackFlags.StartPending) | PlaybackFlags.Began;
         var id = s->Timeline;

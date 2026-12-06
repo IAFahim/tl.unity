@@ -10,6 +10,31 @@ namespace KindGame
         static void Send(KindWorld game, int row, TimelineRequest request) => game.Entities.GetBuffer<TimelineRequest>(game.Rows[row]).Add(request);
 
         [Test]
+        public void APlaybackDispatchesEveryCrossingOnTheStepThatRemovesIt()
+        {
+            using var game = new KindWorld(1, true);
+            game.Start(0, Timelines.Run);
+            game.Start(0, Timelines.ZTerminalCues);
+            game.Step();
+            Assert.AreEqual(0, game.Cues(0).Length);
+            Assert.AreEqual(Timelines.ZTerminalCues, game.Slots(0)[1].Timeline);
+
+            Send(game, 0, TimelineRequest.SetSpeed(0, Timelines.ZTerminalCues, 64));
+            game.Step();
+            Assert.AreEqual(0, game.Slots(0)[1].Timeline);
+            var cues = game.Cues(0);
+            Assert.AreEqual(3, cues.Length);
+            for (var cue = 0; cue < cues.Length; cue++)
+            {
+                Assert.AreEqual(1, cues[cue].Record.Slot);
+                Assert.AreEqual(11 + cue, cues[cue].Record.Value.Voice);
+            }
+
+            game.Step();
+            Assert.AreEqual(0, game.Cues(0).Length);
+        }
+
+        [Test]
         public void TwoRatesFeedingOneKindResolvePriorityPerSubstep()
         {
             using var game = new KindWorld(1);

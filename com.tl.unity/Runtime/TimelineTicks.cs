@@ -57,15 +57,4 @@ namespace Tl.Unity
             return DueAfterCalm(now, calmSteps > MaxCalm ? MaxCalm : calmSteps);
         }
     }
-
-    static unsafe class KindCalmExtensions
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int StepsBeforeEdge(this in global::Tl.KindCalm calm, int timelineIndex, int tick, int duration, bool forward)
-        {
-            var start = calm.Start == null ? -1 : calm.Start[timelineIndex];
-            if (start >= 0) return (forward ? calm.Forward : calm.Backward)[start + tick];
-            return forward ? duration - 1 - tick : tick;
-        }
-    }
 }

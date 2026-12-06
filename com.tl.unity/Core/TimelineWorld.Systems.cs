@@ -64,14 +64,14 @@ public sealed partial class TimelineWorld
         if (players.Kinds != null) throw new InvalidOperationException("A PlaybackTable with a KindStore advances through Tick, not Advance.");
         SyncPlaybacks(players);
         var timelines = _view.Timelines;
+        ClosingList.Clear(players.Closing);
         if (timelines == null) return;
         var count = _view.TimelineCount;
-        if (players.Lazy(_glideViewEscaped ? null : this, forward)) { AdvanceLazy(players, timelines, count, forward); players.Judge(); }
+        if (players.Lazy(!_glideViewEscaped, forward)) { AdvanceLazy(players, timelines, count, forward); players.Judge(); }
         else
             for (var w = 0; w < players.PlayingWords; w++)
                 for (var bits = players.PlayingBits[w]; bits != 0; bits &= bits - 1)
                     AdvanceEntity(players, (w << 6) + KindStore.Tz(bits), timelines, count, forward);
-        ClosingList.Clear(players.Closing);
     }
 
     unsafe void AdvanceLazy(PlaybackTable players, LibraryTimeline* timelines, int count, bool forward)
@@ -123,9 +123,9 @@ public sealed partial class TimelineWorld
             if (i < n && slots[i].Timeline != 0)
             {
                 LazyTicks.Shift(slots + i, 1, tick - 1, forward);
-                var result = PlaybackRules.Step(ref slots[i], timelines, count, forward);
+                var result = AdvanceSlot(players, entity, i, slots + i, timelines, count, forward);
                 if (result == AdvanceResult.Unknown) { players.Thaw(entity, i); throw Lost(i, entity); }
-                if (result == AdvanceResult.Removed) { players.RemoveSlot(entity, i); slots = players.SlotsOf(entity); n = players.CountOf(entity); }
+                if (result == AdvanceResult.Removed) { slots = players.SlotsOf(entity); n = players.CountOf(entity); }
             }
             if (i < n)
             {
@@ -153,8 +153,8 @@ public sealed partial class TimelineWorld
         for (var i = 0; i < slotsCount; i++)
         {
             if (slots[i].Timeline == 0) continue;
-            var result = PlaybackRules.Step(ref slots[i], timelines, count, forward);
-            if (result == AdvanceResult.Removed) { players.RemoveSlot(entity, i); slots = players.SlotsOf(entity); continue; }
+            var result = AdvanceSlot(players, entity, i, slots + i, timelines, count, forward);
+            if (result == AdvanceResult.Removed) { slots = players.SlotsOf(entity); continue; }
             if (result == AdvanceResult.Unknown) throw Lost(i, entity);
             holds = holds || Holds(slots[i].Flags, forward);
         }
@@ -162,6 +162,21 @@ public sealed partial class TimelineWorld
 #if TL_CHECKED
         Checked.Visited();
 #endif
+    }
+
+    static unsafe AdvanceResult AdvanceSlot(PlaybackTable players, int entity, int index, Playback* slot, LibraryTimeline* timelines, int count, bool forward)
+    {
+        var before = *slot;
+        var result = PlaybackRules.Step(ref *slot, timelines, count, forward);
+        if (result != AdvanceResult.Removed) return result;
+        if (before.Rate != 0 && PlaybackRules.Moves(before.Flags, forward))
+        {
+            var crossings = PlaybackRules.Cross(ref before);
+            for (var i = 0; i < crossings && PlaybackRules.Advance(ref before, timelines, count, forward) == AdvanceResult.Kept; i++)
+                ClosingList.Add(players.Closing, entity, ~index, in before);
+        }
+        players.RemoveSlot(entity, index);
+        return result;
     }
 
     unsafe void Drain(PlaybackTable players, RequestQueue* queue)
@@ -175,9 +190,10 @@ public sealed partial class TimelineWorld
 
     unsafe void SyncPlaybacks(PlaybackTable players)
     {
-        if (players.LibraryGeneration == _generation) return;
+        if (players.LibraryEpoch == PlaybackEpoch) return;
         players.Thaw();
-        for (var pass = 0; pass < 2; pass++)
+        var rebind = players.LibraryEpoch != 0 || _generation != 0;
+        for (var pass = 0; rebind && pass < 2; pass++)
             for (var entity = 0; entity < players.EntityCapacity; entity++)
             {
                 var slots = players.SlotsOf(entity);
@@ -192,7 +208,8 @@ public sealed partial class TimelineWorld
                     else if (!PlaybackRules.Rebind(ref slots[slot], _view.Timelines, _view.TimelineCount)) { players.RemoveSlot(entity, slot); slots = players.SlotsOf(entity); }
                 }
             }
-        players.LibraryGeneration = _generation;
+        players.Library = this;
+        players.LibraryEpoch = PlaybackEpoch;
     }
 
     unsafe void ApplyRecord(PlaybackTable players, in RequestRecord record)

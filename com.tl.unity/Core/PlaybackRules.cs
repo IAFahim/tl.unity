@@ -132,21 +132,22 @@ public static unsafe class PlaybackRules
         var tick = tl->Loop != 0 ? (ushort)(at % duration) : at < duration ? at : (ushort)(duration - 1);
         var channel = (byte)tl->Channel;
         if (!slots.Admit(timeline)) return false;
-        if (channel != 0)
-            for (var i = 0; i < slots.Length; i++)
-                if (IsLive(in slots[i]) && slots[i].Channel == channel)
-                {
-                    if (slots.StartsPending && slots.Length >= PlaybackTable.MaxSlots && !HasFree(ref slots)) return false;
-                    slots.Close(i);
-                    replaced = true;
-                    break;
-                }
+        var closing = FindChannel(ref slots, channel);
         var count = slots.Length;
         var free = count;
         for (var i = count - 1; i >= 0; i--)
         {
             if (slots[i].Timeline == 0) free = i;
-            else if (slots[i].Timeline == timeline && (slots[i].Flags & PlaybackFlags.Stopping) == 0) return false;
+            else if (i != closing && slots[i].Timeline == timeline && IsLive(in slots[i])) return false;
+        }
+        if (closing >= 0)
+        {
+            if (slots.StartsPending && count >= PlaybackTable.MaxSlots && free == count) return false;
+            slots.Close(closing);
+            replaced = true;
+            count = slots.Length;
+            free = 0;
+            while (free < count && slots[free].Timeline != 0) free++;
         }
         var playback = new Playback { Timeline = timeline, Tick = tick, Channel = channel, Flags = tick > 0 || slots.StartsPending ? PlaybackFlags.StartPending : PlaybackFlags.None };
         if (free < count)
@@ -155,13 +156,6 @@ public static unsafe class PlaybackRules
             return true;
         }
         return slots.TryAdd(in playback);
-    }
-
-    static bool HasFree<TSlots>(ref TSlots slots) where TSlots : struct, IPlaybackSlots
-    {
-        for (var i = 0; i < slots.Length; i++)
-            if (slots[i].Timeline == 0) return true;
-        return false;
     }
 
     public static bool Stop<TSlots>(ref TSlots slots, ushort timeline) where TSlots : struct, IPlaybackSlots
@@ -367,7 +361,6 @@ public static unsafe class PlaybackRules
             {
                 slot.Timeline = tl->Next;
                 slot.Tick = 0;
-                slot.Channel = (byte)timelines[tl->Next - 1].Channel;
                 handover = true;
                 motion = PlaybackMotion.Handed;
             }

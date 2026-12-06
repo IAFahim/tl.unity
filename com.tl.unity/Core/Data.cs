@@ -154,6 +154,31 @@ public readonly unsafe struct TimelineRef
 
 	internal const int TextRowBytes = 16;
 
+	internal static uint ParameterClipBytes(ReadOnlySpan<byte> baked, byte track, uint start)
+	{
+		var h = MemoryMarshal.Read<NativeHeader>(baked);
+		var stages = MemoryMarshal.Cast<byte, NativeStage>(baked.Slice((int)h.StageOffset, 16 * (int)h.StageCount));
+		foreach (var stage in stages)
+		{
+			if (stage.Start < start) continue;
+			if (stage.Start != start) break;
+			var steps = MemoryMarshal.Cast<byte, NativeStep>(baked.Slice((int)stage.ProgramOffset, 8 * (int)stage.ProgramCount));
+			uint size = 0;
+			foreach (var step in steps)
+			{
+				var row = MemoryMarshal.Read<SlotRow>(baked.Slice((int)step.Slot));
+				if (row.TrackIndex != track) continue;
+				var first = row.WindowStart == start;
+				var second = row.FactorSpan != 0 && row.FactorStart == start;
+				if (!first && !second) continue;
+				if (size != 0 || first && second) return 0;
+				size = U32(baked, (int)(h.PairOffset + 48 * step.Pair + 32));
+			}
+			return size;
+		}
+		return 0;
+	}
+
 	internal static uint TextCount(ReadOnlySpan<byte> baked, out int at)
 	{
 		at = 0;

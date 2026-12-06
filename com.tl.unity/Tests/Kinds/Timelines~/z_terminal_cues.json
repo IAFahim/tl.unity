@@ -1,0 +1,16 @@
+{
+  "name": "z_terminal_cues",
+  "duration": 4,
+  "tracks": [
+    {
+      "namespace": "KindGame",
+      "type": "CueTrack",
+      "data": { "Scale": 1 },
+      "clips": [
+        { "namespace": "KindGame", "type": "CueClip", "start": 1, "end": 2, "data": { "Voice": 11 } },
+        { "namespace": "KindGame", "type": "CueClip", "start": 2, "end": 3, "data": { "Voice": 12 } },
+        { "namespace": "KindGame", "type": "CueClip", "start": 3, "end": 4, "data": { "Voice": 13 } }
+      ]
+    }
+  ]
+}

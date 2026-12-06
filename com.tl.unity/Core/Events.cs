@@ -43,10 +43,11 @@ public unsafe struct Events<T> : IDisposable
     public Events(int capacity)
     {
         var header = (EventsHeader<T>*)NativeMemory.AlignedAlloc((nuint)sizeof(EventsHeader<T>), 8u);
-        NativeMemory.Clear(header, (nuint)sizeof(EventsHeader<T>));
+        *header = default;
         if (capacity > 0)
         {
-            header->Items = (EventRecord<T>*)NativeMemory.AlignedAlloc((nuint)capacity * (nuint)sizeof(EventRecord<T>), 8u);
+            try { header->Items = (EventRecord<T>*)NativeMemory.AlignedAlloc((nuint)capacity * (nuint)sizeof(EventRecord<T>), 8u); }
+            catch { NativeMemory.AlignedFree(header); throw; }
             header->Capacity = capacity;
         }
         _header = header;

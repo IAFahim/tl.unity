@@ -19,6 +19,8 @@ public bool Forward;
 [ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;
+[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;
+[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;
 public global::Unity.Burst.Intrinsics.v128 Skip;
 public ComponentTypeHandle<Movement_MotionData> MotionHandle;
 [ReadOnly] public ComponentTypeHandle<Movement_WalkStatData> WalkStatHandle;
@@ -156,6 +158,8 @@ float __blend1 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len1 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within1 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir1 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.ArcClip __pf1, __ps1;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe1 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first1 = Params.Copy(__first1, (byte*)&__pf1, sizeof(global::KindGame.ArcClip), __tl->Binds, __def->FirstBind, __pe1); if (__second1 != null) __second1 = Params.Copy(__second1, (byte*)&__ps1, sizeof(global::KindGame.ArcClip), __tl->Binds, __def->SecondBind, __pe1); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_1(__row1, __first1, __second1, __blend1, __tick, __len1, __within1, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir1, __kflags, out var __t1, out var __cc1, out var __f1);
 byte* __lane1 = (byte*)__def->FoldLane + (((uint)__tick - __def->WindowStart) * 2u + (__backward ? 1u : 0u)) * (uint)4;
 float __fd1_0 = default;
@@ -215,6 +219,8 @@ float __blend1 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len1 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within1 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir1 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.ArcClip __pf1, __ps1;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe1 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first1 = Params.Copy(__first1, (byte*)&__pf1, sizeof(global::KindGame.ArcClip), __tl->Binds, __def->FirstBind, __pe1); if (__second1 != null) __second1 = Params.Copy(__second1, (byte*)&__ps1, sizeof(global::KindGame.ArcClip), __tl->Binds, __def->SecondBind, __pe1); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_1(__row1, __first1, __second1, __blend1, __tick, __len1, __within1, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir1, __kflags, out var __t1, out var __cc1, out var __f1);
 byte* __lane1 = (byte*)__def->FoldLane + (((uint)__tick - __def->WindowStart) * 2u + (__backward ? 1u : 0u)) * (uint)4;
 float __fd1_0 = default;
@@ -333,6 +339,8 @@ float __blend3 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len3 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within3 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir3 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.WalkClip __pf3, __ps3;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe3 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first3 = Params.Copy(__first3, (byte*)&__pf3, sizeof(global::KindGame.WalkClip), __tl->Binds, __def->FirstBind, __pe3); if (__second3 != null) __second3 = Params.Copy(__second3, (byte*)&__ps3, sizeof(global::KindGame.WalkClip), __tl->Binds, __def->SecondBind, __pe3); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_3(__row3, __first3, __second3, __blend3, __tick, __len3, __within3, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir3, __kflags, out var __t3, out var __cc3, out var __f3);
 __v = global::KindGame.Walk.Evaluate(in __f3, in __c1[__row], in __c3[__row], in Anchors);
 __ok = true;
@@ -382,6 +390,8 @@ float __blend3 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len3 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within3 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir3 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.WalkClip __pf3, __ps3;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe3 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first3 = Params.Copy(__first3, (byte*)&__pf3, sizeof(global::KindGame.WalkClip), __tl->Binds, __def->FirstBind, __pe3); if (__second3 != null) __second3 = Params.Copy(__second3, (byte*)&__ps3, sizeof(global::KindGame.WalkClip), __tl->Binds, __def->SecondBind, __pe3); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_3(__row3, __first3, __second3, __blend3, __tick, __len3, __within3, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir3, __kflags, out var __t3, out var __cc3, out var __f3);
 __v = global::KindGame.Walk.Evaluate(in __f3, in __c1[__row], in __c3[__row], in Anchors);
 __ok = true;
@@ -490,6 +500,8 @@ float __blend0 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len0 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within0 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir0 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.StatClip __pf0, __ps0;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe0 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first0 = Params.Copy(__first0, (byte*)&__pf0, sizeof(global::KindGame.StatClip), __tl->Binds, __def->FirstBind, __pe0); if (__second0 != null) __second0 = Params.Copy(__second0, (byte*)&__ps0, sizeof(global::KindGame.StatClip), __tl->Binds, __def->SecondBind, __pe0); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_0(__row0, __first0, __second0, __blend0, __tick, __len0, __within0, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir0, __kflags, out var __t0, out var __cc0, out var __f0);
 __v = global::KindGame.ChangeStat.Start(in __f0);
 __ok = true;
@@ -542,16 +554,26 @@ else __eb0 = new global::Tl.Events<global::KindGame.Cue>(__h0, null, 0);
 var __pq = 0;
 for (var __s = 0; __s < __n; __s++)
 {
-var __ps = __pbs + __s;
-if (__ps->Timeline == 0) continue;
-var __pcopy = *__ps;
+global::Tl.Playback __pcopy;
+global::Tl.Playback* __pc;
+int __pk;
+if (__pq < __smp && __pcs[__pq].Channel == __s)
+{
+var __first = __pq++;
+while (__pq < __smp && __pcs[__pq].Channel == __s) __pq++;
+__pc = __pcs + __first; __pk = __pq - __first;
+}
+else
+{
+__pcopy = __pbs[__s];
+if (__pcopy.Timeline == 0 || (__pcopy.Rate != 0 && global::Tl.PlaybackRules.Crossed(in __pcopy) == 0)) continue;
 global::Tl.Unity.TimelineTicks.Decode(&__pcopy, (__clocks == null ? (ushort)0 : __clocks[__row]));
-var __pb = &__pcopy; var __pk = 1; global::Tl.Playback* __pc = null;
-if (__pcopy.Rate != 0 && (__pk = global::Tl.KindRules.CopiesOf(__pcs, __smp, ref __pq, in __pcopy, out __pc)) == 0 && global::Tl.PlaybackRules.Crossed(in __pcopy) != 0) __pk = 1;
+__pc = &__pcopy; __pk = 1;
+}
 for (var __j = 0; __j < __pk; __j++)
 {
-if (__pc != null) __pb = __pc + __j;
-if ((__pb->Flags & (global::Tl.PlaybackFlags.Ended | global::Tl.PlaybackFlags.Paused | global::Tl.PlaybackFlags.Stopping)) != 0) continue;
+var __pb = __pc + __j;
+if (__pb->Timeline == 0 || (__pb->Flags & (global::Tl.PlaybackFlags.Ended | global::Tl.PlaybackFlags.Paused | global::Tl.PlaybackFlags.Stopping)) != 0) continue;
 if (Index.LacksPairs(__pb->Timeline, 4096UL)) continue;
 var __tl = global::Tl.LibraryViewReader.GetTimeline(in View, new global::Tl.TimelineId(__pb->Timeline));
 if (__tl == null || __tl->Duration == 0) continue;
@@ -577,6 +599,8 @@ float __blend4 = __def->FactorSpan == 0 ? 0f : (__def->FactorSpan <= 1 ? 0.5f : 
 ushort __len4 = (ushort)(__def->WindowEnd - __def->WindowStart);
 ushort __within4 = (ushort)(__tick - __def->WindowStart);
 sbyte __dir4 = __backward ? (sbyte)-1 : (sbyte)1;
+global::KindGame.CueClip __pf4, __ps4;
+if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe4 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first4 = Params.Copy(__first4, (byte*)&__pf4, sizeof(global::KindGame.CueClip), __tl->Binds, __def->FirstBind, __pe4); if (__second4 != null) __second4 = Params.Copy(__second4, (byte*)&__ps4, sizeof(global::KindGame.CueClip), __tl->Binds, __def->SecondBind, __pe4); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_4(__row4, __first4, __second4, __blend4, __tick, __len4, __within4, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir4, __kflags, out var __t4, out var __cc4, out var __f4);
 if (__tick == __def->WindowStart && (__pb->Flags & global::Tl.PlaybackFlags.ReenterPending) == 0) global::KindGame.Whistle.OnClipStart(in __f4, ref __eb0);
 }
@@ -610,9 +634,11 @@ public static partial class TimelineJobs
 public struct Movement
 {
 EntityQuery _query;
+EntityQuery _params;
 BufferTypeHandle<global::Tl.Unity.Playback> _PlaybackHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineClock> _ClockHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _PlayingHandle;
+ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> _ParamRowHandle;
 ComponentTypeHandle<Movement_MotionData> _MotionHandle;
 ComponentTypeHandle<Movement_WalkStatData> _WalkStatHandle;
 ComponentTypeHandle<Movement_JumpPowerData> _JumpPowerHandle;
@@ -631,6 +657,7 @@ ComponentTypeHandle<global::KindGame.StatChangeEnabled> _StatChangeEnabledHandle
 public static Movement Create(ref SystemState state)
 {
 var jobs = default(Movement);
+jobs._params = state.GetEntityQuery(ComponentType.ReadOnly<global::Tl.Unity.TimelineParams>());
 var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>();
 var any = new NativeList<ComponentType>(4, Allocator.Temp);
 any.Add(ComponentType.ReadWrite<global::KindGame.LiftEntry>());
@@ -644,6 +671,7 @@ builder.Dispose();
 jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);
 jobs._ClockHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineClock>(true);
 jobs._PlayingHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>(true);
+jobs._ParamRowHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>(true);
 jobs._MotionHandle = state.GetComponentTypeHandle<Movement_MotionData>(false);
 jobs._WalkStatHandle = state.GetComponentTypeHandle<Movement_WalkStatData>(true);
 jobs._JumpPowerHandle = state.GetComponentTypeHandle<Movement_JumpPowerData>(true);
@@ -671,6 +699,7 @@ public MovementChunkJob Prepare(ref SystemState state, global::Tl.LibraryView vi
 _PlaybackHandle.Update(ref state);
 _ClockHandle.Update(ref state);
 _PlayingHandle.Update(ref state);
+_ParamRowHandle.Update(ref state);
 _MotionHandle.Update(ref state);
 _WalkStatHandle.Update(ref state);
 _JumpPowerHandle.Update(ref state);
@@ -689,13 +718,14 @@ _StatChangeEnabledHandle.Update(ref state);
 var __id0 = index.KindOf(-1807956668);
 var __id1 = index.KindOf(762452220);
 var __id2 = index.KindOf(-1931731205);
-var job = new MovementChunkJob { View = view, Index = index, Forward = forward
+var job = new MovementChunkJob { View = view, Index = index, Forward = forward, Params = global::Tl.Unity.TimelineParams.Of(_params, index)
 , KindSlot_0 = __id0 + 2
 , KindSlot_1 = __id1 + 2
 , KindSlot_2 = __id2 + 2
 , PlaybackHandle = _PlaybackHandle
 , ClockHandle = _ClockHandle
 , PlayingHandle = _PlayingHandle
+, ParamRowHandle = _ParamRowHandle
 , MotionHandle = _MotionHandle
 , WalkStatHandle = _WalkStatHandle
 , JumpPowerHandle = _JumpPowerHandle

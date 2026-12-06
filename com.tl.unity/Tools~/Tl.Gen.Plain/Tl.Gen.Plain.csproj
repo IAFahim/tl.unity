@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Tl.Gen.Unity/GeneratorDiagnostic.cs" Link="GeneratorDiagnostic.cs" />
     <Compile Include="$(TlGenSource)/Analysis/*.cs" LinkBase="Linked/Analysis" />
     <Compile Include="$(TlGenSource)/Model/*.cs" LinkBase="Linked/Model" />
     <Compile Include="$(TlGenSource)/SystemEmitter.cs" LinkBase="Linked" />

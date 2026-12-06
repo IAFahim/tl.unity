@@ -569,6 +569,8 @@ public sealed unsafe partial class KindStore : IDisposable
     }
 
     internal long Shape => (long)_generation << 8 | (uint)_kindCount;
+    internal ulong LibraryEpoch => _world.PlaybackEpoch;
+    internal void MatchRows(PlaybackImage m) => m.Same(_mask, _players.EntityCapacity);
 
     internal void Image(PlaybackImage m)
     {

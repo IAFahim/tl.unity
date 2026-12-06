@@ -1772,16 +1772,26 @@ namespace Tl.Gen.Unity
             }
             else
             {
-                W(writer, "var __ps = __pbs + __s;");
-                W(writer, "if (__ps->Timeline == 0) continue;");
-                W(writer, "var __pcopy = *__ps;");
+                W(writer, "global::Tl.Playback __pcopy;");
+                W(writer, "global::Tl.Playback* __pc;");
+                W(writer, "int __pk;");
+                W(writer, "if (__pq < __smp && __pcs[__pq].Channel == __s)");
+                W(writer, "{");
+                W(writer, "var __first = __pq++;");
+                W(writer, "while (__pq < __smp && __pcs[__pq].Channel == __s) __pq++;");
+                W(writer, "__pc = __pcs + __first; __pk = __pq - __first;");
+                W(writer, "}");
+                W(writer, "else");
+                W(writer, "{");
+                W(writer, "__pcopy = __pbs[__s];");
+                W(writer, "if (__pcopy.Timeline == 0 || (__pcopy.Rate != 0 && global::Tl.PlaybackRules.Crossed(in __pcopy) == 0)) continue;");
                 W(writer, "global::Tl.Unity.TimelineTicks.Decode(&__pcopy, (__clocks == null ? (ushort)0 : __clocks[__row]));");
-                W(writer, "var __pb = &__pcopy; var __pk = 1; global::Tl.Playback* __pc = null;");
-                W(writer, "if (__pcopy.Rate != 0 && (__pk = global::Tl.KindRules.CopiesOf(__pcs, __smp, ref __pq, in __pcopy, out __pc)) == 0 && global::Tl.PlaybackRules.Crossed(in __pcopy) != 0) __pk = 1;");
+                W(writer, "__pc = &__pcopy; __pk = 1;");
+                W(writer, "}");
                 W(writer, "for (var __j = 0; __j < __pk; __j++)");
                 W(writer, "{");
-                W(writer, "if (__pc != null) __pb = __pc + __j;");
-                W(writer, "if ((__pb->Flags & (global::Tl.PlaybackFlags.Ended | global::Tl.PlaybackFlags.Paused | global::Tl.PlaybackFlags.Stopping)) != 0) continue;");
+                W(writer, "var __pb = __pc + __j;");
+                W(writer, "if (__pb->Timeline == 0 || (__pb->Flags & (global::Tl.PlaybackFlags.Ended | global::Tl.PlaybackFlags.Paused | global::Tl.PlaybackFlags.Stopping)) != 0) continue;");
             }
             W(writer, "if (Index.LacksPairs(__pb->Timeline, " + pairs + "UL)) continue;");
             W(writer, "var __tl = global::Tl.LibraryViewReader.GetTimeline(in View, new global::Tl.TimelineId(__pb->Timeline));");

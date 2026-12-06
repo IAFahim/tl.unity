@@ -244,8 +244,6 @@ public sealed class TlScene
             if (channels.TryGetValue(id, out var known) && known != label) throw new BakeDiagnosticException($"channel {id} is named '{known}' and '{label}'.");
             channels[id] = label;
         }
-        for (var id = 1; id <= channels.Count; id++)
-            if (!channels.ContainsKey(id)) throw new BakeDiagnosticException($"game.tlib uses channel {channels.Keys.Max()} but no timeline names channel {id}; unused channel names are not stored in game.tlib.");
         foreach (var pair in channels) manifest.Channels[pair.Value] = (ushort)pair.Key;
         return manifest;
     }

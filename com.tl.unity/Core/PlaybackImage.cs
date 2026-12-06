@@ -38,10 +38,23 @@ public sealed unsafe class PlaybackImage : IDisposable
         return value;
     }
 
-    internal void Same(long value)
+    internal void Same(long value, bool valid = true)
     {
-        if (Of(value) != value) throw new InvalidOperationException("The image was saved from a table of another shape or library.");
+        if (Of(value) != value || !valid) Mismatch();
     }
+
+    internal void Same(ulong* values, int count)
+    {
+        if (Saving) Io(values, count * 8L);
+        else
+        {
+            var bytes = count * 8L;
+            if (bytes > Length - _at || !new ReadOnlySpan<ulong>(values, count).SequenceEqual(new ReadOnlySpan<ulong>(_data + _at, count))) Mismatch();
+            _at += bytes;
+        }
+    }
+
+    static void Mismatch() => throw new InvalidOperationException("The image was saved from a table of another shape or library.");
 
     internal void End()
     {
