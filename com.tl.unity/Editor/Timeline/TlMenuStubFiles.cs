@@ -133,7 +133,9 @@ namespace Tl.Unity.Editor
         static HashSet<string> AssembliesCompiledFromAssets()
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
+#pragma warning disable CS0618
             foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+#pragma warning restore CS0618
                 if (assembly.sourceFiles.Any(file => file.StartsWith("Assets/", StringComparison.Ordinal) || IsPack(file)))
                     names.Add(assembly.name);
             return names;
