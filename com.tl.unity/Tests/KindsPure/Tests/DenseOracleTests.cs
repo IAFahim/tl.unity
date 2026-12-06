@@ -80,6 +80,27 @@ namespace KindPure
         }
 
         [Test]
+        public void AllLoopingRowsMatchAcrossSeekAndRewind([Values] PureRows rows)
+        {
+            var library = PureControls.LoopingLibrary();
+            using var dense = new PureWorld(PureControls.Rows, library, null, false, rows, true);
+            using var plain = new PureWorld(PureControls.Rows, library, null, false, rows, false);
+            var both = new SameRequestsToBothWorlds { Dense = dense, Explicit = plain };
+            var digest = global::Tl.TlStateHash.Begin();
+            for (var step = 0; step < PureControls.CertifiedSteps; step++)
+            {
+                PureControls.CertifiedRequests(step, both);
+                var forward = PureControls.CertifiedForward(step);
+                dense.Step(forward);
+                plain.Step(forward);
+                var hash = dense.Hash();
+                Assert.AreEqual(plain.Hash(), hash, "step " + step);
+                digest.Lane(hash);
+            }
+            Assert.AreEqual(PureControls.CertifiedDigest, digest.Value);
+        }
+
+        [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
             using var dense = new PureWorld(PureControls.Rows, _first, _second, false, rows, true);

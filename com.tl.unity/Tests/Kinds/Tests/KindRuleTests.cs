@@ -463,6 +463,24 @@ namespace KindGame
         }
 
         [Test]
+        public void SwappingOneTimelinePreservesTheKeyOfAnother()
+        {
+            var row = _game.Rows[0];
+            var requests = _game.Entities.GetBuffer<TimelineRequest>(row);
+            requests.Add(TimelineRequest.Start(0, KindWorld.Run, instanceKey: 42));
+            requests.Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 7));
+            _game.Step();
+            Swap(KindWorld.Jump);
+
+            var side = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
+            Assert.AreEqual(1, side.Length);
+            Assert.AreEqual(42u, side[0].InstanceKey);
+            _game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
+            Steps(2);
+            Assert.IsFalse(Plays(0, KindWorld.Run));
+        }
+
+        [Test]
         public unsafe void KindFreeAdvanceKeepsKeyedHistoryInALibraryWithoutHandovers()
         {
             var entities = _game.Entities;

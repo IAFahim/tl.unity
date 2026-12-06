@@ -327,7 +327,28 @@ namespace KindPure
 
         public static byte[] TickZeroLibrary() => BakeLibrary(false, true);
 
-        static byte[] BakeLibrary(bool second, bool zeroStat)
+        public const int CertifiedSteps = 240;
+        public const ulong CertifiedDigest = 0x4B7D9B2AE9F5EB2DUL;
+
+        public static bool CertifiedForward(int step) => step < 109 || step >= 207;
+
+        public static void CertifiedRequests(int step, IPureRequests rows)
+        {
+            if (step != 0 && step != 83) return;
+            for (var row = 0; row < Rows; row++)
+            {
+                if (step == 0)
+                {
+                    Ask(rows, row, global::Tl.RequestOp.Start, Loop, row % 24);
+                    Ask(rows, row, global::Tl.RequestOp.Start, Walk, row % 30);
+                }
+                else if (row % 2 == 0) Ask(rows, row, global::Tl.RequestOp.Seek, Loop, 11);
+            }
+        }
+
+        public static byte[] LoopingLibrary() => BakeLibrary(false, true, true);
+
+        static byte[] BakeLibrary(bool second, bool zeroStat, bool allLooping = false)
         {
             var lift = second ? 1 : 0;
             var timelines = new List<TypedTimeline>
@@ -345,6 +366,12 @@ namespace KindPure
             var parts = new List<global::Tl.LibraryPart>();
             foreach (var timeline in timelines)
             {
+                if (allLooping)
+                {
+                    timeline.Loops = true;
+                    timeline.Hold = false;
+                    timeline.Next = null;
+                }
                 var tlb = LibraryBake.BakeTyped(timeline, manifest);
                 parts.Add(new global::Tl.LibraryPart { Name = timeline.Name, Tlb = tlb, Kinds = LibraryBake.KindPayload(timeline.Name, tlb, kinds), Next = (ushort)global::Tl.LibraryAssembler.NextOf(tlb) });
             }

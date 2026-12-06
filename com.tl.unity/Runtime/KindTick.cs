@@ -818,12 +818,6 @@ namespace Tl.Unity
         }
         public void ClearSlot(int row, int slot) => Side(row).Clear(slot);
 
-        internal bool Enabled(int row, int kind)
-        {
-            if ((Handles->HasEnabled >> kind & 1) == 0) return true;
-            var bits = Chunk.GetEnableableBits(ref *KindHandleSet.Enabled(Handles, kind));
-            return ((row < 64 ? bits.ULong0 : bits.ULong1) >> (row & 63) & 1) != 0;
-        }
         public KindWorkerCache* Cache;
         public bool HadSampled;
 
@@ -912,7 +906,6 @@ namespace Tl.Unity
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public global::Tl.KindEntry* Append(int row, global::Tl.LibraryFeeder* feeder, global::Tl.KindProvenance provenance)
         {
-            if (!Enabled(row, feeder->Kind)) return null;
             var entry = AppendEntry(row, feeder->Kind);
             if (entry == null) return null;
             var route = Index->Routes[feeder - Index->Sec.Feeders];
@@ -1120,7 +1113,7 @@ namespace Tl.Unity
         public bool Push(in global::Tl.KindTables t, int kind, int row, int cell, int slot, global::Tl.KindProvenance provenance, bool checkEnabled)
         {
             Cursor->EnsureReach();
-            if ((Cursor->Reach & (1ul << kind)) == 0 || !Cursor->Enabled(row, kind)) return false;
+            if ((Cursor->Reach & (1ul << kind)) == 0) return false;
             if (Entities == null) Entities = (Entity*)Cursor->Chunk.GetNativeArray(EntityHandle).GetUnsafeReadOnlyPtr();
             var timeline = ((global::Tl.Playback*)Cursor->Playbacks[row].GetUnsafeReadOnlyPtr())[slot].Timeline;
             return Cursor->Index->PushPulse(kind, ThreadIndex, in Cursor->Chunk, Entities[row], row, cell, timeline, (byte)slot, provenance);

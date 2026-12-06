@@ -93,7 +93,7 @@ namespace Tl.Unity.Tests
         }
 
         [Test]
-        public void DuplicateStart_Rejected()
+        public void ChannelZeroAllowsDuplicateStarts()
         {
             var playbacks = _entities.GetBuffer<Playback>(_entity);
             using (var closed = Closed())
@@ -101,8 +101,8 @@ namespace Tl.Unity.Tests
                 var native = closed;
                 var slots = Slots(native);
                 Assert.IsTrue(Start(ref slots, StackId, 0));
-                Assert.IsFalse(Start(ref slots, StackId, 0));
-                Assert.AreEqual(1, playbacks.Length);
+                Assert.IsTrue(Start(ref slots, StackId, 0));
+                Assert.AreEqual(2, playbacks.Length);
                 Assert.AreEqual(0, native.Length);
             }
         }

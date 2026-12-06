@@ -49,15 +49,7 @@ namespace Tl.Unity
                 {
                     ref var s = ref cells[i];
                     if (s.Timeline == 0) continue;
-                    if (!IsSwapped(s.Timeline))
-                    {
-                        if ((s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0)
-                        {
-                            cursor.ClearSlot(row, i);
-                            s.Flags &= ~global::Tl.PlaybackFlags.HasSideState;
-                        }
-                        continue;
-                    }
+                    if (!IsSwapped(s.Timeline)) continue;
                     var tables = Index.Tables;
                     var clock = clocks == null ? (ushort)0 : clocks[row];
                     TimelineTicks.Decode(cells + i, clock);

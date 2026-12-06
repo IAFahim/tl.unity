@@ -350,7 +350,12 @@ public static unsafe class KindRules
             return pb >= 0 && (t.PulseBits[pb] & 1) != 0;
         }
         var timeline = t.Sec.Timelines + (id - 1);
-        return t.KindCount != 0 && timeline->KindMask != 0 && (t.Sec.EventBitsAt(timeline, 0) & 1) != 0;
+        if (t.KindCount == 0 || timeline->KindMask == 0) return false;
+        var events = t.Sec.Events(timeline);
+        var end = t.Sec.EventEnd(timeline, 0, 0);
+        for (var i = t.Sec.EventStart(timeline, 0, 0); i < end; i++)
+            if (events[i].Op >= (byte)KindEventOp.PulseStart) return true;
+        return false;
     }
 
     [MethodImpl(Inline)]

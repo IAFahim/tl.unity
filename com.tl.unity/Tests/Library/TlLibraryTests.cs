@@ -14,7 +14,7 @@ namespace Tl.Unity.Library.Tests
         public void AssemblesTheKindGameLibraryLikeTlbFromBlobs()
         {
             using var blobs = new KindGameBlobs();
-            using var library = new TlLibrary();
+            using var library = new TlLibrary(blobs.Settings);
             var errors = new List<string>();
             var shuffled = blobs.Blobs.OrderBy(b => b.Value.Asset.Value.x).ToList();
             Assert.IsTrue(library.Add(shuffled, errors), string.Join("\n", errors));

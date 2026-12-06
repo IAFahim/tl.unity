@@ -12,7 +12,7 @@ public static class SlotWord
     public const ulong ReverseBit = (ulong)Reverse << 40;
     public const ulong NotPlainMask = 0x00FF_FE00_0000_0000ul;
     public const ulong InertAnyMask = (ulong)(Paused | Ended) << 40;
-    public const ulong InertNoneMask = (ulong)(StartPending | Stopping | HasSideState | Began | ReenterPending) << 40;
+    public const ulong InertNoneMask = (ulong)(StartPending | Stopping | Began | ReenterPending) << 40;
 
     [MethodImpl(Inline)]
     public static ulong WorldReverse(bool forward) => forward ? 0ul : ReverseBit;

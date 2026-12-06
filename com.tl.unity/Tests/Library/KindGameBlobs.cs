@@ -14,6 +14,7 @@ namespace Tl.Unity.Library.Tests
         public readonly List<BlobAssetReference<TlTimelineBlob>> Blobs = new List<BlobAssetReference<TlTimelineBlob>>();
         public readonly byte[] GameTlib;
         public readonly uint TickRate;
+        public readonly LibrarySettings Settings;
 
         public KindGameBlobs(uint tickRate = 0)
         {
@@ -21,8 +22,9 @@ namespace Tl.Unity.Library.Tests
             Names = fixture.Names;
             TickRate = tickRate == 0 ? fixture.TickRate : tickRate;
             GameTlib = File.ReadAllBytes(Path.Combine(KindGameFixture.Folder, "game.tlib"));
-            var overrides = new Dictionary<string, global::Tl.KindOverride> { ["KindGame.Damage"] = new global::Tl.KindOverride(11, 8) };
-            var catalog = LibraryBake.Kinds(new[] { KindGameFixture.Game }, overrides);
+            Settings = fixture.Settings;
+            Settings.ChannelCount = fixture.Channels.Count;
+            var catalog = LibraryBake.Kinds(new[] { KindGameFixture.Game }, Settings.Kinds);
             for (var i = 0; i < Names.Count; i++)
                 Assets.Add(AssetOf(Names[i]));
             for (var i = 0; i < Names.Count; i++)

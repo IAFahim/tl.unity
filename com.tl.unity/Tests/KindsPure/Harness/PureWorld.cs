@@ -66,6 +66,8 @@ namespace KindPure
     {
         EntityQuery _query;
         BufferTypeHandle<Playback> _playback;
+        BufferTypeHandle<PlaybackCrossing> _crossings;
+        BufferTypeHandle<KindEntryProvenance> _provenance;
         ComponentTypeHandle<TimelineClock> _clock;
         ComponentTypeHandle<TimelinePlaying> _playing;
         ComponentTypeHandle<TimelineParamRow> _paramRow;
@@ -92,6 +94,8 @@ namespace KindPure
             state.RequireForUpdate<TimelineStep>();
             _query = new EntityQueryBuilder(Allocator.Temp).WithAll<Playback>().WithAny<LocomotionEntry, LiftEntry, StatChangeEntry>().Build(ref state);
             _playback = state.GetBufferTypeHandle<Playback>(true);
+            _crossings = state.GetBufferTypeHandle<PlaybackCrossing>(true);
+            _provenance = state.GetBufferTypeHandle<KindEntryProvenance>(false);
             _clock = state.GetComponentTypeHandle<TimelineClock>(true);
             _playing = state.GetComponentTypeHandle<TimelinePlaying>(true);
             _paramRow = state.GetComponentTypeHandle<TimelineParamRow>(true);
@@ -131,6 +135,8 @@ namespace KindPure
                 UnsafeUtility.MemClear(_noTables, bytes);
             }
             _playback.Update(ref state);
+            _crossings.Update(ref state);
+            _provenance.Update(ref state);
             _clock.Update(ref state);
             _playing.Update(ref state);
             _paramRow.Update(ref state);
@@ -155,6 +161,8 @@ namespace KindPure
                 Index = indexWithoutTables,
                 Forward = step.Forward,
                 PlaybackHandle = _playback,
+                CrossingHandle = _crossings,
+                ProvenanceHandle = _provenance,
                 ClockHandle = _clock,
                 PlayingHandle = _playing,
                 ParamRowHandle = _paramRow,
@@ -206,6 +214,10 @@ namespace KindPure
     {
         EntityQuery _playbacks;
         BufferTypeHandle<Playback> _playbackHandle;
+        BufferTypeHandle<PlaybackSideState> _sideHandle;
+        BufferTypeHandle<PlaybackCrossing> _crossingHandle;
+        BufferTypeHandle<DeferredKindPulse> _deferredHandle;
+        BufferTypeHandle<KindEntryProvenance> _provenanceHandle;
         ComponentTypeHandle<TimelinePlaying> _playingHandle;
         ComponentTypeHandle<TimelineClock> _clockHandle;
 
@@ -213,6 +225,10 @@ namespace KindPure
         {
             _playbacks = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>().WithOptions(EntityQueryOptions.IgnoreComponentEnabledState).Build(ref state);
             _playbackHandle = state.GetBufferTypeHandle<Playback>(false);
+            _sideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false);
+            _crossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false);
+            _deferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false);
+            _provenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false);
             _playingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false);
             _clockHandle = state.GetComponentTypeHandle<TimelineClock>(true);
             state.RequireForUpdate<TimelineLibrary>();
@@ -232,6 +248,10 @@ namespace KindPure
                 KindHandleSet.Put(ref handles, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
             }
             _playbackHandle.Update(ref state);
+            _sideHandle.Update(ref state);
+            _crossingHandle.Update(ref state);
+            _deferredHandle.Update(ref state);
+            _provenanceHandle.Update(ref state);
             _playingHandle.Update(ref state);
             _clockHandle.Update(ref state);
             var dense = TimelineTicks.Dense(state.EntityManager);
@@ -239,6 +259,10 @@ namespace KindPure
             {
                 Index = index,
                 PlaybackHandle = _playbackHandle,
+                SideHandle = _sideHandle,
+                CrossingHandle = _crossingHandle,
+                DeferredHandle = _deferredHandle,
+                ProvenanceHandle = _provenanceHandle,
                 PlayingHandle = _playingHandle,
                 ClockHandle = _clockHandle,
                 Space = dense.Space,

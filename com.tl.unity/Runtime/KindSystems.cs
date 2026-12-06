@@ -86,6 +86,13 @@ namespace Tl.Unity
         ComponentTypeHandle<TimelineHorizon> _horizonHandle;
         ComponentTypeHandle<TimelineClock> _clockHandle;
         BufferTypeHandle<PlaybackDue> _dueHandle;
+        BufferTypeHandle<PlaybackSideState> _sideHandle;
+        BufferTypeHandle<PlaybackCrossing> _crossingHandle;
+        BufferTypeHandle<DeferredKindPulse> _deferredHandle;
+        BufferTypeHandle<KindEntryProvenance> _provenanceHandle;
+        BufferLookup<TimelineRequest> _requests;
+        BufferLookup<DeferredKindPulse> _deferred;
+        BufferLookup<KindEntryProvenance> _provenance;
         EntityTypeHandle _entityHandle;
         EntityStorageInfoLookup _storage;
         KindHandleSet _handles;
@@ -140,6 +147,13 @@ namespace Tl.Unity
             _clockHandle = state.GetComponentTypeHandle<TimelineClock>(false);
             _dueHandle = state.GetBufferTypeHandle<PlaybackDue>(false);
             _entityHandle = state.GetEntityTypeHandle();
+            _sideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false);
+            _crossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false);
+            _deferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false);
+            _provenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false);
+            _requests = state.GetBufferLookup<TimelineRequest>(true);
+            _deferred = state.GetBufferLookup<DeferredKindPulse>(false);
+            _provenance = state.GetBufferLookup<KindEntryProvenance>(false);
             _storage = state.GetEntityStorageInfoLookup();
             state.RequireForUpdate<TimelineLibrary>();
             state.RequireForUpdate<TimelineStep>();
@@ -165,7 +179,7 @@ namespace Tl.Unity
             for (var k = 0; k < index.KindCount; k++)
             {
                 if ((index.Bound & (1ul << k)) == 0) continue;
-                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]), state.GetDynamicComponentTypeHandle(index.EnabledTypes[k]));
+                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
             }
             _handles = set;
             _isBound = true;
@@ -255,20 +269,27 @@ namespace Tl.Unity
                 dependency = JobHandle.CombineDependencies(dependency, (*writers)[i]);
             writers->Clear();
             var senders = _tick.Senders;
+            _sideHandle.Update(ref state);
+            _crossingHandle.Update(ref state);
+            _deferredHandle.Update(ref state);
+            _provenanceHandle.Update(ref state);
+            _requests.Update(ref state);
+            _deferred.Update(ref state);
+            _provenance.Update(ref state);
             _storage.Update(ref state);
             var orderVer = state.EntityManager.GetComponentOrderVersion<Playback>();
             dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
-                Requests = state.GetBufferLookup<TimelineRequest>(true), Deferred = state.GetBufferLookup<DeferredKindPulse>(false), Provenance = state.GetBufferLookup<KindEntryProvenance>(false) }.Schedule(dependency);
+                Requests = _requests, Deferred = _deferred, Provenance = _provenance }.Schedule(dependency);
             var tick = new KindTickJob
             {
                 Index = index,
                 EntityHandle = _entityHandle,
                 PlaybackHandle = _playbackHandle,
                 RequestHandle = _requestHandle,
-                SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
-                CrossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false),
-                DeferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false),
-                ProvenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false),
+                SideHandle = _sideHandle,
+                CrossingHandle = _crossingHandle,
+                DeferredHandle = _deferredHandle,
+                ProvenanceHandle = _provenanceHandle,
                 PlayingHandle = _playingHandle,
                 HorizonHandle = _horizonHandle,
                 ClockHandle = _clockHandle,

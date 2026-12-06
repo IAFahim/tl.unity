@@ -154,29 +154,47 @@ public sealed unsafe partial class KindStore
         var origins = _players.OriginsOf(entity);
         var n = _players.CountOf(entity);
         var clock = _players.DenseClock;
-        var elapsed = _deferWraps ? (ushort)(clock - _denseSince[entity]) : 0;
-        if (_deferWraps) _denseSince[entity] = clock;
+        var elapsed = _deferWraps ? (clock - _denseSince[entity]) : 0;
         for (var i = 0; i < n; i++)
         {
             ref var slot = ref slots[i];
             if (slot.Timeline == 0) continue;
             var t = slot.Timeline - 1;
-            var reverse = (slot.Flags & Reverse) != 0;
-            if (elapsed != 0 && slot.Tick + elapsed >= Duration(t))
-            {
-                var pb = _pulseBase[t];
-                if (pb >= 0 && (_pulseBits[pb] & 1) != 0 || (slot.Flags & HasSideState) != 0)
-                    RememberWraps(entity, i, pb < 0 ? 0 : _pulseMasks[pb << 1], (slot.Tick + elapsed) / Duration(t));
-            }
             var row = (ushort)(origins[i] + clock) - _rowBase[t];
-            slot.Tick = (ushort)(reverse ? _rowHalf + Duration(t) - 1 - row : row);
+            slot.Tick = (ushort)((slot.Flags & Reverse) != 0 ? _rowHalf + Duration(t) - 1 - row : row);
+            if (elapsed > slot.Tick && ZeroPulseMask(t) != 0) slot.Flags |= HasSideState;
         }
+    }
+
+    ulong ZeroPulseMask(int t) => _pulseBase[t] < 0 ? 0 : _pulseMasks[_pulseBase[t] << 1];
+
+    internal MotionHistory DenseHistory(int entity, in Playback slot, MotionHistory history)
+    {
+        if (!_deferWraps || (slot.Flags & HasSideState) == 0) return history;
+        var distance = _players.DenseClock - _denseSince[entity] - slot.Tick;
+        if (distance <= 0) return history;
+        var t = slot.Timeline - 1;
+        var wraps = 1 + (distance - 1) / Duration(t);
+        var mask = ZeroPulseMask(t);
+        history.Wrap(true);
+        history.Mask = mask;
+        if (wraps > 1) history.Wrap(true, (ulong)(wraps - 1));
+        history.Mask = mask;
+        return history;
     }
 
     internal void Undense(int entity)
     {
         Settle(entity);
         _players.SetDense(entity, false);
+        if (!_deferWraps) return;
+        var slots = _players.SlotsOf(entity);
+        for (var i = 0; i < _players.CountOf(entity); i++)
+        {
+            ref var slot = ref slots[i];
+            if ((slot.Flags & HasSideState) == 0) continue;
+            _players.SetHistory(entity, i, DenseHistory(entity, in slot, _players.HistoryOf(entity, i)));
+        }
     }
 
     internal void UndenseAll()
@@ -195,7 +213,7 @@ public sealed unsafe partial class KindStore
         var slots = _players.SlotsOf(entity);
         var n = _players.CountOf(entity);
         var origins = _players.OriginsOf(entity);
-        var dues = _players.DuesOf(entity);
+        var dues = _players.InlineDues + (nuint)entity * (nuint)_players.SlotsPerEntity;
         var allowed = _deferWraps ? HasSideState : Reverse | HasSideState;
         var live = false;
         for (var i = 0; i < n; i++)
@@ -356,16 +374,6 @@ public sealed unsafe partial class KindStore
     {
         var mask = record >> 48 & 0x3FFF;
         return mask == 0x3FFF ? _pulseMasks[(ushort)(record >> 32) - 1] : mask;
-    }
-
-    void RememberWraps(int entity, int slot, ulong mask, int wraps)
-    {
-        var history = _players.HistoryOf(entity, slot);
-        history.Wrap(true);
-        history.Mask = mask;
-        if (wraps > 1) history.Wrap(true, (ulong)(wraps - 1));
-        history.Mask = mask;
-        _players.SetHistory(entity, slot, history);
     }
 
     [MethodImpl(Inline)]
