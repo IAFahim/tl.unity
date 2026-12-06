@@ -25,6 +25,9 @@ namespace Tl.Unity
         public Entity Entity;
         public int Cell;
         public int Row;
+        public ushort Timeline;
+        public byte Slot;
+        public global::Tl.KindProvenance Provenance;
     }
 
     [StructLayout(LayoutKind.Sequential, Size = 64)]
@@ -35,10 +38,10 @@ namespace Tl.Unity
         public int Capacity;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Push(in ArchetypeChunk chunk, Entity entity, int row, int cell)
+        public void Push(in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
         {
             if (Count == Capacity) Grow();
-            Items[Count++] = new KindPulseHit { Chunk = chunk, Entity = entity, Cell = cell, Row = row };
+            Items[Count++] = new KindPulseHit { Chunk = chunk, Entity = entity, Cell = cell, Row = row, Timeline = timeline, Slot = slot, Provenance = provenance };
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -96,6 +99,7 @@ namespace Tl.Unity
         public int PairCount;
         public ComponentType* EntryTypes;
         public ComponentType* ActiveTypes;
+        public ComponentType* EnabledTypes;
         public ComponentType* GrowTypes;
         public int* GrowStart;
         public ulong Bound;
@@ -149,6 +153,14 @@ namespace Tl.Unity
 
         public global::Tl.LibraryKind* Kind(int kind) => Sec.Kinds + kind;
 
+        public int ValueOffset(int kind) => Sec.Kinds[kind].GroupNameLength == 0 ? 8 : 12;
+
+        public global::Tl.KindProvenance PulseProvenance(int cell, ushort timeline)
+            => new global::Tl.KindProvenance((ushort)((cell >> 1) - PulseBase[timeline - 1]), (sbyte)((cell & 1) == 0 ? 1 : -1), 0);
+
+        public bool PushDensePulse(int kind, int thread, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot)
+            => PushPulse(kind, thread, in chunk, entity, row, cell, timeline, slot, PulseProvenance(cell, timeline));
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool NeedsBufferScan(int kind) => (uint)kind >= (uint)KindCount || SlowCount == null || HeldBufferKinds == null || TickFastPulses == null || SlowCount[kind] != 0 || HeldBufferKinds[kind] != 0 || (*TickFastPulses >> kind & 1) == 0;
 
@@ -174,13 +186,14 @@ namespace Tl.Unity
         public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null && PulseValuesTable[kind].Data == null && PulseValuesTable[kind].Cells >= 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell)
+        public bool PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
         {
             var pv = PulseValuesTable + kind;
-            if (pv->Start[cell] == pv->Start[cell + 1]) return;
+            if (pv->Start[cell] == pv->Start[cell + 1]) return false;
             if ((uint)threadIndex >= (uint)ThreadCount)
                 throw new InvalidOperationException("Tl: worker thread index exceeded KindIndex.ThreadCount.");
-            PulseLanes[kind * ThreadCount + threadIndex].Push(in chunk, entity, row, cell);
+            PulseLanes[kind * ThreadCount + threadIndex].Push(in chunk, entity, row, cell, timeline, slot, provenance);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -281,7 +294,7 @@ namespace Tl.Unity
             if (row.ValueBytes != (uint)descriptor.ValueBytes)
                 throw new InvalidOperationException("Kind '" + name + "' is " + descriptor.ValueBytes + " bytes in code but " + row.ValueBytes + " in the loaded library; the timelines were baked for other code, let the SubScene rebake after the compile.");
             var size = UnsafeUtility.SizeOf(descriptor.Entry);
-            if (size != descriptor.EntryBytes || descriptor.EntryBytes < row.EntryBytes || descriptor.EntryBytes < 8 + ((descriptor.ValueBytes + 3) & ~3))
+            if (size != descriptor.EntryBytes || descriptor.EntryBytes < row.EntryBytes || descriptor.EntryBytes != ValueOffset(kind) + ((descriptor.ValueBytes + 3) & ~3) + 4)
                 throw new InvalidOperationException("Kind '" + name + "' entry is " + size + " bytes in code but " + row.EntryBytes + " in the loaded library; the timelines were baked for other code, let the SubScene rebake after the compile.");
             EntryStride[kind] = descriptor.EntryBytes;
             var code = new Dictionary<string, ushort>(StringComparer.Ordinal);
@@ -353,6 +366,7 @@ namespace Tl.Unity
         {
             EntryTypes = Zeroed<ComponentType>(Math.Max(1, KindCount));
             ActiveTypes = Zeroed<ComponentType>(Math.Max(1, KindCount));
+            EnabledTypes = Zeroed<ComponentType>(Math.Max(1, KindCount));
             IdKeys = Zeroed<int>(Math.Max(1, KindCount));
             IdKinds = Zeroed<int>(Math.Max(1, KindCount));
             EntryStride = Zeroed<int>(Math.Max(1, KindCount));
@@ -374,6 +388,7 @@ namespace Tl.Unity
                 Verify(k, in d, registry, owners);
                 EntryTypes[k] = ComponentType.ReadWrite(d.Entry);
                 ActiveTypes[k] = ComponentType.ReadWrite(d.Active);
+                EnabledTypes[k] = ComponentType.ReadOnly(d.Enabled);
                 Bound |= 1ul << k;
             }
             var grow = new List<ComponentType>();
@@ -818,6 +833,7 @@ namespace Tl.Unity
             Free(MarkerValues);
             Free(EntryTypes);
             Free(ActiveTypes);
+            Free(EnabledTypes);
             Free(GrowTypes);
             Free(GrowStart);
             Free(IdKeys);

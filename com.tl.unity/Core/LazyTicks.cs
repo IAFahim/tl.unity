@@ -16,7 +16,7 @@ internal static unsafe class LazyTicks
     {
         for (var i = 0; i < count; i++)
         {
-            var word = ((ulong*)slots)[i];
+            var word = *(ulong*)(slots + i);
             if (SlotWord.PlainMask(word) != 0) slots[i].Tick += (ushort)(Up(word, forward) ? by : -by);
         }
     }

@@ -269,7 +269,7 @@ The system's dispatch only runs for chunks that carry the buffer.
 
 The test `EventScriptRaisesTheSameCuesAsThePlainHost` plays a 600-step
 script that starts and stops `whistle` among the other timelines and hashes
-every entity's cues per step: `6607956939547305625`, equal to the plain C#
+every entity's cues per step: `11390137040212972464`, equal to the plain C#
 host (the .NET `Tl.Core` host) running the same script on the plain sample.
 That script exercises `OnClipStart`; the `OnClipEnd` and `ExecuteActive`
 paths follow the same rules but have no Unity test yet.

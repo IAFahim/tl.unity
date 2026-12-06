@@ -14,6 +14,7 @@ public unsafe partial struct VitalsChunkJob : IJobChunk
 public bool Forward;
 [ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;
+[ReadOnly] public BufferTypeHandle<global::Tl.Unity.PlaybackCrossing> CrossingHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;
 [ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;
 [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;
@@ -46,12 +47,10 @@ if (__l0 && __c0 != null) Kind_0(chunk, __c0);
 }
 void Kind_0(in ArchetypeChunk chunk, global::KindGame.Health* __c0)
 {
-var __pbReady = false;
-var __playbacks = default(BufferAccessor<global::Tl.Unity.Playback>);
-ushort* __clocks = null;
 if (!chunk.Has(ref DamageEntryHandle)) return;
 var __kid = KindSlot_0 != 0 ? KindSlot_0 - 2 : Index.KindOf(804387256);
 if (__kid < 0) return;
+var __crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default;
 var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);
 var __acc = chunk.GetBufferAccessor(ref DamageEntryHandle);
 var __ema = __Keep(chunk.GetEnableableBits(ref DamageActiveHandle));
@@ -71,15 +70,10 @@ if (__row >= __count) break;
 var __buf = __acc[__row];
 var __len = __buf.Length;
 byte* __data = (byte*)__buf.GetUnsafePtr();
-global::Tl.Playback* __run = null; var __cnt = 0; ushort __clock = 0; var __rowInit = false;
 var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;
-var __sampled = __smp != 0;
-if (__sampled)
-{
-if (!__pbReady) { __playbacks = chunk.GetBufferAccessor(ref PlaybackHandle); __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle); __pbReady = true; }
-var __pbuf = __playbacks[__row]; __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr(); __cnt = __pbuf.Length; if (__cnt + __smp > __pbuf.Capacity) __smp = 0; __sampled = __smp != 0; __clock = (__clocks == null ? (ushort)0 : __clocks[__row]); __rowInit = true;
-}
-var __sk = __sampled ? global::Tl.KindRules.Depth(__run + __cnt, __smp) : 1;
+var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();
+var __sampled = __cross != null;
+var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
 for (var __sj = 0; __sj < __sk; __sj++)
 {
 int __total = default;
@@ -87,23 +81,17 @@ var __has = false;
 for (var __j = 0; __j < __len; __j++)
 {
 var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);
-if (__sampled && !global::Tl.KindRules.Due(__en, __sj, __run, __cnt)) continue;
+var __prov = *(global::Tl.KindProvenance*)((byte*)__en + __stride - 4);
+if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;
 int __v = default;
-if (__en->Timeline == 0)
+if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
-else if (__en->Owner != 0)
-{
-if ((__en->Flags & global::Tl.KindEntryFlags.Ready) == 0) continue;
-__v = *(int*)((byte*)__en + 8);
-__en->Flags &= ~global::Tl.KindEntryFlags.Ready;
-}
+else if (__en->Owner != 0) continue;
 else
 {
-if (!__rowInit) { if (!__pbReady) { __playbacks = chunk.GetBufferAccessor(ref PlaybackHandle); __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle); __pbReady = true; } var __pbuf = __playbacks[__row]; __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr(); __cnt = __pbuf.Length; __clock = (__clocks == null ? (ushort)0 : __clocks[__row]); __rowInit = true; }
-var __pb = __run + __en->Slot;
 var __tl = Index.Timelines + (__en->Timeline - 1);
-ushort __tick = __en->Slot < __cnt ? global::Tl.Unity.TimelineTicks.Real(__pb, __clock) : __pb->Tick;
-var __backward = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;
+var __tick = __prov.Tick;
+var __backward = __prov.Direction < 0;
 var __kflags = (__backward ? global::Tl.FrameFlags.Reverse : global::Tl.FrameFlags.None)
 | ((__en->Flags & global::Tl.KindEntryFlags.Synthetic) != 0 ? global::Tl.FrameFlags.Synthetic : global::Tl.FrameFlags.None)
 | ((__en->Flags & global::Tl.KindEntryFlags.Interrupted) != 0 ? global::Tl.FrameFlags.Interrupted : global::Tl.FrameFlags.None);
@@ -339,8 +327,9 @@ for (var p = 0; p < cnt; p++)
 {
 var dst = dstBase + (long)at * stride;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);
-((global::Tl.KindEntry*)dst)->Flags = global::Tl.KindEntryFlags.Pulse;
-global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + 8, src + (long)p * vbytes, vbytes);
+*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[j].Timeline, Slot = items[j].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
+*(global::Tl.KindProvenance*)(dst + stride - 4) = items[j].Provenance;
+global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);
 at++;
 }
 }
@@ -386,8 +375,9 @@ for (var p = 0; p < cnt; p++)
 {
 var dst = dstBase + (long)p * stride;
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);
-((global::Tl.KindEntry*)dst)->Flags = global::Tl.KindEntryFlags.Pulse;
-global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + 8, src + (long)p * vbytes, vbytes);
+*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[i].Timeline, Slot = items[i].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
+*(global::Tl.KindProvenance*)(dst + stride - 4) = items[i].Provenance;
+global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);
 }
 if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);
 spilled = true;
@@ -423,6 +413,7 @@ EntityQuery _params;
 EntityStorageInfoLookup _Storage;
 BufferTypeHandle<global::Tl.Unity.Playback> _PlaybackHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineClock> _ClockHandle;
+BufferTypeHandle<global::Tl.Unity.PlaybackCrossing> _CrossingHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _PlayingHandle;
 ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> _ParamRowHandle;
 ComponentTypeHandle<Vitals_HealthData> _HealthHandle;
@@ -443,6 +434,7 @@ any.Dispose();
 builder.Dispose();
 jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);
 jobs._ClockHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineClock>(true);
+jobs._CrossingHandle = state.GetBufferTypeHandle<global::Tl.Unity.PlaybackCrossing>(true);
 jobs._PlayingHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>(true);
 jobs._ParamRowHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>(true);
 jobs._HealthHandle = state.GetComponentTypeHandle<Vitals_HealthData>(false);
@@ -460,6 +452,7 @@ public VitalsChunkJob Prepare(ref SystemState state, global::Tl.LibraryView view
 {
 _PlaybackHandle.Update(ref state);
 _ClockHandle.Update(ref state);
+_CrossingHandle.Update(ref state);
 _PlayingHandle.Update(ref state);
 _ParamRowHandle.Update(ref state);
 _HealthHandle.Update(ref state);
@@ -473,6 +466,7 @@ var job = new VitalsChunkJob { View = view, Index = index, Forward = forward, Pa
 , KindSlot_0 = __id0 + 2
 , PlaybackHandle = _PlaybackHandle
 , ClockHandle = _ClockHandle
+, CrossingHandle = _CrossingHandle
 , PlayingHandle = _PlayingHandle
 , ParamRowHandle = _ParamRowHandle
 , HealthHandle = _HealthHandle

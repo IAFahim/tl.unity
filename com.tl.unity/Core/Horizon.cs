@@ -17,7 +17,7 @@ public static unsafe class Horizon
         var plain = false;
         for (var i = 0; i < count; i++)
         {
-            var word = ((ulong*)slots)[i];
+            var word = *(ulong*)(slots + i);
             if ((word & SlotWord.TimelineMask) == 0 || SlotWord.IsInert(word)) continue;
             var index = (uint)(slots[i].Timeline - 1);
             if (SlotWord.PlainMask(word) == 0 || index >= (uint)timelineCount) return 0;

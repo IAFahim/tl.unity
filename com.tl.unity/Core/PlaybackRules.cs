@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Tl;
 
 public interface IPlaybackSlots
@@ -9,6 +11,12 @@ public interface IPlaybackSlots
     bool Admit(ushort timeline);
     void Close(int index);
     void Purge(int index);
+    MotionHistory HistoryOf(int slot);
+    void SetHistory(int slot, in MotionHistory history);
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    uint InstanceKeyOf(int slot);
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    void SetInstanceKey(int slot, uint key);
 }
 
 public enum AdvanceResult : byte
@@ -23,6 +31,7 @@ internal enum PlaybackMotion : byte
     Stepped,
     Wrapped,
     Handed,
+    Returned,
     Parked,
     Held,
     Removed,
@@ -67,51 +76,51 @@ public static unsafe class PlaybackRules
     public static void Apply<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int timelineCount, RequestOp op, ushort timeline, ushort at)
         where TSlots : struct, IPlaybackSlots
     {
+        Apply(ref slots, timelines, timelineCount, op, timeline, at, 0);
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void Apply<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int timelineCount, RequestOp op, ushort timeline, ushort at, uint key)
+        where TSlots : struct, IPlaybackSlots
+    {
         switch (op)
         {
             case RequestOp.Start:
-                Start(ref slots, timelines, timelineCount, timeline, at, out _);
+                Start(ref slots, timelines, timelineCount, timeline, at, out _, key);
                 return;
             case RequestOp.Stop:
                 Stop(ref slots, timeline);
+                return;
+            case RequestOp.StopInstance:
+                for (var i = 0; key != 0 && i < slots.Length; i++)
+                    if (slots.InstanceKeyOf(i) == key && IsLive(in slots[i])) { slots.Close(i); break; }
+                return;
+            case RequestOp.Seek:
+            case RequestOp.Reverse:
+            case RequestOp.Speed:
+                for (var i = 0; i < slots.Length; i++)
+                    if (Matches(in slots[i], timeline)) ApplyAt(ref slots, timelines, timelineCount, i, op, at);
                 return;
             case RequestOp.StopChannel:
                 StopChannel(ref slots, (byte)timeline);
                 return;
             case RequestOp.Pause:
-                Pause(ref slots, timeline, true);
-                return;
             case RequestOp.Resume:
-                Pause(ref slots, timeline, false);
-                return;
-            case RequestOp.Seek:
-                Seek(ref slots, timelines, timelineCount, Find(ref slots, timeline), at);
-                return;
-            case RequestOp.Reverse:
-                Reverse(ref slots, timelines, timelineCount, Find(ref slots, timeline), at != 0);
+                Pause(ref slots, timeline, op == RequestOp.Pause);
                 return;
             case RequestOp.PauseChannel:
-                PauseAt(ref slots, FindChannel(ref slots, (byte)timeline), true);
-                return;
             case RequestOp.ResumeChannel:
-                PauseAt(ref slots, FindChannel(ref slots, (byte)timeline), false);
-                return;
             case RequestOp.SeekChannel:
-                Seek(ref slots, timelines, timelineCount, FindChannel(ref slots, (byte)timeline), at);
-                return;
             case RequestOp.ReverseChannel:
-                Reverse(ref slots, timelines, timelineCount, FindChannel(ref slots, (byte)timeline), at != 0);
-                return;
-            case RequestOp.Speed:
-                SetSpeed(ref slots, Find(ref slots, timeline), at);
-                return;
             case RequestOp.SpeedChannel:
-                SetSpeed(ref slots, FindChannel(ref slots, (byte)timeline), at);
+                ApplyAt(ref slots, timelines, timelineCount, FindChannel(ref slots, (byte)timeline), op, at);
                 return;
             case RequestOp.Reset:
                 for (var i = 0; i < slots.Length; i++)
                 {
                     slots.Purge(i);
+                    slots.SetHistory(i, default);
+                    slots.SetInstanceKey(i, 0);
                     slots[i] = default;
                 }
                 return;
@@ -121,7 +130,20 @@ public static unsafe class PlaybackRules
         }
     }
 
+    static void ApplyAt<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int count, int index, RequestOp op, ushort at)
+        where TSlots : struct, IPlaybackSlots
+    {
+        if (op is RequestOp.Seek or RequestOp.SeekChannel) Seek(ref slots, timelines, count, index, at);
+        else if (op is RequestOp.Reverse or RequestOp.ReverseChannel) Reverse(ref slots, timelines, count, index, at != 0);
+        else if (op is RequestOp.Speed or RequestOp.SpeedChannel) SetSpeed(ref slots, index, at);
+        else PauseAt(ref slots, index, op == RequestOp.PauseChannel);
+    }
+
     public static bool Start<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int timelineCount, ushort timeline, ushort at, out bool replaced)
+        where TSlots : struct, IPlaybackSlots
+        => Start(ref slots, timelines, timelineCount, timeline, at, out replaced, 0);
+
+    internal static bool Start<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int timelineCount, ushort timeline, ushort at, out bool replaced, uint key)
         where TSlots : struct, IPlaybackSlots
     {
         replaced = false;
@@ -129,7 +151,7 @@ public static unsafe class PlaybackRules
         var tl = timelines + (timeline - 1);
         var duration = tl->Duration;
         if (duration == 0) return false;
-        var tick = tl->Loop != 0 ? (ushort)(at % duration) : at < duration ? at : (ushort)(duration - 1);
+        var tick = Clamp(at, duration, tl->Loop != 0);
         var channel = (byte)tl->Channel;
         if (!slots.Admit(timeline)) return false;
         var closing = FindChannel(ref slots, channel);
@@ -138,7 +160,8 @@ public static unsafe class PlaybackRules
         for (var i = count - 1; i >= 0; i--)
         {
             if (slots[i].Timeline == 0) free = i;
-            else if (i != closing && slots[i].Timeline == timeline && IsLive(in slots[i])) return false;
+            else if (IsLive(in slots[i]) && i != closing &&
+                (channel != 0 && slots[i].Timeline == timeline || key != 0 && slots.InstanceKeyOf(i) == key)) return false;
         }
         if (closing >= 0)
         {
@@ -150,28 +173,27 @@ public static unsafe class PlaybackRules
             while (free < count && slots[free].Timeline != 0) free++;
         }
         var playback = new Playback { Timeline = timeline, Tick = tick, Channel = channel, Flags = tick > 0 || slots.StartsPending ? PlaybackFlags.StartPending : PlaybackFlags.None };
-        if (free < count)
-        {
-            slots[free] = playback;
-            return true;
-        }
-        return slots.TryAdd(in playback);
+        if (free < count) slots[free] = playback;
+        else if (!slots.TryAdd(in playback)) return false;
+        slots.Purge(free);
+        slots.SetHistory(free, default);
+        slots.SetInstanceKey(free, key);
+        return true;
     }
 
     public static bool Stop<TSlots>(ref TSlots slots, ushort timeline) where TSlots : struct, IPlaybackSlots
     {
-        var i = Find(ref slots, timeline);
-        if (i < 0) return false;
-        slots.Close(i);
-        return true;
+        var found = false;
+        for (var i = 0; i < slots.Length; i++)
+            if (Matches(in slots[i], timeline)) { slots.Close(i); found = true; }
+        return found;
     }
 
     public static bool StopChannel<TSlots>(ref TSlots slots, byte channel) where TSlots : struct, IPlaybackSlots
     {
-        var i = FindChannel(ref slots, channel);
-        if (i < 0) return false;
-        slots.Close(i);
-        return true;
+        var index = FindChannel(ref slots, channel);
+        if (index >= 0) slots.Close(index);
+        return index >= 0;
     }
 
     public static void StopAll<TSlots>(ref TSlots slots) where TSlots : struct, IPlaybackSlots
@@ -183,7 +205,7 @@ public static unsafe class PlaybackRules
     public static int Find<TSlots>(ref TSlots slots, ushort timeline) where TSlots : struct, IPlaybackSlots
     {
         for (var i = 0; i < slots.Length; i++)
-            if (slots[i].Timeline == timeline && IsLive(in slots[i])) return i;
+            if (Matches(in slots[i], timeline)) return i;
         return -1;
     }
 
@@ -195,6 +217,9 @@ public static unsafe class PlaybackRules
         return -1;
     }
 
+    static ushort Clamp(ushort tick, uint duration, bool loop)
+        => (ushort)(loop ? tick % duration : Math.Min(tick, duration - 1));
+
     public static bool Seek<TSlots>(ref TSlots slots, LibraryTimeline* timelines, int timelineCount, int index, ushort at) where TSlots : struct, IPlaybackSlots
     {
         if (index < 0) return false;
@@ -203,14 +228,15 @@ public static unsafe class PlaybackRules
         var tl = timelines + (slot.Timeline - 1);
         var duration = tl->Duration;
         if (duration == 0) return false;
-        var tick = tl->Loop != 0 ? (ushort)(at % duration) : at < duration ? at : (ushort)(duration - 1);
+        var tick = Clamp(at, duration, tl->Loop != 0);
+        slots.Purge(index);
+        slots.SetHistory(index, default);
         if ((slot.Flags & PlaybackFlags.StartPending) != 0)
         {
             slot.Tick = tick;
             slot.Flags &= ~PlaybackFlags.Ended;
             return true;
         }
-        slots.Purge(index);
         slot.Tick = tick;
         slot.Phase = 0;
         slot.Flags = (slot.Flags & (PlaybackFlags.Reverse | PlaybackFlags.Paused)) | PlaybackFlags.ReenterPending;
@@ -271,14 +297,23 @@ public static unsafe class PlaybackRules
     public static bool Moves(PlaybackFlags flags, bool forward)
         => (flags & (PlaybackFlags.Paused | PlaybackFlags.Stopping)) == 0 && ((flags & PlaybackFlags.Ended) == 0 || Resumes(flags, forward));
 
+    public static bool HistoryBoundary(in Playback slot, LibraryTimeline* timelines, int count)
+        => (uint)(slot.Timeline - 1) < (uint)count && (slot.Tick == 0 || slot.Tick + 1u >= timelines[slot.Timeline - 1].Duration);
+
     public static AdvanceResult Step(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward)
     {
-        if (slot.Rate == 0) return Advance(ref slot, timelines, timelineCount, forward);
+        MotionHistory history = default;
+        return Step(ref slot, timelines, timelineCount, forward, ref history);
+    }
+
+    public static AdvanceResult Step(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward, ref MotionHistory history)
+    {
+        if (slot.Rate == 0) return Advance(ref slot, timelines, timelineCount, forward, ref history);
         var crossings = Moves(slot.Flags, forward) ? Cross(ref slot) : 1;
         var result = AdvanceResult.Kept;
         for (var j = 0; j < crossings; j++)
         {
-            result = Advance(ref slot, timelines, timelineCount, forward);
+            result = Advance(ref slot, timelines, timelineCount, forward, ref history);
             if (result != AdvanceResult.Kept || (slot.Flags & (PlaybackFlags.Ended | PlaybackFlags.Paused)) != 0) break;
         }
         return result;
@@ -293,9 +328,22 @@ public static unsafe class PlaybackRules
     }
 
     public static bool Pause<TSlots>(ref TSlots slots, ushort timeline, bool pause) where TSlots : struct, IPlaybackSlots
-        => PauseAt(ref slots, Find(ref slots, timeline), pause);
+    {
+        var found = false;
+        for (var i = 0; i < slots.Length; i++)
+            if (Matches(in slots[i], timeline)) found |= PauseAt(ref slots, i, pause);
+        return found;
+    }
+
+    static bool Matches(in Playback slot, ushort timeline) => slot.Timeline == timeline && IsLive(in slot);
 
     internal static PlaybackMotion Move(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward)
+    {
+        MotionHistory history = default;
+        return Move(ref slot, timelines, timelineCount, forward, ref history);
+    }
+
+    internal static PlaybackMotion Move(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward, ref MotionHistory history)
     {
         var flags = slot.Flags;
         if ((flags & PlaybackFlags.ReenterPending) != 0)
@@ -321,21 +369,26 @@ public static unsafe class PlaybackRules
             slot.Flags = (flags | PlaybackFlags.Ended) & ~PlaybackFlags.StartPending;
             return PlaybackMotion.Held;
         }
-        var handover = false;
         var motion = PlaybackMotion.Stepped;
         if (((flags & PlaybackFlags.Reverse) != 0) == forward)
         {
             if (slot.Tick == 0)
             {
-                if (tl->Loop != 0)
+                if (history.Return(ref slot))
                 {
-                    slot.Tick = (ushort)(duration - 1);
-                    motion = PlaybackMotion.Wrapped;
+                    slot.Flags = flags & ~(PlaybackFlags.Began | PlaybackFlags.StartPending | PlaybackFlags.Ended);
+                    return PlaybackMotion.Returned;
                 }
-                else if (forward)
+                if (history.AtLimit || (tl->Loop == 0 && forward))
                 {
                     slot.Flags = flags | Parked;
                     return PlaybackMotion.Parked;
+                }
+                if (tl->Loop != 0)
+                {
+                    history.Wrap(false);
+                    slot.Tick = (ushort)(duration - 1);
+                    motion = PlaybackMotion.Wrapped;
                 }
                 else if (tl->Hold != 0)
                 {
@@ -344,25 +397,23 @@ public static unsafe class PlaybackRules
                 }
                 else return PlaybackMotion.Removed;
             }
-            else
-            {
-                slot.Tick--;
-                motion = PlaybackMotion.Stepped;
-            }
+            else slot.Tick--;
         }
         else if ((uint)slot.Tick + 1u >= duration)
         {
             if (tl->Loop != 0)
             {
                 slot.Tick = 0;
+                history.Wrap(true);
                 motion = PlaybackMotion.Wrapped;
             }
             else if (tl->Next != 0 && (uint)(tl->Next - 1) < (uint)timelineCount)
             {
+                history.Hand(in slot);
                 slot.Timeline = tl->Next;
                 slot.Tick = 0;
-                handover = true;
-                motion = PlaybackMotion.Handed;
+                slot.Flags = flags | PlaybackFlags.StartPending;
+                return PlaybackMotion.Handed;
             }
             else if (tl->Hold != 0)
             {
@@ -372,16 +423,19 @@ public static unsafe class PlaybackRules
             }
             else return PlaybackMotion.Removed;
         }
-        else
-        {
-            slot.Tick++;
-            motion = PlaybackMotion.Stepped;
-        }
-        slot.Flags = handover ? slot.Flags | PlaybackFlags.StartPending : slot.Flags & ~PlaybackFlags.StartPending;
+        else slot.Tick++;
+        slot.Flags &= ~PlaybackFlags.StartPending;
         return motion;
     }
 
     public static AdvanceResult Advance(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward)
+    {
+        MotionHistory history = default;
+        return Advance(ref slot, timelines, timelineCount, forward, ref history);
+    }
+
+    [MethodImpl(KindStore.Inline)]
+    internal static AdvanceResult Advance(ref Playback slot, LibraryTimeline* timelines, int timelineCount, bool forward, ref MotionHistory history)
     {
         var flags = slot.Flags;
         if (forward && (flags & (PlaybackFlags.Reverse | PlaybackFlags.ReenterPending | PlaybackFlags.Paused | PlaybackFlags.Ended)) == 0)
@@ -394,18 +448,16 @@ public static unsafe class PlaybackRules
                 return AdvanceResult.Kept;
             }
         }
-        var motion = Move(ref slot, timelines, timelineCount, forward);
-        if (motion == PlaybackMotion.Removed) return AdvanceResult.Removed;
-        if (motion == PlaybackMotion.Unknown) return AdvanceResult.Unknown;
-        return AdvanceResult.Kept;
+        return Move(ref slot, timelines, timelineCount, forward, ref history) switch
+        {
+            PlaybackMotion.Removed => AdvanceResult.Removed,
+            PlaybackMotion.Unknown => AdvanceResult.Unknown,
+            _ => AdvanceResult.Kept,
+        };
     }
 
     public static bool IsPlaying<TSlots>(ref TSlots slots, ushort timeline) where TSlots : struct, IPlaybackSlots
-    {
-        for (var i = 0; i < slots.Length; i++)
-            if (slots[i].Timeline == timeline && IsLive(in slots[i])) return true;
-        return false;
-    }
+        => Find(ref slots, timeline) >= 0;
 
     public static bool Find<TSlots>(ref TSlots slots, byte channel, out Playback playback) where TSlots : struct, IPlaybackSlots
     {

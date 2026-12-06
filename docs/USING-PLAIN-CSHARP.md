@@ -66,7 +66,7 @@ public sealed class Host : System.IDisposable
 ## How the two hosts agree
 
 Both hosts run the same `Tl.Core` code on the same library bytes. The package tests keep a 600-step kind script whose state hash is
-`13943614770702343869` and an events script with `6607956939547305625`; the ECS host, the plain host (package tests `Tests/Plain`) and the
+`2316599254021897917` and an events script with `11390137040212972464`; the ECS host, the plain host (package tests `Tests/Plain`) and the
 IL2CPP and CoreCLR players all print those values. A cross-entity script (a whistle on one row starts `stomp` on the row it aims at,
 the next tick) gives one hash on the ECS host and the plain host (`KindScript.CrossPinned`, `PlainScript.CrossPinned`).
 

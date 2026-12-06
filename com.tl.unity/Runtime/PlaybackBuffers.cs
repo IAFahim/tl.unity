@@ -13,6 +13,29 @@ namespace Tl.Unity
         public byte Phase;
     }
 
+    [InternalBufferCapacity(0)]
+    public struct PlaybackSideState : IBufferElementData
+    {
+        public global::Tl.MotionHistory History;
+        public uint InstanceKey;
+        public byte Slot;
+    }
+
+    [InternalBufferCapacity(0)]
+    public struct PlaybackCrossing : IBufferElementData
+    {
+        public global::Tl.KindCrossing Value;
+    }
+
+    [InternalBufferCapacity(0)]
+    public struct DeferredKindPulse : IBufferElementData
+    {
+        public global::Tl.KindProvenance Provenance;
+        public int Cell;
+        public ushort Timeline;
+        public byte Kind, Slot;
+    }
+
     [InternalBufferCapacity(4)]
     public struct TimelineSlot : IBufferElementData
     {
@@ -28,15 +51,21 @@ namespace Tl.Unity
         public ushort At;
         public global::Tl.RequestOp Op;
         public Hash128 Asset;
+        public uint InstanceKey;
 
-        public static TimelineRequest Start(int slot, ushort timeline, ushort at = 0)
+        public static TimelineRequest Start(int slot, ushort timeline, ushort at = 0, uint instanceKey = 0)
         {
-            return new TimelineRequest { Slot = slot, Timeline = timeline, At = at, Op = global::Tl.RequestOp.Start };
+            return new TimelineRequest { Slot = slot, Timeline = timeline, At = at, Op = global::Tl.RequestOp.Start, InstanceKey = instanceKey };
         }
 
         public static TimelineRequest Stop(int slot, ushort timeline)
         {
             return new TimelineRequest { Slot = slot, Timeline = timeline, Op = global::Tl.RequestOp.Stop };
+        }
+
+        public static TimelineRequest StopInstance(int slot, uint instanceKey)
+        {
+            return new TimelineRequest { Slot = slot, Op = global::Tl.RequestOp.StopInstance, InstanceKey = instanceKey };
         }
 
         public static TimelineRequest StopChannel(int slot, byte channel)

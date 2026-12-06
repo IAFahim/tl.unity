@@ -12,17 +12,19 @@ namespace Tl.Unity
         int _length;
         readonly int _entity;
         NativeList<ClosedPlayback> _closed;
+        internal PlaybackSideRows Side;
 
-        public PlaybackSlots(DynamicBuffer<Playback> buffer, int entity, NativeList<ClosedPlayback> closed)
+        public PlaybackSlots(DynamicBuffer<Playback> buffer, int entity, NativeList<ClosedPlayback> closed, DynamicBuffer<PlaybackSideState> side)
         {
             _buffer = buffer;
             _items = (global::Tl.Playback*)buffer.GetUnsafePtr();
             _length = buffer.Length;
             _entity = entity;
             _closed = closed;
+            Side = new PlaybackSideRows { Buffer = side };
         }
 
-        public PlaybackSlots(DynamicBuffer<Playback> buffer) : this(buffer, -1, default)
+        public PlaybackSlots(DynamicBuffer<Playback> buffer, DynamicBuffer<PlaybackSideState> side) : this(buffer, -1, default, side)
         {
         }
 
@@ -55,18 +57,97 @@ namespace Tl.Unity
         public void Close(int index)
         {
             if (_closed.IsCreated) _closed.Add(new ClosedPlayback { Entity = _entity, Slot = index, Value = *(Playback*)(_items + index) });
+            Side.Clear(index);
             _items[index] = default;
             while (_length > 0 && _items[_length - 1].Timeline == 0) _length--;
             _buffer.ResizeUninitialized(_length);
         }
+
+        public uint InstanceKeyOf(int slot) => Side.Read(slot).InstanceKey;
+
+        public void SetInstanceKey(int slot, uint key) => Side.SetKey(slot, key);
+
+        public global::Tl.MotionHistory HistoryOf(int slot) => Side.Read(slot).History;
+
+        public void SetHistory(int slot, in global::Tl.MotionHistory history) => Side.SetHistory(slot, history);
 
         public void Purge(int index)
         {
         }
     }
 
+    internal struct PlaybackSideRows
+    {
+        public DynamicBuffer<PlaybackSideState> Buffer;
+
+        int Find(int slot)
+        {
+            if (Buffer.IsCreated)
+                for (var i = 0; i < Buffer.Length; i++)
+                    if (Buffer[i].Slot == slot) return i;
+            return -1;
+        }
+
+        public PlaybackSideState Read(int slot)
+        {
+            var index = Find(slot);
+            return index < 0 ? default : Buffer[index];
+        }
+
+        public void SetKey(int slot, uint key)
+        {
+            var index = Find(slot);
+            var entry = index < 0 ? new PlaybackSideState { Slot = (byte)slot } : Buffer[index];
+            entry.InstanceKey = key;
+            Write(index, entry);
+        }
+
+        public void SetHistory(int slot, in global::Tl.MotionHistory history)
+        {
+            var index = Find(slot);
+            var entry = index < 0 ? new PlaybackSideState { Slot = (byte)slot } : Buffer[index];
+            entry.History = history;
+            Write(index, entry);
+        }
+
+        void Write(int index, PlaybackSideState entry)
+        {
+            if (entry.InstanceKey == 0 && entry.History.Empty)
+            {
+                if (index >= 0) Buffer.RemoveAtSwapBack(index);
+            }
+            else if (index >= 0) Buffer[index] = entry;
+            else if (Buffer.IsCreated) Buffer.Add(entry);
+        }
+
+        public void Clear(int slot)
+        {
+            var index = Find(slot);
+            if (index >= 0) Buffer.RemoveAtSwapBack(index);
+        }
+    }
+
     public static class TimelineSlots
     {
+        public static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count)
+        {
+            var side = manager.HasBuffer<PlaybackSideState>(entity) ? manager.GetBuffer<PlaybackSideState>(entity, true) : default;
+            var state = new PlaybackSideRows { Buffer = side };
+            hash.SlotWords(slots, count);
+            var keys = 0;
+            for (var slot = 0; slot < count; slot++)
+                if (state.Read(slot).InstanceKey != 0) keys++;
+            hash.Int(keys);
+            for (var slot = 0; slot < count; slot++)
+            {
+                var key = state.Read(slot).InstanceKey;
+                if (key == 0) continue;
+                hash.Int(slot);
+                hash.Word(key);
+            }
+            for (var slot = 0; slot < count; slot++) hash.History(state.Read(slot).History);
+        }
+
         public static bool TryGetTimeline(ref DynamicBuffer<TimelineSlot> slots, ushort key, out global::Tl.TimelineId timeline)
         {
             for (var i = 0; i < slots.Length; i++)

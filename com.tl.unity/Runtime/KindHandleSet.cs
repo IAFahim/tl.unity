@@ -135,7 +135,74 @@ namespace Tl.Unity
         public DynamicComponentTypeHandle A61;
         public DynamicComponentTypeHandle A62;
         public DynamicComponentTypeHandle A63;
-        public ulong Mapped;
+        public DynamicComponentTypeHandle N0;
+        public DynamicComponentTypeHandle N1;
+        public DynamicComponentTypeHandle N2;
+        public DynamicComponentTypeHandle N3;
+        public DynamicComponentTypeHandle N4;
+        public DynamicComponentTypeHandle N5;
+        public DynamicComponentTypeHandle N6;
+        public DynamicComponentTypeHandle N7;
+        public DynamicComponentTypeHandle N8;
+        public DynamicComponentTypeHandle N9;
+        public DynamicComponentTypeHandle N10;
+        public DynamicComponentTypeHandle N11;
+        public DynamicComponentTypeHandle N12;
+        public DynamicComponentTypeHandle N13;
+        public DynamicComponentTypeHandle N14;
+        public DynamicComponentTypeHandle N15;
+        public DynamicComponentTypeHandle N16;
+        public DynamicComponentTypeHandle N17;
+        public DynamicComponentTypeHandle N18;
+        public DynamicComponentTypeHandle N19;
+        public DynamicComponentTypeHandle N20;
+        public DynamicComponentTypeHandle N21;
+        public DynamicComponentTypeHandle N22;
+        public DynamicComponentTypeHandle N23;
+        public DynamicComponentTypeHandle N24;
+        public DynamicComponentTypeHandle N25;
+        public DynamicComponentTypeHandle N26;
+        public DynamicComponentTypeHandle N27;
+        public DynamicComponentTypeHandle N28;
+        public DynamicComponentTypeHandle N29;
+        public DynamicComponentTypeHandle N30;
+        public DynamicComponentTypeHandle N31;
+        public DynamicComponentTypeHandle N32;
+        public DynamicComponentTypeHandle N33;
+        public DynamicComponentTypeHandle N34;
+        public DynamicComponentTypeHandle N35;
+        public DynamicComponentTypeHandle N36;
+        public DynamicComponentTypeHandle N37;
+        public DynamicComponentTypeHandle N38;
+        public DynamicComponentTypeHandle N39;
+        public DynamicComponentTypeHandle N40;
+        public DynamicComponentTypeHandle N41;
+        public DynamicComponentTypeHandle N42;
+        public DynamicComponentTypeHandle N43;
+        public DynamicComponentTypeHandle N44;
+        public DynamicComponentTypeHandle N45;
+        public DynamicComponentTypeHandle N46;
+        public DynamicComponentTypeHandle N47;
+        public DynamicComponentTypeHandle N48;
+        public DynamicComponentTypeHandle N49;
+        public DynamicComponentTypeHandle N50;
+        public DynamicComponentTypeHandle N51;
+        public DynamicComponentTypeHandle N52;
+        public DynamicComponentTypeHandle N53;
+        public DynamicComponentTypeHandle N54;
+        public DynamicComponentTypeHandle N55;
+        public DynamicComponentTypeHandle N56;
+        public DynamicComponentTypeHandle N57;
+        public DynamicComponentTypeHandle N58;
+        public DynamicComponentTypeHandle N59;
+        public DynamicComponentTypeHandle N60;
+        public DynamicComponentTypeHandle N61;
+        public DynamicComponentTypeHandle N62;
+        public DynamicComponentTypeHandle N63;
+        public ulong Mapped, HasEnabled;
+
+        public static DynamicComponentTypeHandle* Enabled(KindHandleSet* set, int kind)
+            => (DynamicComponentTypeHandle*)set + 2 * Capacity + kind;
 
         public static DynamicComponentTypeHandle* Entry(KindHandleSet* set, int kind)
         {
@@ -160,6 +227,14 @@ namespace Tl.Unity
             pointer->Mapped |= 1ul << kind;
         }
 
+        public static void Put(ref KindHandleSet set, int kind, DynamicComponentTypeHandle entry, DynamicComponentTypeHandle active, DynamicComponentTypeHandle enabled)
+        {
+            Put(ref set, kind, entry, active);
+            var pointer = (KindHandleSet*)UnsafeUtility.AddressOf(ref set);
+            *Enabled(pointer, kind) = enabled;
+            pointer->HasEnabled |= 1ul << kind;
+        }
+
         public static void Update(ref KindHandleSet set, ref SystemState state, int kindCount)
         {
             var pointer = (KindHandleSet*)UnsafeUtility.AddressOf(ref set);
@@ -168,6 +243,7 @@ namespace Tl.Unity
                 if (!IsMapped(pointer, k)) continue;
                 Entry(pointer, k)->Update(ref state);
                 Active(pointer, k)->Update(ref state);
+                if ((pointer->HasEnabled >> k & 1) != 0) Enabled(pointer, k)->Update(ref state);
             }
         }
     }

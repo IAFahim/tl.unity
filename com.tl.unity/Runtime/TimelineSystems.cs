@@ -17,6 +17,7 @@ namespace Tl.Unity
     {
         EntityQuery _requestQuery;
         EntityQuery _closedQuery;
+        EntityQuery _bare;
         int _sequence;
         int _steps;
 
@@ -24,6 +25,7 @@ namespace Tl.Unity
         public void OnCreate(ref SystemState state)
         {
             _requestQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineRequest>().WithAllRW<Playback>().WithAbsent<TimelinePlaying>().Build(ref state);
+            _bare = new EntityQueryBuilder(Allocator.Temp).WithAll<Playback>().WithAbsent<TimelinePlaying>().WithAbsent<PlaybackSideState>().Build(ref state);
             _closedQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>().WithAllRW<ClosedPlayback>().Build(ref state);
             state.RequireForUpdate<TimelineLibrary>();
         }
@@ -34,6 +36,7 @@ namespace Tl.Unity
             var view = SystemAPI.GetSingleton<TimelineLibrary>().View;
             if (!view.Kinds.IsEmpty)
                 return;
+            if (!_bare.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<PlaybackSideState>(_bare);
             var sweep = (++_steps & 63) == 0;
             var entities = _requestQuery.ToEntityArray(Allocator.Temp);
             if (entities.Length == 0)
@@ -45,7 +48,7 @@ namespace Tl.Unity
                 var requests = manager.GetBuffer<TimelineRequest>(entities[e]);
                 if (sweep && requests.Length == 0 && requests.Capacity != 0) requests.TrimExcess();
                 for (var r = 0; r < requests.Length; r++)
-                    gathered.Add(new global::Tl.RequestRecord(entities[e].Index, requests[r].Slot, requests[r].Timeline, requests[r].At, requests[r].Op, _sequence++));
+                    gathered.Add(new global::Tl.RequestRecord(entities[e].Index, requests[r].Slot, requests[r].Timeline, requests[r].At, requests[r].Op, _sequence++, requests[r].InstanceKey));
             }
             var scratch = new NativeArray<global::Tl.RequestRecord>(gathered.Length, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
             global::Tl.RequestQueue.Sort((global::Tl.RequestRecord*)gathered.GetUnsafePtr(), gathered.Length, (global::Tl.RequestRecord*)scratch.GetUnsafePtr());
@@ -58,8 +61,9 @@ namespace Tl.Unity
                 var entry = gathered[i];
                 if (!byIndex.TryGetValue(entry.Entity, out var target))
                     continue;
-                var slots = new PlaybackSlots(manager.GetBuffer<Playback>(target), entry.Entity, closed);
-                global::Tl.PlaybackRules.Apply(ref slots, view.Timelines, view.TimelineCount, entry.Op, entry.Timeline, entry.At);
+                var slots = new PlaybackSlots(manager.GetBuffer<Playback>(target), entry.Entity, closed, manager.GetBuffer<PlaybackSideState>(target));
+                global::Tl.PlaybackRules.Apply(ref slots, view.Timelines, view.TimelineCount, entry.Op, entry.Timeline, entry.At, entry.InstanceKey);
+                if (entry.Op == global::Tl.RequestOp.Reset) manager.GetBuffer<Playback>(target).Clear();
                 manager.GetBuffer<TimelineRequest>(target).Clear();
             }
             if (closed.Length == 0)

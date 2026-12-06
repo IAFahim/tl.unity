@@ -33,7 +33,7 @@ namespace Tl.Unity
     public unsafe struct TimelineSnapshotter : IDisposable
     {
         private const uint Magic = 0x544C534Eu;
-        private const ushort FormatVersion = 1;
+        private const ushort FormatVersion = 2;
         private const byte FlagZeroSized = 1;
         private const byte FlagEnableable = 2;
 
@@ -158,6 +158,9 @@ namespace Tl.Unity
             var horizonHandle = manager.GetComponentTypeHandle<TimelineHorizon>(true);
             var clockHandle = manager.GetComponentTypeHandle<TimelineClock>(true);
             var dueHandle = manager.GetBufferTypeHandle<PlaybackDue>(true);
+            var sideHandle = manager.GetBufferTypeHandle<PlaybackSideState>(true);
+            var crossingHandle = manager.GetBufferTypeHandle<PlaybackCrossing>(true);
+            var deferredHandle = manager.GetBufferTypeHandle<DeferredKindPulse>(true);
             var denseChunkHandle = manager.GetComponentTypeHandle<TimelineDenseChunk>(true);
 
             var entityCount = 0;
@@ -256,6 +259,10 @@ namespace Tl.Unity
                     {
                         WriteByte(ref data, 0);
                     }
+
+                    CaptureOptionalBuffer(in chunk, row, ref sideHandle, ref data);
+                    CaptureOptionalBuffer(in chunk, row, ref crossingHandle, ref data);
+                    CaptureOptionalBuffer(in chunk, row, ref deferredHandle, ref data);
 
                     for (var k = 0; k < _entries.Length; k++)
                     {
@@ -386,6 +393,9 @@ namespace Tl.Unity
             var horizonHandle = manager.GetComponentTypeHandle<TimelineHorizon>(!apply);
             var clockHandle = manager.GetComponentTypeHandle<TimelineClock>(!apply);
             var dueHandle = manager.GetBufferTypeHandle<PlaybackDue>(!apply);
+            var sideHandle = manager.GetBufferTypeHandle<PlaybackSideState>(!apply);
+            var crossingHandle = manager.GetBufferTypeHandle<PlaybackCrossing>(!apply);
+            var deferredHandle = manager.GetBufferTypeHandle<DeferredKindPulse>(!apply);
 
             var cachedChunk = default(ArchetypeChunk);
             var cachedEntities = default(NativeArray<Entity>);
@@ -436,7 +446,10 @@ namespace Tl.Unity
 
                 if (!ReadOptionalComponent(in chunk, row, ref horizonHandle, ref reader, apply) ||
                     !ReadOptionalComponent(in chunk, row, ref clockHandle, ref reader, apply) ||
-                    !ReadOptionalBuffer(in chunk, row, ref dueHandle, ref reader, apply))
+                    !ReadOptionalBuffer(in chunk, row, ref dueHandle, ref reader, apply) ||
+                    !ReadOptionalBuffer(in chunk, row, ref sideHandle, ref reader, apply) ||
+                    !ReadOptionalBuffer(in chunk, row, ref crossingHandle, ref reader, apply) ||
+                    !ReadOptionalBuffer(in chunk, row, ref deferredHandle, ref reader, apply))
                     return false;
 
                 for (var k = 0; k < _entries.Length; k++)
@@ -476,10 +489,24 @@ namespace Tl.Unity
             return true;
         }
 
+        private static void CaptureOptionalBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref NativeList<byte> data)
+            where T : unmanaged, IBufferElementData
+        {
+            var present = chunk.Has(ref handle);
+            WriteByte(ref data, present ? (byte)1 : (byte)0);
+            if (!present) return;
+            var buffer = chunk.GetBufferAccessor(ref handle)[row];
+            WriteValue(ref data, buffer.Length);
+            if (buffer.Length != 0) WriteBytes(ref data, buffer.GetUnsafeReadOnlyPtr(), buffer.Length * sizeof(T));
+        }
+
         private static bool ReadOptionalBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
             where T : unmanaged, IBufferElementData
         {
-            return reader.TryReadFlag(out var present) && (!present || ReadBuffer(in chunk, row, ref handle, ref reader, apply));
+            if (!reader.TryReadFlag(out var present)) return false;
+            if (present) return ReadBuffer(in chunk, row, ref handle, ref reader, apply);
+            if (apply && chunk.Has(ref handle)) chunk.GetBufferAccessor(ref handle)[row].Clear();
+            return true;
         }
 
         private static bool ReadBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
@@ -625,6 +652,12 @@ namespace Tl.Unity
             WriteBytes(ref data, index.SlowCount, kinds * sizeof(int));
             WriteBytes(ref data, index.SpillCount, kinds * sizeof(int));
             WriteBytes(ref data, index.HeldSeen, kinds * sizeof(int));
+            for (var i = 0; i < kinds * index.ThreadCount; i++)
+            {
+                var lane = index.PulseLanes[i];
+                WriteValue(ref data, lane.Count);
+                if (lane.Count != 0) WriteBytes(ref data, lane.Items, lane.Count * sizeof(KindPulseHit));
+            }
         }
 
         private static bool ReadKindState(ref SnapshotReader reader, in KindIndex index, bool apply)
@@ -638,8 +671,21 @@ namespace Tl.Unity
                 !reader.TryTake(kinds, sizeof(int), out var spillCounts) ||
                 !reader.TryTake(kinds, sizeof(int), out var heldSeen))
                 return false;
-            if (!apply)
-                return true;
+            for (var i = 0; i < kinds * index.ThreadCount; i++)
+            {
+                if (!reader.TryRead(out int count) || !reader.TryTake(count, sizeof(KindPulseHit), out var bytes))
+                    return false;
+                if (!apply) continue;
+                var lane = index.PulseLanes + i;
+                lane->Count = 0;
+                var items = (KindPulseHit*)bytes;
+                for (var h = 0; h < count; h++)
+                {
+                    var hit = items[h];
+                    lane->Push(in hit.Chunk, hit.Entity, hit.Row, hit.Cell, hit.Timeline, hit.Slot, hit.Provenance);
+                }
+            }
+            if (!apply) return true;
 
             if (hasDense)
                 index.Dense->WalkSequence = walk;
@@ -661,13 +707,6 @@ namespace Tl.Unity
         {
             if (index.KindCount <= 0)
                 return;
-
-            if (index.PulseLanes != null)
-            {
-                var total = index.KindCount * index.ThreadCount;
-                for (var i = 0; i < total; i++)
-                    index.PulseLanes[i].Count = 0;
-            }
 
             if (index.WorkerCache != null)
                 for (var t = 0; t < index.ThreadCount; t++)

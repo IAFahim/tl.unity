@@ -12,6 +12,9 @@ namespace Tl.Unity
     {
         [NativeDisableUnsafePtrRestriction] public KindIndex Index;
         public BufferTypeHandle<Playback> PlaybackHandle;
+        public BufferTypeHandle<PlaybackSideState> SideHandle;
+        public BufferTypeHandle<PlaybackCrossing> CrossingHandle;
+        public BufferTypeHandle<DeferredKindPulse> DeferredHandle;
         public ComponentTypeHandle<TimelinePlaying> PlayingHandle;
         [ReadOnly] public ComponentTypeHandle<TimelineClock> ClockHandle;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
@@ -25,7 +28,11 @@ namespace Tl.Unity
             var clocks = chunk.Has(ref ClockHandle) ? (ushort*)chunk.GetNativeArray(ref ClockHandle).GetUnsafeReadOnlyPtr() : null;
             var kinds = Index.KindCount;
             var buffers = stackalloc UnsafeUntypedBufferAccessor[kinds > 0 ? kinds : 1];
-            var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles), Buffers = buffers };
+            var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles), Buffers = buffers,
+                PlayingHandlePtr = chunk.Has(ref PlayingHandle) ? (ComponentTypeHandle<TimelinePlaying>*)UnsafeUtility.AddressOf(ref PlayingHandle) : null,
+                Sides = chunk.Has(ref SideHandle) ? chunk.GetBufferAccessor(ref SideHandle) : default,
+                Crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default,
+                Deferred = chunk.Has(ref DeferredHandle) ? chunk.GetBufferAccessor(ref DeferredHandle) : default };
             if (kinds > 0)
                 cursor.Bind(in chunk);
             for (var row = 0; row < chunk.Count; row++)
@@ -37,12 +44,17 @@ namespace Tl.Unity
                 for (var i = 0; i < slots.Length; i++)
                 {
                     var s = slots[i];
-                    if (s.Timeline == 0 || !IsSwapped(s.Timeline))
+                    if (s.Timeline == 0) continue;
+                    if (!IsSwapped(s.Timeline))
+                    {
+                        cursor.SetHistory(row, i, default);
                         continue;
+                    }
                     var tables = Index.Tables;
                     var clock = clocks == null ? (ushort)0 : clocks[row];
                     TimelineTicks.Decode((global::Tl.Playback*)&s, clock);
                     touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref *(global::Tl.Playback*)&s, i);
+                    if (s.Timeline == 0) cursor.ClearSlot(row, i);
                     TimelineTicks.Encode((global::Tl.Playback*)&s, clock);
                     slots[i] = s;
                 }

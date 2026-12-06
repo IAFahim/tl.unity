@@ -68,13 +68,6 @@ namespace Tl.Gen.Unity
             {
                 foreach (var kind in assignment.Kinds)
                 {
-                    if (kind.Group.Length != 0)
-                    {
-                        context.ReportDiagnostic(Diagnostic.Create(
-                            new DiagnosticDescriptor("TLUNITY9104", "Kind group not supported", "Kind '{0}' uses Group '{1}'; kind groups run on .NET only in this release and are skipped on Unity.", "Tl.Unity", DiagnosticSeverity.Warning, true),
-                            Location.None, kind.Name, kind.Group));
-                        continue;
-                    }
                     if (UnityLayout.Resolve(compilation, kind.TypeName) is { } kindType && FoldsPulses(kindType))
                         context.ReportDiagnostic(Diagnostic.Create(
                             new DiagnosticDescriptor("TLUNITY9108", "FoldsPulses not supported", "Kind '{0}' sets FoldsPulses; Unity does not fold game pulses and applies each one, so the result differs from .NET where the fold differs from the kind's combine.", "Tl.Unity", DiagnosticSeverity.Warning, true),
@@ -102,7 +95,7 @@ namespace Tl.Gen.Unity
                         Location.None, kind.Name, kind.ValueTypeName));
                     continue;
                 }
-                var entryBytes = 8 + UnityLayout.Round(valueBytes, 4);
+                var entryBytes = (kind.Group.Length == 0 ? 8 : 12) + UnityLayout.Round(valueBytes, 4) + 4;
                 infos.Add(new UnityKindInfo(kind,valueBytes, entryBytes, Capacity(compilation, kind, entryBytes, inline), (UnityKindEmitter.NamespaceOf(kind.TypeName) is { Length: > 0 } space ? space : "TlUnityGenerated"), UnityKindEmitter.Signature(assignments, kind), ColumnsOf(assignments, models, kind)));
             }
             return infos;

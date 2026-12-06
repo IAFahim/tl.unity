@@ -95,7 +95,7 @@ namespace Tl.Unity
         uint _glideGeneration;
         ulong _glideIndex;
         DenseSpace* _space;
-        EntityQuery _bare;
+        EntityQuery _bare, _noSide, _noCrossings, _noDeferred;
         ComponentTypeHandle<TimelineDenseChunk> _denseChunkHandle;
         ComponentTypeHandle<TimelineParamRow> _paramRowHandle;
         EntityQuery _params;
@@ -126,6 +126,9 @@ namespace Tl.Unity
                 .WithNoneChunkComponent<TimelineDenseChunk>()
                 .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(ref state);
+            _noSide = Missing<PlaybackSideState>(ref state);
+            _noCrossings = Missing<PlaybackCrossing>(ref state);
+            _noDeferred = Missing<DeferredKindPulse>(ref state);
             _denseChunkHandle = state.GetComponentTypeHandle<TimelineDenseChunk>(false);
             _paramRowHandle = state.GetComponentTypeHandle<TimelineParamRow>(true);
             _params = state.GetEntityQuery(ComponentType.ReadOnly<TimelineParams>());
@@ -140,6 +143,10 @@ namespace Tl.Unity
             state.RequireForUpdate<TimelineLibrary>();
             state.RequireForUpdate<TimelineStep>();
         }
+
+        static EntityQuery Missing<T>(ref SystemState state) where T : unmanaged, IBufferElementData
+            => new EntityQueryBuilder(Allocator.Temp).WithAll<Playback, TimelinePlaying, TimelineRequest>().WithAbsent<T>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState).Build(ref state);
 
         public void OnDestroy(ref SystemState state)
         {
@@ -157,7 +164,7 @@ namespace Tl.Unity
             for (var k = 0; k < index.KindCount; k++)
             {
                 if ((index.Bound & (1ul << k)) == 0) continue;
-                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]), state.GetDynamicComponentTypeHandle(index.EnabledTypes[k]));
             }
             _handles = set;
             _isBound = true;
@@ -177,6 +184,9 @@ namespace Tl.Unity
                 Bind(ref state, in index);
                 _bound = library.Generation;
             }
+            if (!_noSide.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<PlaybackSideState>(_noSide);
+            if (!_noCrossings.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<PlaybackCrossing>(_noCrossings);
+            if (!_noDeferred.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<DeferredKindPulse>(_noDeferred);
             if (!_bare.IsEmptyIgnoreFilter)
                 state.EntityManager.AddComponent(_bare, ComponentType.ChunkComponent<TimelineDenseChunk>());
             KindHandleSet.Update(ref _handles, ref state, index.KindCount);
@@ -245,13 +255,17 @@ namespace Tl.Unity
             var senders = _tick.Senders;
             _storage.Update(ref state);
             var orderVer = state.EntityManager.GetComponentOrderVersion<Playback>();
-            dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles }.Schedule(dependency);
+            dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
+                Requests = state.GetBufferLookup<TimelineRequest>(true), Deferred = state.GetBufferLookup<DeferredKindPulse>(false) }.Schedule(dependency);
             var tick = new KindTickJob
             {
                 Index = index,
                 EntityHandle = _entityHandle,
                 PlaybackHandle = _playbackHandle,
                 RequestHandle = _requestHandle,
+                SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
+                CrossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false),
+                DeferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false),
                 PlayingHandle = _playingHandle,
                 HorizonHandle = _horizonHandle,
                 ClockHandle = _clockHandle,

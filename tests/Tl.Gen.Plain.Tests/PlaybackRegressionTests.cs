@@ -11,11 +11,14 @@ public sealed unsafe class PlaybackRegressionTests
         var view = world.View;
         var terminal = world.Find("z_terminal_cues");
         Assert.NotEqual(0, terminal);
-        var run = stackalloc Playback[KindRules.MaxSampleSlots];
+        var run = stackalloc Playback[3];
+        var crossings = stackalloc KindCrossing[5];
+        var history = stackalloc MotionHistory[3];
+        new Span<MotionHistory>(history, 3).Clear();
         run[0] = new Playback { Timeline = world.Find("run"), Channel = 1 };
         run[1] = new Playback { Timeline = terminal, Rate = 64 };
         run[2] = new Playback { Timeline = world.Find("whistle"), Rate = 8, Phase = 8 };
-        var rows = new SampleRows { Run = run };
+        var rows = new SampleRows { Crossings = crossings, History = history };
         var tables = new KindTables { Timelines = view.Timelines, TimelineCount = view.TimelineCount };
 
         Assert.True(KindRules.TickEntity(in tables, run, 3, ref rows, 0, 1));
@@ -23,15 +26,15 @@ public sealed unsafe class PlaybackRegressionTests
         Assert.Equal(5, rows.Count);
         for (var sample = 0; sample < 3; sample++)
         {
-            var crossing = run[3 + sample];
-            Assert.Equal(1, crossing.Channel);
+            var crossing = crossings[sample];
+            Assert.Equal(1, crossing.Slot);
             Assert.Equal(terminal, crossing.Timeline);
             Assert.Equal(sample + 1, crossing.Tick);
         }
-        Assert.Equal(1, run[6].Channel);
-        Assert.Equal(0, run[6].Timeline);
-        Assert.Equal(2, run[7].Channel);
-        Assert.Equal(run[2].Timeline, run[7].Timeline);
+        Assert.Equal(1, crossings[3].Slot);
+        Assert.Equal(0, crossings[3].Timeline);
+        Assert.Equal(2, crossings[4].Slot);
+        Assert.Equal(run[2].Timeline, crossings[4].Timeline);
     }
 
     [Fact]
@@ -70,12 +73,20 @@ public sealed unsafe class PlaybackRegressionTests
 
     struct SampleRows : IKindRows
     {
-        public Playback* Run;
-        public int Count;
+        public KindCrossing* Crossings;
+        public MotionHistory* History;
+        public ushort Count;
 
-        public KindEntry* Append(int row, LibraryFeeder* feeder) => throw new InvalidOperationException();
-        public void Purge(int row, byte slot, ushort timeline) => throw new InvalidOperationException();
-        public Playback* Reserve(int row, int used, int length) => Run;
-        public void Sampled(int row, int samples) => Count = samples;
+        public KindEntry* Append(int row, LibraryFeeder* feeder, KindProvenance provenance) => throw new InvalidOperationException();
+        public void Purge(int row, byte slot) => throw new InvalidOperationException();
+        public KindCrossing* ReserveCrossings(int row, ushort length)
+        {
+            Assert.Equal(5, length);
+            return Crossings;
+        }
+        public void Sampled(int row, ushort samples) => Count = samples;
+        public MotionHistory HistoryOf(int row, int slot) => History[slot];
+        public void SetHistory(int row, int slot, in MotionHistory history) => History[slot] = history;
+        public void ClearSlot(int row, int slot) => History[slot] = default;
     }
 }

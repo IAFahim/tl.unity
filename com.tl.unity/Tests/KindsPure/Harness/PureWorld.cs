@@ -562,7 +562,7 @@ namespace KindPure
                 h.Float(motion.Y);
                 h.Int(Entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
                 h.Int(Entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
-                h.Slots(real, TimelineTicks.Read(Entities, row, real, KindSlots.MaxSlots));
+                TimelineSlots.Hash(ref h, Entities, row, real, TimelineTicks.Read(Entities, row, real, KindSlots.MaxSlots));
             }
             return h.Value;
         }

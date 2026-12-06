@@ -141,7 +141,7 @@ namespace Tl.Unity
                         continue;
                     }
                     entry->Flags = global::Tl.KindEntryFlags.Pulse;
-                    UnsafeUtility.MemCpy((byte*)entry + 8, value, bytes);
+                    UnsafeUtility.MemCpy((byte*)entry + Index.ValueOffset(kind), value, bytes);
                 }
                 Reader.EndForEachIndex();
             }

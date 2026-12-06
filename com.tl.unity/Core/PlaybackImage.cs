@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Tl;
 
 public sealed unsafe class PlaybackImage : IDisposable
@@ -70,4 +72,90 @@ public sealed unsafe class PlaybackImage : IDisposable
     }
 
     ~PlaybackImage() => NativeMemory.AlignedFree(_data);
+}
+
+[EditorBrowsable(EditorBrowsableState.Never)]
+[StructLayout(LayoutKind.Sequential)]
+public struct MotionHistory
+{
+    internal const int Depth = 4;
+    ulong _mask;
+    uint _count, _truncated;
+    Record _first, _second, _third, _fourth;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Record
+    {
+        internal ulong Mask, Wraps;
+        internal ushort Timeline, Tick;
+    }
+
+    public bool Empty => _count == 0 && _mask == 0 && _truncated == 0;
+    internal bool AtLimit => _count == 0 && _truncated != 0;
+    internal ulong Mask { readonly get => _mask; set => _mask = value; }
+
+    internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick, Mask = _mask });
+
+    internal bool Return(ref Playback slot)
+    {
+        if (_count == 0 || _first.Timeline == 0) return false;
+        slot.Timeline = _first.Timeline;
+        slot.Tick = _first.Tick;
+        Pop();
+        return true;
+    }
+
+    internal void Wrap(bool forward)
+    {
+        if (forward)
+        {
+            if (_first.Wraps != 0 && _first.Mask == _mask)
+            {
+                if (_first.Wraps != ulong.MaxValue) _first.Wraps++;
+                _mask = 0;
+            }
+            else Push(new Record { Mask = _mask, Wraps = 1 });
+        }
+        else if (_first.Wraps == 0) _mask = 0;
+        else if (--_first.Wraps == 0) Pop();
+        else _mask = _first.Mask;
+    }
+
+    void Push(Record record)
+    {
+        _fourth = _third;
+        _third = _second;
+        _second = _first;
+        _first = record;
+        if (_count == Depth) _truncated = 1;
+        else _count++;
+        _mask = 0;
+    }
+
+    void Pop()
+    {
+        _mask = _first.Mask;
+        _first = _second;
+        _second = _third;
+        _third = _fourth;
+        _fourth = default;
+        _count--;
+    }
+
+    internal readonly void Hash(ref TlStateHash hash)
+    {
+        hash.Lane(_mask);
+        hash.Word(_count | _truncated << 8);
+        Hash(ref hash, _first);
+        Hash(ref hash, _second);
+        Hash(ref hash, _third);
+        Hash(ref hash, _fourth);
+    }
+
+    static void Hash(ref TlStateHash hash, Record record)
+    {
+        hash.Word((uint)record.Tick << 16 | record.Timeline);
+        hash.Lane(record.Wraps);
+        hash.Lane(record.Mask);
+    }
 }

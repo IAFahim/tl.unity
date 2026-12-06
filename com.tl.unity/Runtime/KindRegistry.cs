@@ -6,7 +6,7 @@ namespace Tl.Unity
 {
     public struct TimelinePlaying : IComponentData, IEnableableComponent
     {
-        public byte Copies;
+        public ushort Copies;
     }
 
     public interface IKindModule

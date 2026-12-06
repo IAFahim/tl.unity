@@ -269,6 +269,7 @@ namespace Tl.Gen.Unity
             W(writer, "public bool Forward;");
             W(writer, "[ReadOnly] public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;");
             W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineClock> ClockHandle;");
+            W(writer, "[ReadOnly] public BufferTypeHandle<global::Tl.Unity.PlaybackCrossing> CrossingHandle;");
             W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> PlayingHandle;");
             W(writer, "[ReadOnly] public ComponentTypeHandle<global::Tl.Unity.TimelineParamRow> ParamRowHandle;");
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;");
@@ -750,8 +751,9 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             W(writer, "var dst = dstBase + (long)at * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
-            W(writer, "((global::Tl.KindEntry*)dst)->Flags = global::Tl.KindEntryFlags.Pulse;");
-            W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + 8, src + (long)p * vbytes, vbytes);");
+            W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[j].Timeline, Slot = items[j].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
+            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - 4) = items[j].Provenance;");
+            W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "at++;");
             W(writer, "}");
             W(writer, "}");
@@ -797,8 +799,9 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             W(writer, "var dst = dstBase + (long)p * stride;");
             W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);");
-            W(writer, "((global::Tl.KindEntry*)dst)->Flags = global::Tl.KindEntryFlags.Pulse;");
-            W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + 8, src + (long)p * vbytes, vbytes);");
+            W(writer, "*(global::Tl.KindEntry*)dst = new global::Tl.KindEntry { Timeline = items[i].Timeline, Slot = items[i].Slot, Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };");
+            W(writer, "*(global::Tl.KindProvenance*)(dst + stride - 4) = items[i].Provenance;");
+            W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);");
             W(writer, "}");
             W(writer, "if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);");
             W(writer, "spilled = true;");
@@ -836,6 +839,7 @@ namespace Tl.Gen.Unity
             var handles = new List<(string field, string type, string getter, bool readOnly)>();
             handles.Add(("PlaybackHandle", "BufferTypeHandle<global::Tl.Unity.Playback>", "GetBufferTypeHandle<global::Tl.Unity.Playback>", true));
             handles.Add(("ClockHandle", "ComponentTypeHandle<global::Tl.Unity.TimelineClock>", "GetComponentTypeHandle<global::Tl.Unity.TimelineClock>", true));
+            handles.Add(("CrossingHandle", "BufferTypeHandle<global::Tl.Unity.PlaybackCrossing>", "GetBufferTypeHandle<global::Tl.Unity.PlaybackCrossing>", true));
             handles.Add(("PlayingHandle", "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", "GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", true));
             handles.Add(("ParamRowHandle", "ComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", "GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", true));
             foreach (var column in model.Columns)
@@ -996,7 +1000,7 @@ namespace Tl.Gen.Unity
             W(writer, "for (var __q = 0; __spans && __q < __cnt + __smp; __q++)");
             W(writer, "{");
             W(writer, "var __i = __q < __smp ? __cnt + __q : __q - __smp;");
-            W(writer, "var __pb = __run + __i;");
+            W(writer, "var __sample = __q < __smp; var __play = __sample ? __cross[__q].AsPlayback() : __run[__i]; var __pb = &__play;");
             W(writer, "if (__pb->Timeline == 0 || !global::Tl.KindScore.Listed(__pb->Flags)) continue;");
             W(writer, "if ((uint)(__pb->Timeline - 1) >= (uint)Index.Score.TimelineCount || (Index.Score.Masks[__pb->Timeline - 1].KindMask >> " + kindIdVar + " & 1) == 0) continue;");
             W(writer, "ushort __tick = __i < __cnt ? global::Tl.Unity.TimelineTicks.Real(__pb, __clock) : __pb->Tick;");
@@ -1176,13 +1180,13 @@ namespace Tl.Gen.Unity
             W(writer, "for (var __q = 0; __q < __cnt + __smp; __q++)");
             W(writer, "{");
             W(writer, "var __i = __q < __smp ? __cnt + __q : __q - __smp;");
-            W(writer, "var __pb = __run + __i;");
+            W(writer, "var __sample = __q < __smp; var __play = __sample ? __cross[__q].AsPlayback() : __run[__i]; var __pb = &__play;");
             W(writer, "if (__pb->Timeline == 0 || !global::Tl.KindScore.Listed(__pb->Flags)) continue;");
             W(writer, "ushort __tick = __i < __cnt ? global::Tl.Unity.TimelineTicks.Real(__pb, __clock) : __pb->Tick;");
             W(writer, "var __vr = __kv->RowOf(__pb->Timeline, __tick);");
             W(writer, "if (__vr == null) continue;");
             W(writer, "if (__i < __cnt) { __listed = true; if (__sj != 0 || __pb->Rate != 0) continue; }");
-            W(writer, "else if (__pb->Phase != __sj) continue;");
+            W(writer, "else if (__cross[__q].Substep != __sj) continue;");
             W(writer, "if ((__pb->Flags & global::Tl.PlaybackFlags.Paused) != 0) continue;");
             W(writer, "var __bk = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;");
             W(writer, "if ((*(uint*)__vr >> __kv->Shift & (__bk ? 4u : 2u)) == 0) continue;");
@@ -1192,40 +1196,39 @@ namespace Tl.Gen.Unity
             W(writer, "}");
         }
 
+        static void EmitCrossings(StringBuilder writer)
+        {
+            W(writer, "var __crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default;");
+        }
+
         static void EmitRowHead(StringBuilder writer)
         {
             W(writer, "var __pbuf = __playbacks[__row];");
             W(writer, "var __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr();");
             W(writer, "var __cnt = __pbuf.Length;");
             W(writer, "var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;");
-            W(writer, "if (__cnt + __smp > __pbuf.Capacity) __smp = 0;");
+            W(writer, "var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();");
+            W(writer, "if (__cross == null) __smp = 0;");
             W(writer, "var __clock = __clocks == null ? (ushort)0 : __clocks[__row];");
         }
 
-        static void EmitEntryWalk(StringBuilder writer, Shape shape, SystemAssignment assignment, int assignmentIndex, KindDecl kind, List<(int consumer, FeederDecl feeder)> feeders, string strideVar, string tail, bool lazyRow = false)
+        static void EmitEntryWalk(StringBuilder writer, Shape shape, SystemAssignment assignment, int assignmentIndex, KindDecl kind, List<(int consumer, FeederDecl feeder)> feeders, string strideVar, string tail)
         {
             var value = kind.ValueTypeName;
             W(writer, "for (var __j = 0; __j < __len; __j++)");
             W(writer, "{");
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * " + strideVar + ");");
-            W(writer, "if (__sampled && !global::Tl.KindRules.Due(__en, __sj, __run, __cnt)) continue;");
+            W(writer, "var __prov = *(global::Tl.KindProvenance*)((byte*)__en + " + strideVar + " - 4);");
+            W(writer, "if (__sampled && (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Deferred) != 0 ? __sj != 0 : __prov.Substep != __sj)) continue;");
             W(writer, value + " __v = default;");
-            W(writer, "if (__en->Timeline == 0)");
-            W(writer, "__v = *(" + value + "*)((byte*)__en + 8);");
-            W(writer, "else if (__en->Owner != 0)");
-            W(writer, "{");
-            W(writer, "if ((__en->Flags & global::Tl.KindEntryFlags.Ready) == 0) continue;");
-            W(writer, "__v = *(" + value + "*)((byte*)__en + 8);");
-            W(writer, "__en->Flags &= ~global::Tl.KindEntryFlags.Ready;");
-            W(writer, "}");
+            W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)");
+            W(writer, "__v = *(" + value + "*)((byte*)__en + " + (kind.Group.Length == 0 ? 8 : 12) + ");");
+            W(writer, "else if (__en->Owner != 0) continue;");
             W(writer, "else");
             W(writer, "{");
-            if (lazyRow)
-                W(writer, "if (!__rowInit) { if (!__pbReady) { __playbacks = chunk.GetBufferAccessor(ref PlaybackHandle); __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle); __pbReady = true; } var __pbuf = __playbacks[__row]; __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr(); __cnt = __pbuf.Length; __clock = (__clocks == null ? (ushort)0 : __clocks[__row]); __rowInit = true; }");
-            W(writer, "var __pb = __run + __en->Slot;");
             W(writer, "var __tl = Index.Timelines + (__en->Timeline - 1);");
-            W(writer, "ushort __tick = __en->Slot < __cnt ? global::Tl.Unity.TimelineTicks.Real(__pb, __clock) : __pb->Tick;");
-            W(writer, "var __backward = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;");
+            W(writer, "var __tick = __prov.Tick;");
+            W(writer, "var __backward = __prov.Direction < 0;");
             W(writer, "var __kflags = (__backward ? global::Tl.FrameFlags.Reverse : global::Tl.FrameFlags.None)");
             W(writer, "| ((__en->Flags & global::Tl.KindEntryFlags.Synthetic) != 0 ? global::Tl.FrameFlags.Synthetic : global::Tl.FrameFlags.None)");
             W(writer, "| ((__en->Flags & global::Tl.KindEntryFlags.Interrupted) != 0 ? global::Tl.FrameFlags.Interrupted : global::Tl.FrameFlags.None);");
@@ -1340,6 +1343,7 @@ namespace Tl.Gen.Unity
             }
             W(writer, "return true;");
             W(writer, "}");
+            EmitCrossings(writer);
             W(writer, "var __copies = __anySampled ? (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle) : null;");
             foreach (var i in fused)
             {
@@ -1459,7 +1463,7 @@ namespace Tl.Gen.Unity
                 W(writer, "if (!__accReady" + i + ") { __acc" + i + " = chunk.GetBufferAccessor(ref " + info.Name + "EntryHandle); __accReady" + i + " = true; }");
                 W(writer, "__buf = __acc" + i + "[__row]; __len = __buf.Length; __data = (byte*)__buf.GetUnsafePtr();");
                 W(writer, "}");
-                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__run + __cnt, __smp) : 1;");
+                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");
                 W(writer, "for (var __sj = 0; __sj < __sk; __sj++)");
                 W(writer, "{");
                 W(writer, value + " __total = __ft" + i + ";");
@@ -1538,21 +1542,14 @@ namespace Tl.Gen.Unity
                 ? "void Kind_" + ordinal + "(in ArchetypeChunk chunk" + ColumnArgs(shape, true) + ")"
                 : "void Kind_" + ordinal + "(in ArchetypeChunk chunk, BufferAccessor<global::Tl.Unity.Playback> __playbacks" + ColumnArgs(shape, true) + ")");
             W(writer, "{");
-            if (spanless)
-            {
-                W(writer, "var __pbReady = false;");
-                W(writer, "var __playbacks = default(BufferAccessor<global::Tl.Unity.Playback>);");
-                W(writer, "ushort* __clocks = null;");
-                }
-            else
-            {
+            if (!spanless)
                 W(writer, "var __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle);");
-                }
             W(writer, "if (!chunk.Has(ref " + info.Name + "EntryHandle)) return;");
             W(writer, "var __kid = KindSlot_" + ordinal + " != 0 ? KindSlot_" + ordinal + " - 2 : Index.KindOf(" + KindId(info.Key) + ");");
             W(writer, "if (__kid < 0) return;");
             if (useValues)
                 W(writer, "var __kv = Index.Values + __kid; var __prw = Params.Header != null && Index.Chained(__kid) ? (global::Tl.Unity.TimelineParamRow*)chunk.GetComponentDataPtrRO(ref ParamRowHandle) : null;");
+            EmitCrossings(writer);
             W(writer, "var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);");
             if (!spanless) W(writer, "var __epl = chunk.GetEnableableBits(ref PlayingHandle);");
             W(writer, "var __acc = chunk.GetBufferAccessor(ref " + info.Name + "EntryHandle);");
@@ -1575,22 +1572,17 @@ namespace Tl.Gen.Unity
             W(writer, "byte* __data = (byte*)__buf.GetUnsafePtr();");
             if (spanless)
             {
-                W(writer, "global::Tl.Playback* __run = null; var __cnt = 0; ushort __clock = 0; var __rowInit = false;");
                 W(writer, "var __smp = __copies == null ? 0 : (int)__copies[__row].Copies;");
-                W(writer, "var __sampled = __smp != 0;");
-                W(writer, "if (__sampled)");
-                W(writer, "{");
-                W(writer, "if (!__pbReady) { __playbacks = chunk.GetBufferAccessor(ref PlaybackHandle); __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle); __pbReady = true; }");
-                W(writer, "var __pbuf = __playbacks[__row]; __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr(); __cnt = __pbuf.Length; if (__cnt + __smp > __pbuf.Capacity) __smp = 0; __sampled = __smp != 0; __clock = (__clocks == null ? (ushort)0 : __clocks[__row]); __rowInit = true;");
-                W(writer, "}");
-                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__run + __cnt, __smp) : 1;");
+                W(writer, "var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();");
+                W(writer, "var __sampled = __cross != null;");
+                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");
             }
             else
             {
                 EmitRowHead(writer);
                 W(writer, "var __listed = false;");
                 W(writer, "var __sampled = __smp != 0;");
-                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__run + __cnt, __smp) : 1;");
+                W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");
             }
             W(writer, "for (var __sj = 0; __sj < __sk; __sj++)");
             W(writer, "{");
@@ -1612,7 +1604,7 @@ namespace Tl.Gen.Unity
             {
                 EmitSlotWalk(writer, "__kid");
                 W(writer, "if (__i < __cnt) { __listed = true; if (__sj != 0 || __pb->Rate != 0) continue; }");
-                W(writer, "else if (__pb->Phase != __sj) continue;");
+                W(writer, "else if (__cross[__q].Substep != __sj) continue;");
                 EmitSpanHead(writer);
                 W(writer, "if ((__r >> 8) != 0) continue;");
                 EmitSpanFrame(writer);
@@ -1630,7 +1622,7 @@ namespace Tl.Gen.Unity
             }
             if (useValues)
                 W(writer, "}");
-            EmitEntryWalk(writer, shape, assignment, assignmentIndex, kind, feeders, "__stride", tail, spanless);
+            EmitEntryWalk(writer, shape, assignment, assignmentIndex, kind, feeders, "__stride", tail);
             if (!kind.Each)
                 W(writer, "if (__has) " + kind.TypeName + ".Apply(in __total" + tail + ");");
             W(writer, "}");
@@ -1772,13 +1764,13 @@ namespace Tl.Gen.Unity
             }
             else
             {
-                W(writer, "global::Tl.Playback __pcopy;");
-                W(writer, "global::Tl.Playback* __pc;");
+                W(writer, "global::Tl.Playback __pcopy = default;");
+                W(writer, "global::Tl.KindCrossing* __pc = null;");
                 W(writer, "int __pk;");
-                W(writer, "if (__pq < __smp && __pcs[__pq].Channel == __s)");
+                W(writer, "if (__pq < __smp && __pcs[__pq].Slot == __s)");
                 W(writer, "{");
                 W(writer, "var __first = __pq++;");
-                W(writer, "while (__pq < __smp && __pcs[__pq].Channel == __s) __pq++;");
+                W(writer, "while (__pq < __smp && __pcs[__pq].Slot == __s) __pq++;");
                 W(writer, "__pc = __pcs + __first; __pk = __pq - __first;");
                 W(writer, "}");
                 W(writer, "else");
@@ -1786,11 +1778,11 @@ namespace Tl.Gen.Unity
                 W(writer, "__pcopy = __pbs[__s];");
                 W(writer, "if (__pcopy.Timeline == 0 || (__pcopy.Rate != 0 && global::Tl.PlaybackRules.Crossed(in __pcopy) == 0)) continue;");
                 W(writer, "global::Tl.Unity.TimelineTicks.Decode(&__pcopy, (__clocks == null ? (ushort)0 : __clocks[__row]));");
-                W(writer, "__pc = &__pcopy; __pk = 1;");
+                W(writer, "__pk = 1;");
                 W(writer, "}");
                 W(writer, "for (var __j = 0; __j < __pk; __j++)");
                 W(writer, "{");
-                W(writer, "var __pb = __pc + __j;");
+                W(writer, "var __play = __pc == null ? __pcopy : __pc[__j].AsPlayback(); var __pb = &__play;");
                 W(writer, "if (__pb->Timeline == 0 || (__pb->Flags & (global::Tl.PlaybackFlags.Ended | global::Tl.PlaybackFlags.Paused | global::Tl.PlaybackFlags.Stopping)) != 0) continue;");
             }
             W(writer, "if (Index.LacksPairs(__pb->Timeline, " + pairs + "UL)) continue;");
@@ -1827,6 +1819,7 @@ namespace Tl.Gen.Unity
             W(writer, "void Events(in ArchetypeChunk chunk, BufferAccessor<global::Tl.Unity.Playback> __playbacks)");
             W(writer, "{");
             W(writer, "var __clocks = (ushort*)chunk.GetComponentDataPtrRO(ref ClockHandle);");
+            EmitCrossings(writer);
             W(writer, "var __copies = (global::Tl.Unity.TimelinePlaying*)chunk.GetComponentDataPtrRO(ref PlayingHandle);");
             for (var e = 0; e < events.Count; e++)
             {
@@ -1840,7 +1833,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __slots = __playbacks[__row];");
             W(writer, "var __pbs = (global::Tl.Playback*)__slots.GetUnsafeReadOnlyPtr();");
             W(writer, "var __n = __slots.Length;");
-            W(writer, "var __smp = __copies == null ? 0 : (int)__copies[__row].Copies; if (__n + __smp > __slots.Capacity) __smp = 0; var __pcs = __pbs + __n;");
+            W(writer, "var __smp = __copies == null || __crossings.Length == 0 ? 0 : (int)__copies[__row].Copies; var __pcs = __smp == 0 ? null : (global::Tl.KindCrossing*)__crossings[__row].GetUnsafeReadOnlyPtr();");
             for (var e = 0; e < events.Count; e++)
             {
                 var type = events[e].TypeName;

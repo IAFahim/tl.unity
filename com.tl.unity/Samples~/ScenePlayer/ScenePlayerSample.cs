@@ -3,6 +3,9 @@ using System.IO;
 using Tl.Unity;
 using UnityEngine;
 
+#if UNITY_7000_0_OR_NEWER
+[global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
 public sealed class ScenePlayerSample : MonoBehaviour
 {
     public const string Folder = "TlScenes";
@@ -11,10 +14,10 @@ public sealed class ScenePlayerSample : MonoBehaviour
 
     static readonly (string Library, string Scene, int Steps, ulong Expected)[] Cases =
     {
-        ("inventory.tlib", "inventory.scene.bin", 1500, 6806057278687917896UL),
-        ("inventory.tlib", "inventory-fast.scene.bin", 300, 17812265086550969911UL),
-        ("inventory.tlib", "inventory-mixed.scene.bin", 700, 15172252175353637725UL),
-        ("stats.tlib", "stats.scene.bin", 600, 13171269908726092120UL),
+        ("inventory.tlib", "inventory.scene.bin", 1500, 8717835331757123660UL),
+        ("inventory.tlib", "inventory-fast.scene.bin", 300, 7737715785016604435UL),
+        ("inventory.tlib", "inventory-mixed.scene.bin", 700, 17455204905838973404UL),
+        ("stats.tlib", "stats.scene.bin", 600, 10987236305586908780UL),
     };
 
     void Start()

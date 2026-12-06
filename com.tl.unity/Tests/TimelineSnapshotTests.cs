@@ -123,6 +123,30 @@ namespace Tl.Unity.Tests
         }
 
         [Test]
+        public void SnapshotRestoresTheKeyAndPredecessorAfterAKeyedStop()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 1;
+            timelines[1].Next = Loop;
+            _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
+            StepOnce();
+            Assert.AreEqual(Loop, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+
+            _entities.GetBuffer<TimelineRequest>(_row).StopInstance(512);
+            StepOnce();
+            Assert.AreEqual(0, _entities.GetBuffer<Playback>(_row).Length);
+            Assert.IsTrue(_snapshotter.Restore(_entities, in _snapshot));
+
+            var state = _entities.GetBuffer<PlaybackSideState>(_row);
+            Assert.AreEqual(1, state.Length);
+            Assert.AreEqual(512u, state[0].InstanceKey);
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            StepOnce();
+            Assert.AreEqual(Stomp, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+        }
+
+        [Test]
         public void KindFreeSnapshotAndRestoreMatchFirstRunBitForBitWithZeroWarmAllocations()
         {
             var requests = _entities.GetBuffer<TimelineRequest>(_row);

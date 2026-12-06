@@ -5,14 +5,14 @@ namespace Tl
 {
     public static class TlRequests
     {
-        public static void Start(this DynamicBuffer<TimelineRequest> requests, ushort timeline, ushort atTick = 0)
+        public static void Start(this DynamicBuffer<TimelineRequest> requests, ushort timeline, ushort atTick = 0, uint instanceKey = 0)
         {
-            requests.Add(TimelineRequest.Start(-1, timeline, atTick));
+            requests.Add(TimelineRequest.Start(-1, timeline, atTick, instanceKey));
         }
 
-        public static void Start(this DynamicBuffer<TimelineRequest> requests, in TlTimeline timeline, ushort atTick = 0)
+        public static void Start(this DynamicBuffer<TimelineRequest> requests, in TlTimeline timeline, ushort atTick = 0, uint instanceKey = 0)
         {
-            requests.Add(new TimelineRequest { Slot = -1, At = atTick, Op = RequestOp.Start, Asset = timeline.Asset.ToHash128() });
+            requests.Add(new TimelineRequest { Slot = -1, At = atTick, Op = RequestOp.Start, InstanceKey = instanceKey, Asset = timeline.Asset.ToHash128() });
         }
 
         public static void Stop(this DynamicBuffer<TimelineRequest> requests, ushort timeline)
@@ -23,6 +23,11 @@ namespace Tl
         public static void Stop(this DynamicBuffer<TimelineRequest> requests, in TlTimeline timeline)
         {
             requests.Add(new TimelineRequest { Slot = -1, Op = RequestOp.Stop, Asset = timeline.Asset.ToHash128() });
+        }
+
+        public static void StopInstance(this DynamicBuffer<TimelineRequest> requests, uint instanceKey)
+        {
+            requests.Add(TimelineRequest.StopInstance(-1, instanceKey));
         }
 
         public static void StopChannel(this DynamicBuffer<TimelineRequest> requests, byte channel)

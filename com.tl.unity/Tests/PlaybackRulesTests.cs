@@ -34,7 +34,7 @@ namespace Tl.Unity.Tests
             _view = new global::Tl.LibraryView { Version = 1, TimelineCount = 5, Timelines = timelines };
             _world = new World("TlPlaybackRulesTest");
             _entities = _world.EntityManager;
-            _entity = _entities.CreateEntity(typeof(Playback), typeof(TimelineSlot), typeof(TimelineRequest));
+            _entity = _entities.CreateEntity(typeof(Playback), typeof(PlaybackSideState), typeof(TimelineSlot), typeof(TimelineRequest));
         }
 
         [TearDown]
@@ -53,7 +53,7 @@ namespace Tl.Unity.Tests
 
         PlaybackSlots Slots(NativeList<ClosedPlayback> closed)
         {
-            return new PlaybackSlots(_entities.GetBuffer<Playback>(_entity), _entity.Index, closed);
+            return new PlaybackSlots(_entities.GetBuffer<Playback>(_entity), _entity.Index, closed, _entities.GetBuffer<PlaybackSideState>(_entity));
         }
 
         bool Start(ref PlaybackSlots slots, ushort timeline, ushort at)
@@ -198,7 +198,7 @@ namespace Tl.Unity.Tests
                 ClockHandle = state.GetComponentTypeHandle<TimelineClock>(true),
                 Swapped = changed,
             }.Run(query);
-            var advance = new TimelineAdvanceJob { View = _view, PlaybackHandle = state.GetBufferTypeHandle<Playback>(false) };
+            var advance = new TimelineAdvanceJob { View = _view, PlaybackHandle = state.GetBufferTypeHandle<Playback>(false), SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false) };
             advance.Run(query);
             buffer = _entities.GetBuffer<Playback>(_entity);
             Assert.AreEqual(4, buffer[0].Tick);
@@ -222,7 +222,7 @@ namespace Tl.Unity.Tests
             var handle = _world.CreateSystem<TimelineAdvanceSystem>();
             ref var state = ref _world.Unmanaged.ResolveSystemStateRef(handle);
             using var query = _entities.CreateEntityQuery(ComponentType.ReadWrite<Playback>());
-            var advance = new TimelineAdvanceJob { View = _view, PlaybackHandle = state.GetBufferTypeHandle<Playback>(false) };
+            var advance = new TimelineAdvanceJob { View = _view, PlaybackHandle = state.GetBufferTypeHandle<Playback>(false), SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false) };
             var ticks = new int[4];
             var phases = new int[4];
             for (var i = 0; i < 4; i++)

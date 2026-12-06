@@ -39,7 +39,7 @@ public unsafe struct KindScore
 
     public static KindScore Build<TSteps>(in KindTables t, ref TSteps steps) where TSteps : struct, IKindSteps
     {
-        var s = new KindScore { CellBase = (int*)KindStore.Zeroed((nuint)(t.TimelineCount + 1) * 4), Masks = t.Sec.Timelines, TimelineCount = t.KindCount == 0 ? 0 : t.TimelineCount };
+        var s = new KindScore { CellBase = KindStore.Zeroed<int>(t.TimelineCount + 1), Masks = t.Sec.Timelines, TimelineCount = t.KindCount == 0 ? 0 : t.TimelineCount };
         for (var i = 0; i < s.TimelineCount; i++)
         {
             s.CellBase[i] = s.Cells;
@@ -72,7 +72,7 @@ public unsafe struct KindScore
                 }
             }
         }
-        s.Start = (int*)KindStore.Zeroed((nuint)(s.Cells + 1) * 4);
+        s.Start = KindStore.Zeroed<int>(s.Cells + 1);
         s.Spans = (KindSpan*)KindStore.Zeroed((nuint)Math.Max(1, spans.Count) * 16);
         foreach (var cell in cells) s.Start[cell]++;
         for (var n = 1; n <= s.Cells; n++) s.Start[n] += s.Start[n - 1];
@@ -296,7 +296,7 @@ public unsafe struct KindPulseValues
         for (var tl = 0; tl < t.TimelineCount; tl++)
             if (t.PulseBase != null && t.PulseBase[tl] >= 0)
                 cells = Math.Max(cells, (t.PulseBase[tl] + (int)t.Timelines[tl].Duration) * 2);
-        var start = (int*)KindStore.Zeroed((nuint)(cells + 1) * 4);
+        var start = KindStore.Zeroed<int>(cells + 1);
         byte* data = null;
         try
         {

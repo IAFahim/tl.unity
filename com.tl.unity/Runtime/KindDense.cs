@@ -243,7 +243,7 @@ namespace Tl.Unity
                                 {
                                     next = next < 0 ? duration - 1 : 0;
                                     shift = start + (reverse != 0 ? duration - 1 - next : next) - row - step;
-                                    exact = Stops(in index, pulseBase, next, dir, lanes);
+                                    exact = true;
                                 }
                                 else exact = true;
                             }

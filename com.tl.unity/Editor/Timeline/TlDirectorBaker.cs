@@ -22,6 +22,9 @@ namespace Tl.Unity.Editor
             {
                 ComponentType.ReadWrite<TlTimelineSet>(),
                 ComponentType.ReadWrite<Playback>(),
+                ComponentType.ReadWrite<PlaybackSideState>(),
+                ComponentType.ReadWrite<PlaybackCrossing>(),
+                ComponentType.ReadWrite<DeferredKindPulse>(),
                 ComponentType.ReadWrite<TimelineRequest>(),
                 ComponentType.ReadWrite<TimelinePlaying>(),
                 ComponentType.ReadWrite<TimelineHorizon>(),
@@ -65,6 +68,9 @@ namespace Tl.Unity.Editor
             foreach (var blob in blobs)
                 set.Add(new TlTimelineSet { Blob = blob });
             AddBuffer<Playback>(entity);
+            AddBuffer<PlaybackSideState>(entity);
+            AddBuffer<PlaybackCrossing>(entity);
+            AddBuffer<DeferredKindPulse>(entity);
             AddBuffer<TimelineRequest>(entity);
             AddComponent<TimelinePlaying>(entity);
             SetComponentEnabled<TimelinePlaying>(entity, false);

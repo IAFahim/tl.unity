@@ -17,16 +17,21 @@ public enum RequestOp : byte
     Speed = 12,
     SpeedChannel = 13,
     Reset = 14,
+    StopInstance = 15,
 }
 
-public readonly struct RequestRecord(int entity, int slot, ushort timeline, ushort at, RequestOp op, int sequence)
+public readonly struct RequestRecord(int entity, int slot, ushort timeline, ushort at, RequestOp op, int sequence, uint instanceKey)
 {
+    public RequestRecord(int entity, int slot, ushort timeline, ushort at, RequestOp op, int sequence)
+        : this(entity, slot, timeline, at, op, sequence, 0) { }
+
     public readonly int Entity = entity;
     public readonly int Slot = slot;
     public readonly ushort Timeline = timeline;
     public readonly ushort At = at;
     public readonly RequestOp Op = op;
     public readonly int Sequence = sequence;
+    public readonly uint InstanceKey = instanceKey;
 }
 
 public unsafe struct RequestQueue
@@ -41,9 +46,12 @@ public unsafe struct RequestQueue
     public ref readonly RequestRecord Item(int index) => ref _items[index];
 
     public static void Add(RequestQueue* queue, int entity, int slot, ushort timeline, ushort at, RequestOp op)
+        => Add(queue, entity, slot, timeline, at, op, 0);
+
+    internal static void Add(RequestQueue* queue, int entity, int slot, ushort timeline, ushort at, RequestOp op, uint key)
     {
         if (queue->_count == queue->_capacity) Grow(queue);
-        queue->_items[queue->_count++] = new RequestRecord(entity, slot, timeline, at, op, queue->_sequence++);
+        queue->_items[queue->_count++] = new RequestRecord(entity, slot, timeline, at, op, queue->_sequence++, key);
     }
 
     public static void SortStable(RequestQueue* queue) => SortWith(queue->_items, queue->_count, queue->_scratch);
@@ -141,86 +149,63 @@ public unsafe struct RequestQueue
     static void Grow(RequestQueue* queue)
     {
         var next = queue->_capacity == 0 ? 16 : queue->_capacity * 2;
-        var block = (RequestRecord*)NativeMemory.AlignedAlloc((nuint)next * (nuint)sizeof(RequestRecord), 8u);
-        if (queue->_items != null)
-        {
-            new ReadOnlySpan<RequestRecord>(queue->_items, queue->_count).CopyTo(new Span<RequestRecord>(block, next));
-            NativeMemory.AlignedFree(queue->_items);
-        }
-        NativeMemory.AlignedFree(queue->_scratch);
-        queue->_scratch = (RequestRecord*)NativeMemory.AlignedAlloc((nuint)next * (nuint)sizeof(RequestRecord), 8u);
-        queue->_items = block;
+        queue->_items = KindStore.Resize(queue->_items, queue->_count, next);
+        queue->_scratch = KindStore.Resize(queue->_scratch, 0, next);
         queue->_capacity = next;
     }
 }
 
 public unsafe struct ClosingList
 {
-    int* _entities;
-    int* _slots;
-    Playback* _playbacks;
-    int _count;
-    int _capacity;
+    struct Entry
+    {
+        public int Entity, Slot;
+        public Playback Playback;
+    }
+
+    Entry* _items;
+    int _count, _capacity;
 
     public int Count => _count;
 
     public void Get(int index, out int entity, out int slot, out Playback playback)
     {
-        entity = _entities[index];
-        slot = _slots[index];
-        playback = _playbacks[index];
+        ref var item = ref _items[index];
+        entity = item.Entity;
+        slot = item.Slot;
+        playback = item.Playback;
     }
 
     public static void Add(ClosingList* list, int entity, int slot, in Playback playback)
     {
-        if (list->_count == list->_capacity) Grow(list);
-        list->_entities[list->_count] = entity;
-        list->_slots[list->_count] = slot;
-        list->_playbacks[list->_count] = playback;
-        list->_count++;
+        list->Reserve(list->_count + 1);
+        list->_items[list->_count++] = new Entry { Entity = entity, Slot = slot, Playback = playback };
     }
 
     public static void Clear(ClosingList* list) => list->_count = 0;
 
-    public static ClosingList* Create()
-    {
-        var list = (ClosingList*)NativeMemory.AlignedAlloc((nuint)sizeof(ClosingList), 8u);
-        NativeMemory.Clear(list, (nuint)sizeof(ClosingList));
-        return list;
-    }
+    public static ClosingList* Create() => KindStore.Zeroed<ClosingList>(1);
 
     public static void Free(ClosingList* list)
     {
-        KindStore.Free4(list->_entities, list->_slots, list->_playbacks, list);
+        NativeMemory.AlignedFree(list->_items);
+        NativeMemory.AlignedFree(list);
     }
 
     internal static void Image(ClosingList* list, PlaybackImage m)
     {
         var n = m.Of(list->_count);
-        while (n > list->_capacity) Grow(list);
-        m.Io(list->_entities, n * 4L);
-        m.Io(list->_slots, n * 4L);
-        m.Io(list->_playbacks, n * 8L);
+        list->Reserve(n);
+        m.Io(list->_items, (long)n * sizeof(Entry));
         list->_count = n;
     }
 
-    static void Grow(ClosingList* list)
+    void Reserve(int size)
     {
-        var next = list->_capacity == 0 ? 8 : list->_capacity * 2;
-        var entities = (int*)NativeMemory.AlignedAlloc((nuint)next * 4u, 8u);
-        var slots = (int*)NativeMemory.AlignedAlloc((nuint)next * 4u, 8u);
-        var playbacks = (Playback*)NativeMemory.AlignedAlloc((nuint)next * 8u, 8u);
-        if (list->_count > 0)
-        {
-            new ReadOnlySpan<int>(list->_entities, list->_count).CopyTo(new Span<int>(entities, next));
-            new ReadOnlySpan<int>(list->_slots, list->_count).CopyTo(new Span<int>(slots, next));
-            new ReadOnlySpan<Playback>(list->_playbacks, list->_count).CopyTo(new Span<Playback>(playbacks, next));
-        }
-        KindStore.Free4(list->_entities, list->_slots, list->_playbacks, null);
-        list->_entities = entities;
-        list->_slots = slots;
-        list->_playbacks = playbacks;
-        list->_capacity = next;
+        if (size <= _capacity) return;
+        var capacity = Math.Max(size, Math.Max(8, _capacity * 2));
+        _items = KindStore.Resize(_items, _count, capacity);
+        _capacity = capacity;
     }
 }
 
@@ -231,8 +216,10 @@ public readonly unsafe struct Requests(RequestQueue* queue, int entity, int slot
     readonly int _slot = slot;
 
     public Requests For(int entity, int slot) => new(_queue, entity, slot);
-    void Add(ushort timeline, ushort at, RequestOp op) => RequestQueue.Add(_queue, _entity, _slot, timeline, at, op);
+    void Add(ushort timeline, ushort at, RequestOp op, uint key = 0) => RequestQueue.Add(_queue, _entity, _slot, timeline, at, op, key);
     public void Start(ushort timeline, ushort at = 0) => Add(timeline, at, RequestOp.Start);
+    public void Start(ushort timeline, ushort at, uint instanceKey) => Add(timeline, at, RequestOp.Start, instanceKey);
+    public void StopInstance(uint instanceKey) => Add(0, 0, RequestOp.StopInstance, instanceKey);
     public void Stop(ushort timeline) => Add(timeline, 0, RequestOp.Stop);
     public void StopChannel(byte channel) => Add(channel, 0, RequestOp.StopChannel);
     public void StopAll() => Add(0, 0, RequestOp.StopAll);
@@ -254,7 +241,7 @@ public readonly unsafe struct Requests(RequestQueue* queue, int entity, int slot
         {
             var seg = segs[c];
             if (seg == null) continue;
-            for (var i = 0; i < seg->Count; i++) { ref readonly var r = ref seg->Item(i); RequestQueue.Add(_queue, r.Entity, r.Slot, r.Timeline, r.At, r.Op); }
+            for (var i = 0; i < seg->Count; i++) { ref readonly var r = ref seg->Item(i); RequestQueue.Add(_queue, r.Entity, r.Slot, r.Timeline, r.At, r.Op, r.InstanceKey); }
         }
     }
 }
