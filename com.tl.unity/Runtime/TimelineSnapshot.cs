@@ -319,25 +319,40 @@ namespace Tl.Unity
             manager.CompleteAllTrackedJobs();
             EnsureSchema(manager);
 
-            var ptr = (byte*)from.Data.GetUnsafeReadOnlyPtr();
-            var end = ptr + from.Length;
-            var header = *(Header*)ptr;
-            ptr += sizeof(Header);
-
-            if (header.Magic != Magic || header.Version != FormatVersion)
+            var reader = new SnapshotReader((byte*)from.Data.GetUnsafeReadOnlyPtr(), from.Length);
+            if (!reader.TryRead(out Header header) || header.Magic != Magic || header.Version != FormatVersion)
                 return false;
             if (header.Generation != _builtGeneration)
                 return false;
             if (header.KindCount != _entries.Length || header.ColumnCount != _columns.Length || header.EventCount != _events.Length)
                 return false;
+            if (header.EntityCount < 0 || header.HasStep > 1 || header.Forward > 1 || header.HasClock > 1 || header.HasDense > 1 || header.HasKind > 1)
+                return false;
+            if ((header.HasStep != 0 && _step.CalculateEntityCount() != 1) ||
+                (header.HasClock != 0 && _clock.CalculateEntityCount() != 1) ||
+                (header.HasDense != 0 && _dense.CalculateEntityCount() != 1))
+                return false;
 
-            if (header.HasStep != 0 && !_step.IsEmptyIgnoreFilter)
+            var index = _library.IsEmptyIgnoreFilter ? default : _library.GetSingleton<TimelineLibrary>().Kinds;
+            var kindReader = reader;
+            if (header.HasKind != 0 &&
+                (index.KindCount <= 0 || index.KindCount != header.IndexKindCount ||
+                 index.HeldBufferKinds == null || index.SlowCount == null || index.SpillCount == null || index.HeldSeen == null ||
+                 !ReadKindState(ref reader, in index, apply: false)))
+                return false;
+            if (!ReadEntities(manager, reader, header.EntityCount, apply: false))
+                return false;
+
+            if (header.HasKind != 0 && !ReadKindState(ref kindReader, in index, apply: true))
+                return false;
+
+            if (header.HasStep != 0)
                 _step.SetSingleton(new TimelineStep { Forward = header.Forward != 0 });
 
-            if (header.HasClock != 0 && !_clock.IsEmptyIgnoreFilter)
+            if (header.HasClock != 0)
                 _clock.SetSingleton(new TimelineKindClock { Now = header.Now, GlideStepDir = header.GlideStepDir, GlideLimit = header.GlideLimit });
 
-            if (!_dense.IsEmptyIgnoreFilter && header.HasDense != 0)
+            if (header.HasDense != 0)
             {
                 var currentDense = _dense.GetSingleton<TimelineDense>();
                 _dense.SetSingleton(new TimelineDense
@@ -349,18 +364,7 @@ namespace Tl.Unity
                 });
             }
 
-            if (!_library.IsEmptyIgnoreFilter)
-            {
-                var index = _library.GetSingleton<TimelineLibrary>().Kinds;
-                if (header.HasKind != 0)
-                {
-                    if (index.KindCount != header.IndexKindCount || index.HeldBufferKinds == null || index.SlowCount == null)
-                        return false;
-                    if (!ReadKindState(ref ptr, end, ref index))
-                        return false;
-                }
-                ClearKindTransients(ref index);
-            }
+            ClearKindTransients(ref index);
 
             if (!_closed.IsEmptyIgnoreFilter)
             {
@@ -369,25 +373,26 @@ namespace Tl.Unity
                     manager.GetBuffer<ClosedPlayback>(closedEntities[i]).Clear();
             }
 
-            var denseChunkHandle = manager.GetComponentTypeHandle<TimelineDenseChunk>(false);
+            return ReadEntities(manager, reader, header.EntityCount, apply: true);
+        }
+
+        private bool ReadEntities(EntityManager manager, SnapshotReader reader, int entityCount, bool apply)
+        {
+            var denseChunkHandle = manager.GetComponentTypeHandle<TimelineDenseChunk>(!apply);
             var entityHandle = manager.GetEntityTypeHandle();
-            var playbackHandle = manager.GetBufferTypeHandle<Playback>(false);
-            var requestHandle = manager.GetBufferTypeHandle<TimelineRequest>(false);
-            var playingHandle = manager.GetComponentTypeHandle<TimelinePlaying>(false);
-            var horizonHandle = manager.GetComponentTypeHandle<TimelineHorizon>(false);
-            var clockHandle = manager.GetComponentTypeHandle<TimelineClock>(false);
-            var dueHandle = manager.GetBufferTypeHandle<PlaybackDue>(false);
+            var playbackHandle = manager.GetBufferTypeHandle<Playback>(!apply);
+            var requestHandle = manager.GetBufferTypeHandle<TimelineRequest>(!apply);
+            var playingHandle = manager.GetComponentTypeHandle<TimelinePlaying>(!apply);
+            var horizonHandle = manager.GetComponentTypeHandle<TimelineHorizon>(!apply);
+            var clockHandle = manager.GetComponentTypeHandle<TimelineClock>(!apply);
+            var dueHandle = manager.GetBufferTypeHandle<PlaybackDue>(!apply);
 
             var cachedChunk = default(ArchetypeChunk);
             var cachedEntities = default(NativeArray<Entity>);
 
-            for (var e = 0; e < header.EntityCount; e++)
+            for (var e = 0; e < entityCount; e++)
             {
-                if (ptr + sizeof(Entity) > end)
-                    return false;
-                var entity = *(Entity*)ptr;
-                ptr += sizeof(Entity);
-                if (!manager.Exists(entity))
+                if (!reader.TryRead(out Entity entity) || entity.Index < 0 || !manager.Exists(entity))
                     return false;
 
                 var chunk = manager.GetChunk(entity);
@@ -401,138 +406,94 @@ namespace Tl.Unity
                 if (row < 0)
                     return false;
 
-                if (ReadByte(ref ptr, end) != 0)
+                if (!reader.TryReadFlag(out var hasDenseChunk))
+                    return false;
+                if (hasDenseChunk)
                 {
-                    var denseChunk = ReadStruct<TimelineDenseChunk>(ref ptr, end);
-                    if (chunk.HasChunkComponent(ref denseChunkHandle))
+                    if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out TimelineDenseChunk denseChunk))
+                        return false;
+                    if (apply)
                         chunk.GetChunkComponentDataRW(ref denseChunkHandle) = denseChunk;
                 }
 
-                var pbCount = ReadInt(ref ptr, end);
-                if (pbCount < 0)
+                if (!ReadBuffer(in chunk, row, ref playbackHandle, ref reader, apply) ||
+                    !ReadOptionalBuffer(in chunk, row, ref requestHandle, ref reader, apply))
                     return false;
-                var pbBuffer = chunk.GetBufferAccessor(ref playbackHandle)[row];
-                pbBuffer.ResizeUninitialized(pbCount);
-                if (pbCount > 0)
-                {
-                    var bytes = pbCount * sizeof(Playback);
-                    if (ptr + bytes > end)
-                        return false;
-                    UnsafeUtility.MemCpy(pbBuffer.GetUnsafePtr(), ptr, bytes);
-                    ptr += bytes;
-                }
 
-                if (ReadByte(ref ptr, end) != 0)
+                if (!reader.TryReadFlag(out var hasPlaying))
+                    return false;
+                if (hasPlaying)
                 {
-                    var reqCount = ReadInt(ref ptr, end);
-                    if (reqCount < 0)
+                    if (!chunk.Has(ref playingHandle) || !reader.TryReadFlag(out var enabled) || !reader.TryRead(out TimelinePlaying playing))
                         return false;
-                    if (chunk.Has(ref requestHandle))
-                    {
-                        var reqBuffer = chunk.GetBufferAccessor(ref requestHandle)[row];
-                        reqBuffer.ResizeUninitialized(reqCount);
-                        if (reqCount > 0)
-                        {
-                            var bytes = reqCount * sizeof(TimelineRequest);
-                            if (ptr + bytes > end)
-                                return false;
-                            UnsafeUtility.MemCpy(reqBuffer.GetUnsafePtr(), ptr, bytes);
-                            ptr += bytes;
-                        }
-                    }
-                    else
-                    {
-                        ptr += reqCount * sizeof(TimelineRequest);
-                    }
-                }
-
-                if (ReadByte(ref ptr, end) != 0)
-                {
-                    var enabled = ReadByte(ref ptr, end) != 0;
-                    var val = ReadStruct<TimelinePlaying>(ref ptr, end);
-                    if (chunk.Has(ref playingHandle))
+                    if (apply)
                     {
                         var column = chunk.GetNativeArray(ref playingHandle);
-                        column[row] = val;
+                        column[row] = playing;
                         chunk.SetComponentEnabled(ref playingHandle, row, enabled);
                     }
                 }
 
-                if (ReadByte(ref ptr, end) != 0)
-                {
-                    var val = ReadStruct<TimelineHorizon>(ref ptr, end);
-                    if (chunk.Has(ref horizonHandle))
-                    {
-                        var column = chunk.GetNativeArray(ref horizonHandle);
-                        column[row] = val;
-                    }
-                }
-
-                if (ReadByte(ref ptr, end) != 0)
-                {
-                    var val = ReadStruct<TimelineClock>(ref ptr, end);
-                    if (chunk.Has(ref clockHandle))
-                    {
-                        var column = chunk.GetNativeArray(ref clockHandle);
-                        column[row] = val;
-                    }
-                }
-
-                if (ReadByte(ref ptr, end) != 0)
-                {
-                    var dueCount = ReadInt(ref ptr, end);
-                    if (dueCount < 0)
-                        return false;
-                    if (chunk.Has(ref dueHandle))
-                    {
-                        var dueBuffer = chunk.GetBufferAccessor(ref dueHandle)[row];
-                        dueBuffer.ResizeUninitialized(dueCount);
-                        if (dueCount > 0)
-                        {
-                            var bytes = dueCount * sizeof(PlaybackDue);
-                            if (ptr + bytes > end)
-                                return false;
-                            UnsafeUtility.MemCpy(dueBuffer.GetUnsafePtr(), ptr, bytes);
-                            ptr += bytes;
-                        }
-                    }
-                    else
-                    {
-                        ptr += dueCount * sizeof(PlaybackDue);
-                    }
-                }
+                if (!ReadOptionalComponent(in chunk, row, ref horizonHandle, ref reader, apply) ||
+                    !ReadOptionalComponent(in chunk, row, ref clockHandle, ref reader, apply) ||
+                    !ReadOptionalBuffer(in chunk, row, ref dueHandle, ref reader, apply))
+                    return false;
 
                 for (var k = 0; k < _entries.Length; k++)
-                {
-                    if (!RestoreDynamicBuffer(manager, in chunk, row, _entries[k], ref ptr, end))
+                    if (!ReadDynamicBuffer(manager, in chunk, row, _entries[k], ref reader, apply))
                         return false;
-                }
-
                 for (var k = 0; k < _actives.Length; k++)
-                {
-                    if (!RestoreDynamicComponent(manager, in chunk, row, _actives[k], ref ptr, end))
+                    if (!ReadDynamicComponent(manager, in chunk, row, _actives[k], ref reader, apply))
                         return false;
-                }
-
                 for (var k = 0; k < _enableds.Length; k++)
-                {
-                    if (!RestoreDynamicComponent(manager, in chunk, row, _enableds[k], ref ptr, end))
+                    if (!ReadDynamicComponent(manager, in chunk, row, _enableds[k], ref reader, apply))
                         return false;
-                }
-
                 for (var i = 0; i < _columns.Length; i++)
-                {
-                    if (!RestoreDynamicComponent(manager, in chunk, row, _columns[i], ref ptr, end))
+                    if (!ReadDynamicComponent(manager, in chunk, row, _columns[i], ref reader, apply))
                         return false;
-                }
-
                 for (var i = 0; i < _events.Length; i++)
-                {
-                    if (!RestoreDynamicBuffer(manager, in chunk, row, _events[i], ref ptr, end))
+                    if (!ReadDynamicBuffer(manager, in chunk, row, _events[i], ref reader, apply))
                         return false;
-                }
             }
 
+            return reader.AtEnd;
+        }
+
+        private static bool ReadOptionalComponent<T>(in ArchetypeChunk chunk, int row, ref ComponentTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
+            where T : unmanaged, IComponentData
+        {
+            if (!reader.TryReadFlag(out var present))
+                return false;
+            if (!present)
+                return true;
+            if (!chunk.Has(ref handle) || !reader.TryRead(out T value))
+                return false;
+            if (apply)
+            {
+                var column = chunk.GetNativeArray(ref handle);
+                column[row] = value;
+            }
+            return true;
+        }
+
+        private static bool ReadOptionalBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
+            where T : unmanaged, IBufferElementData
+        {
+            return reader.TryReadFlag(out var present) && (!present || ReadBuffer(in chunk, row, ref handle, ref reader, apply));
+        }
+
+        private static bool ReadBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
+            where T : unmanaged, IBufferElementData
+        {
+            if (!chunk.Has(ref handle) || !reader.TryRead(out int count) || !reader.TryTake(count, sizeof(T), out var bytes))
+                return false;
+            if (apply)
+            {
+                var buffer = chunk.GetBufferAccessor(ref handle)[row];
+                buffer.ResizeUninitialized(count);
+                if (count > 0)
+                    UnsafeUtility.MemCpy(buffer.GetUnsafePtr(), bytes, (long)count * sizeof(T));
+            }
             return true;
         }
 
@@ -666,22 +627,22 @@ namespace Tl.Unity
             WriteBytes(ref data, index.HeldSeen, kinds * sizeof(int));
         }
 
-        private static bool ReadKindState(ref byte* ptr, byte* end, ref KindIndex index)
+        private static bool ReadKindState(ref SnapshotReader reader, in KindIndex index, bool apply)
         {
             var kinds = index.KindCount;
-            var need = 1 + 5 * sizeof(int) + kinds + 3 * kinds * sizeof(int);
-            if (ptr + need > end)
+            if (!reader.TryReadFlag(out var hasDense) || (hasDense && index.Dense == null) ||
+                !reader.TryRead(out uint walk) || !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
+                !reader.TryRead(out int sampled) || !reader.TryRead(out int prevSampled) ||
+                !reader.TryTake(kinds, 1, out var heldKinds) ||
+                !reader.TryTake(kinds, sizeof(int), out var slowCounts) ||
+                !reader.TryTake(kinds, sizeof(int), out var spillCounts) ||
+                !reader.TryTake(kinds, sizeof(int), out var heldSeen))
                 return false;
+            if (!apply)
+                return true;
 
-            var hasDense = ReadByte(ref ptr, end) != 0;
-            var walk = ReadInt(ref ptr, end);
-            var fastLo = (uint)ReadInt(ref ptr, end);
-            var fastHi = (uint)ReadInt(ref ptr, end);
-            var sampled = ReadInt(ref ptr, end);
-            var prevSampled = ReadInt(ref ptr, end);
-
-            if (hasDense && index.Dense != null)
-                index.Dense->WalkSequence = (uint)walk;
+            if (hasDense)
+                index.Dense->WalkSequence = walk;
             if (index.TickFastPulses != null)
                 *index.TickFastPulses = ((ulong)fastHi << 32) | fastLo;
             if (index.SampledCount != null)
@@ -689,14 +650,10 @@ namespace Tl.Unity
             if (index.PrevSampledCount != null)
                 *index.PrevSampledCount = prevSampled;
 
-            UnsafeUtility.MemCpy(index.HeldBufferKinds, ptr, kinds);
-            ptr += kinds;
-            UnsafeUtility.MemCpy(index.SlowCount, ptr, kinds * sizeof(int));
-            ptr += kinds * sizeof(int);
-            UnsafeUtility.MemCpy(index.SpillCount, ptr, kinds * sizeof(int));
-            ptr += kinds * sizeof(int);
-            UnsafeUtility.MemCpy(index.HeldSeen, ptr, kinds * sizeof(int));
-            ptr += kinds * sizeof(int);
+            UnsafeUtility.MemCpy(index.HeldBufferKinds, heldKinds, kinds);
+            UnsafeUtility.MemCpy(index.SlowCount, slowCounts, (long)kinds * sizeof(int));
+            UnsafeUtility.MemCpy(index.SpillCount, spillCounts, (long)kinds * sizeof(int));
+            UnsafeUtility.MemCpy(index.HeldSeen, heldSeen, (long)kinds * sizeof(int));
             return true;
         }
 
@@ -747,75 +704,55 @@ namespace Tl.Unity
             }
         }
 
-        private static bool RestoreDynamicComponent(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref byte* ptr, byte* end)
+        private static bool ReadDynamicComponent(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref SnapshotReader reader, bool apply)
         {
-            var present = ReadByte(ref ptr, end);
-            if (present == 0)
+            if (!reader.TryReadFlag(out var present))
+                return false;
+            if (!present)
                 return true;
             if (!st.Valid)
                 return false;
 
-            var handle = manager.GetDynamicComponentTypeHandle(ComponentType.ReadWrite(st.TypeIndex));
-            var has = chunk.Has(ref handle);
+            var type = apply ? ComponentType.ReadWrite(st.TypeIndex) : ComponentType.ReadOnly(st.TypeIndex);
+            var handle = manager.GetDynamicComponentTypeHandle(type);
+            var enabled = false;
+            if (!chunk.Has(ref handle) || (st.IsEnableable && !reader.TryReadFlag(out enabled)) ||
+                !reader.TryTake(1, st.ElementSize, out var bytes))
+                return false;
+            if (!apply)
+                return true;
 
             if (st.IsEnableable)
-            {
-                var enabled = ReadByte(ref ptr, end) != 0;
-                if (has)
-                    chunk.SetComponentEnabled(ref handle, row, enabled);
-            }
-
+                chunk.SetComponentEnabled(ref handle, row, enabled);
             if (!st.IsZeroSized && st.ElementSize > 0)
             {
-                if (ptr + st.ElementSize > end)
-                    return false;
-                if (has)
-                {
-                    var col = chunk.GetDynamicComponentDataArrayReinterpret<byte>(ref handle, st.ElementSize);
-                    var origin = (byte*)NativeArrayUnsafeUtility.GetUnsafePtr(col);
-                    UnsafeUtility.MemCpy(origin + (long)row * st.ElementSize, ptr, st.ElementSize);
-                }
-                ptr += st.ElementSize;
+                var col = chunk.GetDynamicComponentDataArrayReinterpret<byte>(ref handle, st.ElementSize);
+                var origin = (byte*)NativeArrayUnsafeUtility.GetUnsafePtr(col);
+                UnsafeUtility.MemCpy(origin + (long)row * st.ElementSize, bytes, st.ElementSize);
             }
-
             return true;
         }
 
-        private static bool RestoreDynamicBuffer(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref byte* ptr, byte* end)
+        private static bool ReadDynamicBuffer(EntityManager manager, in ArchetypeChunk chunk, int row, in SnapshotType st, ref SnapshotReader reader, bool apply)
         {
-            var present = ReadByte(ref ptr, end);
-            if (present == 0)
+            if (!reader.TryReadFlag(out var present))
+                return false;
+            if (!present)
                 return true;
             if (!st.Valid)
                 return false;
 
-            var len = ReadInt(ref ptr, end);
-            if (len < 0)
+            var type = apply ? ComponentType.ReadWrite(st.TypeIndex) : ComponentType.ReadOnly(st.TypeIndex);
+            var handle = manager.GetDynamicComponentTypeHandle(type);
+            if (!chunk.Has(ref handle) || !reader.TryRead(out int count) || !reader.TryTake(count, st.ElementSize, out var bytes))
                 return false;
-
-            var handle = manager.GetDynamicComponentTypeHandle(ComponentType.ReadWrite(st.TypeIndex));
-            if (chunk.Has(ref handle))
+            if (apply)
             {
-                var acc = chunk.GetUntypedBufferAccessor(ref handle);
-                acc.ResizeUninitialized(row, len);
-                var elemSize = acc.ElementSize;
-                if (len > 0)
-                {
-                    var bytes = len * elemSize;
-                    if (ptr + bytes > end)
-                        return false;
-                    UnsafeUtility.MemCpy(acc.GetUnsafePtr(row), ptr, bytes);
-                    ptr += bytes;
-                }
+                var buffer = chunk.GetUntypedBufferAccessor(ref handle);
+                buffer.ResizeUninitialized(row, count);
+                if (count > 0)
+                    UnsafeUtility.MemCpy(buffer.GetUnsafePtr(row), bytes, (long)count * st.ElementSize);
             }
-            else if (len > 0)
-            {
-                var bytes = len * st.ElementSize;
-                if (ptr + bytes > end)
-                    return false;
-                ptr += bytes;
-            }
-
             return true;
         }
 
@@ -855,29 +792,51 @@ namespace Tl.Unity
             dst.AddRange(src, bytes);
         }
 
-        private static byte ReadByte(ref byte* ptr, byte* end)
+        private struct SnapshotReader
         {
-            if (ptr >= end)
-                return 0;
-            return *ptr++;
-        }
+            private byte* _next;
+            private readonly byte* _end;
 
-        private static int ReadInt(ref byte* ptr, byte* end)
-        {
-            if (ptr + sizeof(int) > end)
-                return -1;
-            var v = *(int*)ptr;
-            ptr += sizeof(int);
-            return v;
-        }
+            public SnapshotReader(byte* start, int length)
+            {
+                _next = start;
+                _end = start + length;
+            }
 
-        private static T ReadStruct<T>(ref byte* ptr, byte* end) where T : unmanaged
-        {
-            if (ptr + sizeof(T) > end)
-                return default;
-            var v = *(T*)ptr;
-            ptr += sizeof(T);
-            return v;
+            public bool AtEnd => _next == _end;
+
+            public bool TryReadFlag(out bool value)
+            {
+                var read = TryRead(out byte flag);
+                value = flag == 1;
+                return read && flag <= 1;
+            }
+
+            public bool TryRead<T>(out T value) where T : unmanaged
+            {
+                if (!TryTake(1, sizeof(T), out var bytes))
+                {
+                    value = default;
+                    return false;
+                }
+
+                value = *(T*)bytes;
+                return true;
+            }
+
+            public bool TryTake(int count, int elementSize, out byte* bytes)
+            {
+                var size = (long)count * elementSize;
+                if (count < 0 || elementSize < 0 || size > _end - _next)
+                {
+                    bytes = null;
+                    return false;
+                }
+
+                bytes = _next;
+                _next += size;
+                return true;
+            }
         }
     }
 }

@@ -72,6 +72,57 @@ namespace Tl.Unity.Tests
         }
 
         [Test]
+        public void EveryTruncatedSnapshotLeavesLiveStateUntouched()
+        {
+            _entities.AddComponentData(_library, new TimelineKindClock { Now = 11 });
+            _entities.AddComponentData(_library, new TimelineDense { Clock = 12 });
+            _entities.AddBuffer<ClosedPlayback>(_library);
+            _entities.GetBuffer<Playback>(_row).Add(new Playback { Timeline = Loop, Tick = 13 });
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            _entities.SetComponentData(_library, new TimelineKindClock { Now = 21 });
+            _entities.SetComponentData(_library, new TimelineDense { Clock = 22 });
+            _entities.GetBuffer<ClosedPlayback>(_library).Add(new ClosedPlayback { Slot = 3 });
+            var livePlaybacks = _entities.GetBuffer<Playback>(_row);
+            livePlaybacks[0] = new Playback { Timeline = Stomp, Tick = 23 };
+
+            for (var length = _snapshot.Length - 1; length >= 0; length--)
+            {
+                _snapshot.Data.ResizeUninitialized(length);
+                Assert.IsFalse(_snapshotter.Restore(_entities, in _snapshot), "Length " + length);
+                Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
+                Assert.AreEqual(21, _entities.GetComponentData<TimelineKindClock>(_library).Now);
+                Assert.AreEqual(22, _entities.GetComponentData<TimelineDense>(_library).Clock);
+                Assert.AreEqual(3, _entities.GetBuffer<ClosedPlayback>(_library)[0].Slot);
+                Assert.AreEqual(23, _entities.GetBuffer<Playback>(_row)[0].Tick);
+            }
+        }
+
+        [Test]
+        public void SnapshotWithTrailingBytesLeavesLiveStateUntouched()
+        {
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            _snapshot.Data.Add(0);
+
+            Assert.IsFalse(_snapshotter.Restore(_entities, in _snapshot));
+            Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
+        }
+
+        [TestCase(typeof(Playback))]
+        [TestCase(typeof(TimelineRequest))]
+        public void SnapshotWithMissingDestinationComponentLeavesLiveStateUntouched(Type component)
+        {
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            _entities.RemoveComponent(_row, ComponentType.ReadWrite(component));
+
+            Assert.IsFalse(_snapshotter.Restore(_entities, in _snapshot));
+            Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
+        }
+
+        [Test]
         public void KindFreeSnapshotAndRestoreMatchFirstRunBitForBitWithZeroWarmAllocations()
         {
             var requests = _entities.GetBuffer<TimelineRequest>(_row);

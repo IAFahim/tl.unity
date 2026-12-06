@@ -342,8 +342,14 @@ namespace Tl.Unity
         static string StoredName(string previous, string name)
         {
             var stored = name;
+            var prefixLength = 0;
             while (previous != null && string.CompareOrdinal(stored, previous) <= 0)
+            {
+                if (prefixLength < previous.Length && previous[prefixLength] > Later)
+                    return previous + Later;
                 stored = Later + stored;
+                prefixLength++;
+            }
             return stored;
         }
 

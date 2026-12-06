@@ -73,6 +73,24 @@ namespace Tl.Unity.Library.Tests
         }
 
         [Test]
+        public void ATimelineAddedAfterAHighUnicodeNameKeepsBothIds()
+        {
+            using var blobs = new KindGameBlobs();
+            using var library = new TlLibrary();
+            using var first = TlTimelineBlobs.Create(blobs.Assets[0], blobs.TickRate, "￥", Tlb(blobs, 0), null, null);
+            using var second = TlTimelineBlobs.Create(blobs.Assets[1], blobs.TickRate, "Walk", Tlb(blobs, 1), null, null);
+            var errors = new List<string>();
+
+            Assert.IsTrue(library.Add(new[] { first }, errors), string.Join("\n", errors));
+            Assert.IsTrue(library.Add(new[] { second }, errors), string.Join("\n", errors));
+            Assert.IsEmpty(errors);
+            Assert.AreEqual(1, library.IdOf(blobs.Assets[0]));
+            Assert.AreEqual(2, library.IdOf(blobs.Assets[1]));
+            Assert.AreEqual(1, library.Find("￥"));
+            Assert.AreEqual(2, library.Find("Walk"));
+        }
+
+        [Test]
         public void AChangedTimelineKeepsItsId()
         {
             using var blobs = new KindGameBlobs();
