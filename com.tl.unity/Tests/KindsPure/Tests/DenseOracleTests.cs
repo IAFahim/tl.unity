@@ -520,6 +520,32 @@ namespace KindPure
             world.Entities.SetComponentEnabled<StatChangeActive>(entity, true);
         }
 
+        [TestCase(false, 999_997)]
+        [TestCase(true, 1_000_000)]
+        public unsafe void AnArcHitIsDeliveredOnlyIfItsKindIsEnabledAtFlush(bool disable, int expected)
+        {
+            using var game = new PureWorld(1, _first, dense: false);
+            var entities = game.Entities;
+            var row = game.Rows[0];
+            game.Start(0, PureControls.Arc, 1);
+            game.Step();
+            game.Step(true, vitals: false, runKinds: false);
+            entities.CompleteAllTrackedJobs();
+            using var library = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = library.GetSingleton<TimelineLibrary>().Kinds;
+            var kind = index.KindOf(DamageKind.Id);
+            var hits = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                hits += index.PulseLanes[kind * index.ThreadCount + thread].Count;
+            Assert.AreEqual(1, hits);
+
+            entities.SetComponentEnabled<DamageEnabled>(row, !disable);
+            game.Step(true, vitals: false, runKinds: false);
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            game.Step();
+            Assert.AreEqual(expected, Health(game, 0));
+        }
+
         [Test]
         public void EqualPrioritiesGoToTheLaterSlotAcrossAFreedAndReusedSlot()
         {

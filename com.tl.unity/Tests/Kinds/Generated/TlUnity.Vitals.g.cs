@@ -211,12 +211,7 @@ lastEn = lastChunk.GetEnableableBits(ref EnabledHandle);
 __c0 = (global::KindGame.Health*)lastChunk.GetComponentDataPtrRW(ref HealthHandle);
 }
 var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;
-if (!enBit)
-{
-for (var j = i; j < end; j++) items[kept++] = items[j];
-i = end;
-continue;
-}
+if (!enBit) { i = end; continue; }
 if (__c0 != null)
 {
 int __total = default;
@@ -295,7 +290,8 @@ lastValid = true;
 lastEn = lastChunk.GetEnableableBits(ref EnabledHandle);
 __c0 = (global::KindGame.Health*)lastChunk.GetComponentDataPtrRW(ref HealthHandle);
 }
-if ((((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0 && __c0 != null)
+var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;
+if (enBit && __c0 != null)
 {
 int __total = default;
 var __has = false;
@@ -310,7 +306,7 @@ else { __total = vals[p]; __has = true; }
 }
 if (__has) global::KindGame.Damage.Apply(in __total, ref __c0[__row]);
 }
-else if (chunk.Has(ref EntryHandle))
+else if (enBit && chunk.Has(ref EntryHandle))
 {
 var added = 0;
 for (var j = i; j < end; j++) { var c = items[j].Cell; var cnt = starts[c + 1] - starts[c]; if (cnt > 0) added += cnt; }

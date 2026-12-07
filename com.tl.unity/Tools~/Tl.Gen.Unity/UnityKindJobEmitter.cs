@@ -576,12 +576,7 @@ namespace Tl.Gen.Unity
             }
             W(writer, "}");
             W(writer, "var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;");
-            W(writer, "if (!enBit)");
-            W(writer, "{");
-            W(writer, "for (var j = i; j < end; j++) items[kept++] = items[j];");
-            W(writer, "i = end;");
-            W(writer, "continue;");
-            W(writer, "}");
+            W(writer, "if (!enBit) { i = end; continue; }");
             if (applyCols.Count != 0)
             {
                 var checks = new List<string>();
@@ -703,7 +698,8 @@ namespace Tl.Gen.Unity
                 W(writer, "__c" + ci + " = (" + col.ElementTypeName + "*)lastChunk.GetComponentDataPtr" + (col.ReadOnly ? "RO" : "RW") + "(ref " + col.Name + "Handle);");
             }
             W(writer, "}");
-            var checks2 = new List<string> { "(((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0" };
+            W(writer, "var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;");
+            var checks2 = new List<string> { "enBit" };
             foreach (var ci in applyCols) checks2.Add("__c" + ci + " != null");
             W(writer, "if (" + string.Join(" && ", checks2) + ")");
             W(writer, "{");
@@ -731,7 +727,7 @@ namespace Tl.Gen.Unity
                 W(writer, "if (__has) " + kind.TypeName + ".Apply(in __total" + tail + ");");
             }
             W(writer, "}");
-            W(writer, "else if (chunk.Has(ref EntryHandle))");
+            W(writer, "else if (enBit && chunk.Has(ref EntryHandle))");
             W(writer, "{");
             W(writer, "var added = 0;");
             W(writer, "for (var j = i; j < end; j++) { var c = items[j].Cell; var cnt = starts[c + 1] - starts[c]; if (cnt > 0) added += cnt; }");

@@ -793,8 +793,9 @@ namespace KindGame
             Assert.AreEqual(before.X, _game.Motion(0).X);
         }
 
-        [Test]
-        public void FastPulsesPreserveEnabledRecipientsAcrossStructuralChangesWithoutHoldingDisabledHits()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FastPulsesPreserveEnabledRecipientsWithoutHoldingDisabledHits(bool moveChunk)
         {
             _game.Step();
             _game.Step();
@@ -803,16 +804,20 @@ namespace KindGame
             _game.Start(2, KindWorld.Stomp);
             _game.Step();
             _game.Step();
-            _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[2], false);
             _game.TickHandle.Update(_game.World.Unmanaged);
-            _game.Entities.AddComponentData(_game.Rows[0], new Aim { Target = _game.Rows[1] });
-            _game.Entities.DestroyEntity(_game.Rows[3]);
+            _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[2], false);
+            if (moveChunk)
+            {
+                _game.Entities.AddComponentData(_game.Rows[0], new Aim { Target = _game.Rows[1] });
+                _game.Entities.DestroyEntity(_game.Rows[3]);
+            }
             _game.MovementHandle.Update(_game.World.Unmanaged);
             _game.VitalsHandle.Update(_game.World.Unmanaged);
             _game.Entities.CompleteAllTrackedJobs();
             Assert.AreEqual(975, _game.Health(0));
             Assert.AreEqual(975, _game.Health(1));
             Assert.AreEqual(1000, _game.Health(2));
+            Assert.AreEqual(0, _game.Entities.GetBuffer<DamageEntry>(_game.Rows[2]).Length);
             _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[2], true);
             _game.Step();
             Assert.AreEqual(975, _game.Health(0));

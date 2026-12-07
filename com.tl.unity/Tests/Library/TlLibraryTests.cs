@@ -415,7 +415,8 @@ namespace Tl.Unity.Library.Tests
             using var blobs = new KindGameBlobs();
             using var replacement = new KindGameBlobs(waltzSpeed: 8);
             using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
-            var row = DeferStompPulse(game);
+            var row = FireStompPulse(game);
+            DeferStompPulse(game, row);
             using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
             var generation = published.GetSingleton<TimelineLibrary>().Generation;
             Register(game, replacement, "waltz");
@@ -454,8 +455,11 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(1000, game.Health(0));
         }
 
-        [Test]
-        public unsafe void ADeferredPulseKeepsItsValueAfterRebinding()
+        [TestCase(false, false, 975)]
+        [TestCase(true, false, 975)]
+        [TestCase(false, true, 1000)]
+        [TestCase(true, true, 1000)]
+        public unsafe void AnAdmittedHitUsesFiringValueOnlyIfEnabledAtFlush(bool pause, bool disable, int health)
         {
             using var blobs = new KindGameBlobs(bindStompDamage: true);
             using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
@@ -464,36 +468,65 @@ namespace Tl.Unity.Library.Tests
             var index = published.GetSingleton<TimelineLibrary>().Kinds;
             var holder = game.Entities.CreateEntity(typeof(TimelineParams));
             game.Entities.SetComponentData(holder, TimelineParams.For(index, parameters.Rows));
-            var row = DeferStompPulse(game);
+            var row = FireStompPulse(game);
+            game.Entities.CompleteAllTrackedJobs();
+            var damage = index.KindOf(DamageKind.Id);
+            var hits = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
+            Assert.AreEqual(1, hits);
+            Assert.AreEqual(1000, game.Health(0));
 
+            if (pause) DeferStompPulse(game, row);
+            if (disable) game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
             parameters.SetLayout(0, parameters.AddLayout(new ushort[] { 0 }));
             parameters.ValuesOf(0)[0] = 7;
             game.Entities.AddComponentData(row, new TimelineParamRow { Value = 0 });
-            game.Entities.SetEnabled(row, true);
-            game.Step();
+            if (pause) game.Entities.SetEnabled(row, true);
+            game.TickHandle.Update(game.World.Unmanaged);
             Assert.AreEqual(0, game.Entities.GetBuffer<TimelineRequest>(row, true).Length);
             Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
-            Assert.AreEqual(975, game.Health(0));
+            Assert.AreEqual(pause, Array.Exists(game.Slots(0), slot => (slot.Flags & PlaybackFlags.Paused) != 0));
+            if (disable)
+            {
+                Assert.AreEqual(0, game.Entities.GetBuffer<DamageEntry>(row, true).Length);
+                game.Entities.SetComponentEnabled<DamageEnabled>(row, true);
+            }
+            game.VitalsHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(health, game.Health(0));
 
             game.Start(0, KindWorld.Stomp, 2);
             game.Step();
-            Assert.AreEqual(968, game.Health(0));
+            Assert.AreEqual(health - 7, game.Health(0));
+
+            if (!disable) return;
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
+            for (var i = 0; i < 64; i++)
+            {
+                game.Start(0, KindWorld.Stomp, 2);
+                game.TickHandle.Update(game.World.Unmanaged);
+                Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+                Assert.AreEqual(0, game.Entities.GetBuffer<DamageEntry>(row, true).Length);
+            }
         }
 
-        static Entity DeferStompPulse(KindWorld game)
+        static Entity FireStompPulse(KindWorld game)
         {
-            var row = game.Rows[0];
             game.Step();
             game.Step();
             game.Start(0, KindWorld.Stomp);
             game.Step();
             game.Step();
             game.TickHandle.Update(game.World.Unmanaged);
+            return game.Rows[0];
+        }
+
+        static void DeferStompPulse(KindWorld game, Entity row)
+        {
             game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Pause(0, KindWorld.Stomp));
             game.Entities.SetEnabled(row, false);
             game.TickHandle.Update(game.World.Unmanaged);
             Assert.AreEqual(1, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
-            return row;
         }
 
         [Test]

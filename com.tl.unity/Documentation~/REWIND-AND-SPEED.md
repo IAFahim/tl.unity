@@ -10,7 +10,7 @@ Tl runs the timeline backward for you. Whether *your game state* comes back depe
 
 ## 1. Pulses follow crossed ticks
 
-A clip or marker feeder runs when playback crosses its authored tick. The feeder can use the frame direction to emit a compensating pulse when going backward. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. A game pulse sent through `KindPulses` applies once.
+A clip or marker feeder runs when playback crosses its authored tick. The feeder can use the frame direction to emit a compensating pulse when going backward. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. A game pulse sent through `KindPulses` applies once. A pulse whose kind is disabled at delivery is dropped. Re-enabling the kind does not replay it.
 
 The Inventory demo uses signed pulses. It plays 450 steps, rewinds 450 steps and returns the bag to empty.
 
@@ -45,14 +45,14 @@ The Motion pack sets a position, scale, yaw or colour from the clip. Rewind play
 Speed is stored in sixteenths: 16 is 1x, 32 is 2x, 8 is half. A step crosses `(phase + n) / 16` ticks (1.5x crosses 1, 2, 1, 2).
 
 - **Exact at every speed:** kinds and pulses. A playback at any speed applies what 1x applies over the same ticks, forward and backward, across a handover, a loop and a foreign feeder (tests at 0.5x, 1.5x, 2x, 2.5x, 3x, 4x, and `tl run`, Unity and the IL2CPP and CoreCLR players give the same hashes for sped-up scenes).
-- **One limit in Unity:** `ITlTrack` event methods (`OnClipStart`, `OnClipEnd`, `ExecuteActive` with `Events<T>`) run once per step at the last tick. Above 1x a boundary crossed earlier in the same step raises no event. Use `[Pulse]` when the boundary must be seen at every speed.
+- **Crossed boundaries in Unity:** `ITlTrack` event methods report the boundaries crossed within a step. A 2x step crossing ticks 7 and 8 reports starts at both ticks when both are authored.
 
 ## Quick check before you ship a kind
 
 | Your change | Comes back on rewind? |
 |---|---|
 | Clip or marker pulse | A backward crossing applies the value the feeder returns |
-| Game pulse | Applies once when sent |
+| Game pulse | Applies once on delivery |
 | Per-tick sum signed with `frame.Direction` | yes, one tick short |
 | Per-tick sum without `frame.Direction` | no, it keeps adding |
 | Your own per-frame integration | close, not exact |

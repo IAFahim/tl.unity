@@ -68,6 +68,7 @@ namespace Tl.Unity
         public uint Generation;
         [ReadOnly] public EntityStorageInfoLookup Storage;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
+        [ReadOnly] internal KindEnableHandles EnableHandles;
 
         public void Execute()
         {
@@ -115,6 +116,7 @@ namespace Tl.Unity
             {
                 var entryHandle = KindHandleSet.Entry(handleSet, kind);
                 var activeHandle = KindHandleSet.Active(handleSet, kind);
+                ref var enabled = ref KindEnableHandles.At(ref EnableHandles, kind);
                 var starts = pv->Start;
                 var vbytes = pv->Stride;
                 var stride = Index.EntryStride[kind];
@@ -132,6 +134,7 @@ namespace Tl.Unity
                         if (!Storage.Exists(e)) continue;
                         var info = Storage[e];
                         if (!info.Chunk.Has(ref *entryHandle) || !info.Chunk.Has(ref *activeHandle)) continue;
+                        if (!info.Chunk.Has(ref enabled) || !info.Chunk.IsComponentEnabled(ref enabled, info.IndexInChunk)) continue;
                         ref var hit = ref items[i];
                         var c = hit.Cell;
                         if (starts == null || (uint)c >= (uint)pv->Cells || hit.Timeline == 0 || hit.Timeline > Index.TimelineCount) continue;

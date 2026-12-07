@@ -292,7 +292,7 @@ namespace Tl.Unity
             var sweep = (now & 63) == 0 || orderVer != _requestOrderVersion;
             _requestOrderVersion = orderVer;
             dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
-                Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation }.Schedule(dependency);
+                Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation, EnableHandles = _enableHandles }.Schedule(dependency);
             var tick = new KindTickJob
             {
                 Index = index,
