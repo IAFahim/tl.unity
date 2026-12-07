@@ -467,9 +467,15 @@ namespace KindGame
         {
             var row = _game.Rows[0];
             var requests = _game.Entities.GetBuffer<TimelineRequest>(row);
-            requests.Add(TimelineRequest.Start(0, KindWorld.Run, instanceKey: 42));
+            requests.Add(TimelineRequest.Start(0, KindWorld.RunLegacy, instanceKey: 42));
             requests.Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 7));
             _game.Step();
+            Assert.IsTrue(Plays(0, KindWorld.RunLegacy));
+            Assert.IsTrue(Plays(0, KindWorld.Jump));
+            var before = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
+            Assert.AreEqual(2, before.Length);
+            CollectionAssert.AreEquivalent(new[] { 42u, 7u }, new[] { before[0].InstanceKey, before[1].InstanceKey });
+
             Swap(KindWorld.Jump);
 
             var side = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
@@ -477,7 +483,8 @@ namespace KindGame
             Assert.AreEqual(42u, side[0].InstanceKey);
             _game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
             Steps(2);
-            Assert.IsFalse(Plays(0, KindWorld.Run));
+            Assert.IsFalse(Plays(0, KindWorld.RunLegacy));
+            Assert.IsTrue(Plays(0, KindWorld.Jump));
         }
 
         [Test]
