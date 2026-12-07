@@ -435,6 +435,43 @@ namespace KindPure
         }
 
         [Test]
+        public unsafe void RecreatingTheTickSystemKeepsDenseTicksAcrossANextReturn()
+        {
+            using var uninterrupted = new PureWorld(1, _first, true);
+            using var recreated = new PureWorld(1, _first, true);
+            foreach (var world in new[] { uninterrupted, recreated })
+            {
+                world.Start(0, PureControls.Arc, 17);
+                for (var step = 0; step < 8; step++) world.Step(true);
+                Assert.AreEqual(1, world.DenseRows());
+                Assert.AreEqual(8, TimelineTicks.Dense(world.Entities).Clock);
+                var slot = default(global::Tl.Playback);
+                Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Rows[0], &slot, 1));
+                Assert.AreEqual(PureControls.Walk, slot.Timeline);
+                Assert.AreEqual(4, slot.Tick);
+                Assert.AreEqual(PureControls.Arc, world.Entities.GetBuffer<PlaybackSideState>(world.Rows[0], true)[0].History.Predecessor);
+            }
+
+            recreated.RecreateTickSystem();
+            var dense = TimelineTicks.Dense(recreated.Entities);
+            Assert.AreEqual(8, dense.Clock);
+            Assert.AreEqual(8u, dense.Sequence);
+            Assert.AreEqual("", FirstDifference(recreated, uninterrupted, 0));
+            var expectedTicks = new[] { 5, 4, 3, 2, 1, 0, 19, 18 };
+            var actual = default(global::Tl.Playback);
+            for (var step = 0; step < expectedTicks.Length; step++)
+            {
+                uninterrupted.Step(step == 0);
+                recreated.Step(step == 0);
+                Assert.AreEqual("", FirstDifference(recreated, uninterrupted, step + 1));
+                Assert.AreEqual(uninterrupted.Hash(), recreated.Hash());
+                Assert.AreEqual(1, TimelineTicks.Read(recreated.Entities, recreated.Rows[0], &actual, 1));
+                Assert.AreEqual(step < 6 ? PureControls.Walk : PureControls.Arc, actual.Timeline);
+                Assert.AreEqual(expectedTicks[step], actual.Tick);
+            }
+        }
+
+        [Test]
         public unsafe void DenseRewindAppliesTheAuthoredPulseOnArrivalAtTickZero()
         {
             using var dense = new PureWorld(1, PureControls.TickZeroLibrary(), true);

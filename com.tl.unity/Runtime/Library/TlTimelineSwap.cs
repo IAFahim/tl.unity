@@ -33,7 +33,7 @@ namespace Tl.Unity
         internal static void Run(EntityManager manager, KindIndex index, IReadOnlyList<ushort> swapped)
         {
             using var targets = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>()
-                .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
+                .WithOptions(EntityQueryOptions.IncludePrefab | EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
             if (targets.IsEmptyIgnoreFilter) return;
             using var ids = new NativeArray<ushort>(swapped?.Count ?? 1, Allocator.TempJob);
             var values = (ushort*)ids.GetUnsafePtr();

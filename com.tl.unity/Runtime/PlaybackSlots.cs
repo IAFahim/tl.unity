@@ -110,11 +110,28 @@ namespace Tl.Unity
             Write(index, entry);
         }
 
-        public void SetHistory(int slot, ref global::Tl.Playback playback, in global::Tl.MotionHistory history)
+        public unsafe global::Tl.MotionHistory HistoryOf(int slot, uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row)
+        {
+            var entry = Read(slot);
+            if (entry.History.Empty || entry.History.Generation != generation) return default;
+            var owner = generation == 0 ? Entity.Null : chunk.GetEntityDataPtrRO(entities)[row];
+            return entry.BelongsTo(owner) ? entry.History : default;
+        }
+
+        public unsafe void SetOwnedHistory(int slot, ref global::Tl.Playback playback, global::Tl.MotionHistory history,
+            uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row)
+        {
+            history.Generation = generation;
+            var owner = history.Empty || generation == 0 ? Entity.Null : chunk.GetEntityDataPtrRO(entities)[row];
+            SetHistory(slot, ref playback, in history, owner);
+        }
+
+        public void SetHistory(int slot, ref global::Tl.Playback playback, in global::Tl.MotionHistory history, Entity owner = default)
         {
             var index = Find(slot);
             var entry = index < 0 ? new PlaybackSideState { Slot = (byte)slot } : Buffer[index];
             entry.History = history;
+            entry.Stamp(owner);
             Write(index, entry);
             if (history.Empty && entry.InstanceKey == 0) playback.Flags &= ~global::Tl.PlaybackFlags.HasSideState;
             else playback.Flags |= global::Tl.PlaybackFlags.HasSideState;

@@ -261,7 +261,7 @@ namespace KindPure
     {
         public readonly World World;
         public readonly EntityManager Entities;
-        public readonly SystemHandle TickHandle;
+        public SystemHandle TickHandle { get; private set; }
         public readonly SystemHandle MovementHandle;
         public readonly SystemHandle VitalsHandle;
         public readonly SystemHandle RequestHandle;
@@ -440,6 +440,13 @@ namespace KindPure
             }
             TickHandle.Update(World.Unmanaged);
             if (runKinds) Kinds(vitals);
+        }
+
+        public void RecreateTickSystem()
+        {
+            Entities.CompleteAllTrackedJobs();
+            World.DestroySystem(TickHandle);
+            TickHandle = World.CreateSystem<TimelineKindTickSystem>();
         }
 
         public int DenseRowsWiderThan(int slots)

@@ -324,6 +324,7 @@ namespace Tl.Unity
                 Provenance = chunk.GetBufferAccessor(ref ProvenanceHandle),
                 StepDir = StepDir,
                 Generation = Generation,
+                EntityHandle = EntityHandle,
             };
             ctx.Bind(in chunk);
             if (cache != null)
@@ -859,8 +860,7 @@ namespace Tl.Unity
 
         public global::Tl.MotionHistory HistoryOf(int row, int slot)
         {
-            var history = Side(row).Read(slot).History;
-            if (history.Generation != Generation) return default;
+            var history = Side(row).HistoryOf(slot, Generation, in Chunk, EntityHandle, row);
             var id = history.Predecessor;
             if (id == 0) return history;
             EnsureReach();
@@ -869,8 +869,7 @@ namespace Tl.Unity
         public void SetHistory(int row, int slot, global::Tl.MotionHistory history)
         {
             var cells = (global::Tl.Playback*)Playbacks[row].GetUnsafePtr();
-            history.Generation = Generation;
-            Side(row).SetHistory(slot, ref cells[slot], history);
+            Side(row).SetOwnedHistory(slot, ref cells[slot], history, Generation, in Chunk, EntityHandle, row);
         }
         public void ClearSlot(int row, int slot) => Side(row).Clear(slot);
 
@@ -1200,6 +1199,8 @@ namespace Tl.Unity
             }
             if (Copies[row].Copies != samples) Copies[row].Copies = samples;
         }
+
+        internal EntityTypeHandle EntityHandle;
     }
 
     internal unsafe struct UnityPulseSink : global::Tl.IKindPulseSink

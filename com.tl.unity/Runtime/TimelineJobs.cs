@@ -14,6 +14,7 @@ namespace Tl.Unity
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public bool Backward;
         public uint Generation;
+        [NativeDisableContainerSafetyRestriction] public EntityTypeHandle EntityHandle;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
         {
@@ -29,7 +30,7 @@ namespace Tl.Unity
                 for (var i = 0; i < length; i++)
                 {
                     if (cells[i].Timeline == 0) continue;
-                    var result = cells[i].Rate == 0 && global::Tl.PlaybackRules.TryAdvance(ref cells[i], View.Timelines, View.TimelineCount, !Backward) ? global::Tl.AdvanceResult.Kept : AdvanceBoundary(ref cells[i], i, ref side);
+                    var result = cells[i].Rate == 0 && global::Tl.PlaybackRules.TryAdvance(ref cells[i], View.Timelines, View.TimelineCount, !Backward) ? global::Tl.AdvanceResult.Kept : AdvanceBoundary(ref cells[i], i, ref side, in chunk, row);
                     if (result == global::Tl.AdvanceResult.Kept) continue;
                     if ((cells[i].Flags & global::Tl.PlaybackFlags.HasSideState) != 0) side.Clear(i);
                     cells[i] = default;
@@ -44,15 +45,13 @@ namespace Tl.Unity
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        global::Tl.AdvanceResult AdvanceBoundary(ref global::Tl.Playback slot, int index, ref PlaybackSideRows side)
+        global::Tl.AdvanceResult AdvanceBoundary(ref global::Tl.Playback slot, int index, ref PlaybackSideRows side, in ArchetypeChunk chunk, int row)
         {
             if ((slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && (View.NoNext || (uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
                 return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
-            var history = side.Read(index).History;
-            if (history.Generation != Generation) history = default;
+            var history = side.HistoryOf(index, Generation, in chunk, EntityHandle, row);
             var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);
-            history.Generation = Generation;
-            if (result == global::Tl.AdvanceResult.Kept) side.SetHistory(index, ref slot, history);
+            if (result == global::Tl.AdvanceResult.Kept) side.SetOwnedHistory(index, ref slot, history, Generation, in chunk, EntityHandle, row);
             return result;
         }
     }
@@ -79,6 +78,7 @@ namespace Tl.Unity
                 View = view,
                 PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
                 SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
+                EntityHandle = state.GetEntityTypeHandle(),
                 Backward = !forward,
                 Generation = generation,
             };

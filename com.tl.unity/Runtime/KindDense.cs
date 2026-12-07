@@ -134,6 +134,30 @@ namespace Tl.Unity
         }
     }
 
+    [DisableAutoCreation]
+    [global::Unity.Burst.BurstCompile]
+    internal unsafe partial struct TimelineDenseStateSystem : ISystem
+    {
+        internal DenseSpace* Space;
+        internal ulong Index;
+        internal uint Generation;
+        internal bool Stale;
+
+        [global::Unity.Burst.BurstCompile]
+        public void OnCreate(ref SystemState state)
+        {
+            state.EntityManager.AddComponentData(state.SystemHandle, new TimelineDense());
+        }
+
+        [global::Unity.Burst.BurstCompile]
+        public void OnDestroy(ref SystemState state)
+        {
+            if (Space == null) return;
+            state.EntityManager.CompleteAllTrackedJobs();
+            DenseSpace.Release(Space);
+        }
+    }
+
     public unsafe struct KindDense
     {
         public const int MaxSlots = 256;
