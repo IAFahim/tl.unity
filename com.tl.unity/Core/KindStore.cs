@@ -152,6 +152,7 @@ public sealed unsafe partial class KindStore : IDisposable
         _reach = reach;
         Build();
         players.AttachKinds(this);
+        world.BindPlaybacks(players);
     }
 
     public int KindCount => _kindCount;

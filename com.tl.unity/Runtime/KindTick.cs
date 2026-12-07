@@ -219,12 +219,9 @@ namespace Tl.Unity
         public NativeQueue<Entity>.ParallelWriter Resets;
         public bool TrackResets;
 
-        [BurstDiscard]
-        static void CountManagedRun(int* counters) => System.Threading.Interlocked.Increment(ref counters[KindCounter.ManagedRuns]);
-
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
-            CountManagedRun(Counters);
+            global::Tl.KindRules.CountManagedRun(ref Counters[KindCounter.ManagedRuns]);
             var count = chunk.Count;
             var playbackChanged = Space != null && chunk.DidChange(ref PlaybackHandle, LastSystemVersion);
             var cache = Index.WorkerCache != null && (uint)ThreadIndex < (uint)Index.ThreadCount ? Index.WorkerCache + ThreadIndex : null;

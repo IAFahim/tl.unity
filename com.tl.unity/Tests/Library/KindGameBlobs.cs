@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
 using Tl.Gen.Tlb;
 using Tl.Unity.Bake.Tests;
 using Unity.Entities;
@@ -16,7 +18,8 @@ namespace Tl.Unity.Library.Tests
         public readonly uint TickRate;
         public readonly LibrarySettings Settings;
 
-        public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4, int vaultStamina = 0)
+        public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4, int vaultStamina = 0,
+            uint staminaAt = 0, bool shiftCatalog = false, float waltzSpeed = 7f)
         {
             var fixture = KindGameFixture.Load();
             Names = fixture.Names;
@@ -24,7 +27,10 @@ namespace Tl.Unity.Library.Tests
             GameTlib = File.ReadAllBytes(Path.Combine(KindGameFixture.Folder, "game.tlib"));
             Settings = fixture.Settings;
             Settings.ChannelCount = fixture.Channels.Count;
-            var catalog = LibraryBake.Kinds(new[] { KindGameFixture.Game }, Settings.Kinds);
+            var assemblies = shiftCatalog
+                ? new[] { KindGameFixture.Game, EarlierKind() }
+                : new[] { KindGameFixture.Game };
+            var catalog = LibraryBake.Kinds(assemblies, Settings.Kinds);
             for (var i = 0; i < Names.Count; i++)
                 Assets.Add(AssetOf(Names[i]));
             for (var i = 0; i < Names.Count; i++)
@@ -37,16 +43,30 @@ namespace Tl.Unity.Library.Tests
                     if (vaultStamina != 0)
                     {
                         var track = new TypedTrack { Type = typeof(KindGame.StatTrack) };
-                        track.Clips.Add(new TypedClip { Type = typeof(KindGame.StatClip), Start = 0, End = 1, Data = BitConverter.GetBytes(vaultStamina) });
+                        track.Clips.Add(new TypedClip { Type = typeof(KindGame.StatClip), Start = staminaAt, End = staminaAt + 1, Data = BitConverter.GetBytes(vaultStamina) });
                         timeline.Tracks.Add(track);
                     }
                 }
+                if (Names[i] == "waltz" && waltzSpeed != 7f)
+                    BitConverter.GetBytes(waltzSpeed).CopyTo(timeline.Tracks[0].Clips[0].Data, 0);
                 var next = timeline.Next == null ? Array.Empty<string>() : new[] { timeline.Next };
                 var manifest = LibraryBake.Manifest(next, fixture.Channels, TickRate);
                 var tlb = LibraryBake.BakeTyped(timeline, manifest);
                 var nextAssets = timeline.Next == null ? Array.Empty<Hash128>() : new[] { AssetOf(timeline.Next) };
                 Blobs.Add(TlTimelineBlobs.Create(Assets[i], TickRate, Names[i], tlb, LibraryBake.KindPayload(Names[i], tlb, catalog), nextAssets));
             }
+        }
+
+        static Assembly EarlierKind()
+        {
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("EarlierKind"), AssemblyBuilderAccess.Run);
+            var kind = assembly.DefineDynamicModule("Kinds").DefineType("Aardvark", TypeAttributes.Public | TypeAttributes.Sealed, typeof(ValueType));
+            var attribute = typeof(TimelineKindAttribute);
+            kind.SetCustomAttribute(new CustomAttributeBuilder(attribute.GetConstructor(Type.EmptyTypes), Array.Empty<object>(),
+                new[] { attribute.GetProperty(nameof(TimelineKindAttribute.Mode)) }, new object[] { KindMode.Each }));
+            kind.DefineMethod("Apply", MethodAttributes.Public | MethodAttributes.Static, typeof(void), new[] { typeof(int) }).GetILGenerator().Emit(OpCodes.Ret);
+            kind.CreateType();
+            return assembly;
         }
 
         public static Hash128 AssetOf(string name)

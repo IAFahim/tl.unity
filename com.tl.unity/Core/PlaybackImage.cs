@@ -96,14 +96,26 @@ public struct MotionHistory
 
     internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick, Mask = _mask });
 
-    internal unsafe bool Return(ref Playback slot, LibraryTimeline* timelines, int count)
+    internal bool Return(ref Playback slot)
     {
-        var index = _first.Timeline - 1;
-        if (_count == 0 || (uint)index >= (uint)count || timelines[index].Duration == 0) return false;
+        if (_first.Timeline == 0) return false;
         slot.Timeline = _first.Timeline;
-        slot.Tick = (ushort)Math.Min(_first.Tick, timelines[index].Duration - 1);
+        slot.Tick = _first.Tick;
         Pop();
         return true;
+    }
+
+    internal unsafe void Rebind(ReadOnlySpan<ulong> changes, ulong epoch)
+    {
+        fixed (Record* records = &_first)
+            for (var i = 0; i < _count; i++)
+            {
+                var timeline = records[i].Timeline;
+                if (timeline == 0 || timeline <= changes.Length && changes[timeline - 1] <= epoch) continue;
+                while (_count > i) records[--_count] = default;
+                _truncated = 0;
+                break;
+            }
     }
 
     internal void Wrap(bool forward, ulong count = 1)

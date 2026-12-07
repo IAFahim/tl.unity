@@ -82,6 +82,23 @@ public unsafe struct KindSectionView
 
     public bool IsEmpty => Base == null;
 
+    internal bool SameCatalog(KindSectionView other)
+    {
+        var feederBytes = FeederCount * sizeof(LibraryFeeder);
+        if (KindCount != other.KindCount || FeederCount != other.FeederCount ||
+            !new ReadOnlySpan<byte>(Strings, (int)StringsLength).SequenceEqual(new(other.Strings, (int)other.StringsLength)) ||
+            !new ReadOnlySpan<byte>(Feeders, feederBytes).SequenceEqual(new(other.Feeders, feederBytes)))
+            return false;
+        for (var k = 0; k < KindCount; k++)
+        {
+            var a = Kinds[k];
+            var b = other.Kinds[k];
+            a.Capacity = b.Capacity = a.GroupCapacity = b.GroupCapacity = 0;
+            if (!new ReadOnlySpan<byte>(&a, sizeof(LibraryKind)).SequenceEqual(new(&b, sizeof(LibraryKind)))) return false;
+        }
+        return true;
+    }
+
     public string NameOf(int kind) => Text(Kinds[kind].NameOffset, Kinds[kind].NameLength);
 
     public string GroupOf(int kind) => Text(Kinds[kind].GroupNameOffset, Kinds[kind].GroupNameLength);
@@ -109,13 +126,11 @@ public unsafe struct KindSectionView
 
 internal static unsafe class KindSectionReader
 {
-    internal const uint Magic = LibraryLayout.SectionMagic;
-
     internal static KindSectionView Create(byte* section, uint length, int timelineCount, LibraryTimeline* timelines)
     {
         if (length < 64) throw Fail("truncated");
         var u = (uint*)section;
-        if (u[0] != Magic) throw Fail("magic invalid");
+        if (u[0] != LibraryLayout.SectionMagic) throw Fail("magic invalid");
         if (u[1] != 1u) throw Fail("version unknown");
         var kinds = u[2];
         var feeders = u[3];
@@ -126,7 +141,7 @@ internal static unsafe class KindSectionReader
         var dataAt = timelineAt + 48u * (uint)timelineCount;
         if (u[5] != 64u || u[6] != feederAt || u[7] != timelineAt) throw Fail("table offsets invalid");
         if (feederAt < 64u || dataAt < timelineAt || dataAt > length || u[8] < dataAt || (ulong)u[8] + u[9] > length) throw Fail("tables out of bounds");
-        var view = CreateView(section, length, timelineCount, timelines);
+        var view = CreateView(section, length, timelineCount);
         for (var k = 0; k < view.KindCount; k++)
         {
             var kind = view.Kinds[k];
@@ -143,7 +158,7 @@ internal static unsafe class KindSectionReader
         for (var i = 0; i < timelineCount; i++) CheckTimeline(view, view.Timelines + i, timelines[i].Duration, i);
         return view;
     }
-    internal static KindSectionView CreateView(byte* section, uint length, int timelineCount, LibraryTimeline* timelines)
+    internal static KindSectionView CreateView(byte* section, uint length, int timelineCount)
     {
         var u = (uint*)section;
         var kinds = u[2];

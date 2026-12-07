@@ -66,6 +66,9 @@ namespace Tl.Unity
         public IEnumerable<KeyValuePair<Hash128, ushort>> Ids => _ids;
 
         public List<ushort> Swapped { get; } = new List<ushort>();
+        internal ulong[] Changes { get; private set; } = Array.Empty<ulong>();
+
+        internal ulong[] ChangesTo(byte[] bytes) => _world.Changes(bytes);
 
         public static TlLibrary FromBytes(byte[] library)
         {
@@ -314,6 +317,7 @@ namespace Tl.Unity
             }
             if (_world != null)
             {
+                Changes = ChangesTo(bytes);
                 _kinds.Dispose();
                 _world.Dispose();
             }

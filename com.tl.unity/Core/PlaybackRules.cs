@@ -378,7 +378,7 @@ public static unsafe class PlaybackRules
         {
             if (slot.Tick == 0)
             {
-                if (history != null && history->Return(ref slot, timelines, timelineCount))
+                if (history != null && history->Return(ref slot))
                 {
                     slot.Flags = flags & ~(Began | StartPending | Ended);
                     return Returned;

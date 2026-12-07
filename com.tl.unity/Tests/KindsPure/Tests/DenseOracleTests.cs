@@ -462,8 +462,10 @@ namespace KindPure
                 world.Start(0, PureControls.Loop, 5);
                 world.Step(true);
                 world.Step(true);
-                Assert.AreEqual(0, world.DenseRows());
+                Assert.AreEqual(1, world.DenseRows());
             }
+
+            int Stamina(PureWorld world) => world.Entities.GetComponentData<Movement_StaminaData>(world.Rows[0]).Value.Value;
 
             AppendStatPulse(pending, 17);
             pending.Step(true);
@@ -471,6 +473,7 @@ namespace KindPure
 
             Assert.AreEqual(0, pending.DenseRows());
             Assert.AreEqual(1, empty.DenseRows());
+            Assert.AreEqual(Stamina(empty) + 17, Stamina(pending));
         }
 
         unsafe void AppendStatPulse(PureWorld world, int value)

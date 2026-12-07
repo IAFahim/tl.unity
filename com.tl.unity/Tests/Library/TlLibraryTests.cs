@@ -123,31 +123,96 @@ namespace Tl.Unity.Library.Tests
             }
         }
 
-        [Test]
-        public unsafe void RewindClampsTheReturnPointAndRetainsItsTickZeroInverse()
+        [TestCase(3, 2u, 3, 0u, false, false, 3)]
+        [TestCase(0, 4u, 5, 1u, false, false, 0)]
+        [TestCase(3, 4u, 3, 0u, true, false, 3)]
+        [TestCase(3, 4u, 5, 0u, false, false, 3)]
+        [TestCase(3, 4u, 3, 0u, false, true, 0)]
+        public unsafe void SwapKeepsNextHistoryOnlyForAnUnchangedPredecessorAndCatalog(
+            int pulse, uint duration, int replacementPulse, uint pulseAt, bool shiftCatalog, bool changeTarget, int rewoundStamina)
         {
-            using var blobs = new KindGameBlobs(vaultStamina: 3);
-            using var shorter = new KindGameBlobs(vaultDuration: 2, vaultStamina: 3);
+            using var blobs = new KindGameBlobs(vaultStamina: pulse);
+            using var nextBlobs = new KindGameBlobs(vaultDuration: duration, vaultStamina: replacementPulse,
+                staminaAt: pulseAt, shiftCatalog: shiftCatalog, waltzSpeed: changeTarget ? 8f : 7f);
+            using var replacement = new TlLibrary(nextBlobs.Settings);
             using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            var row = game.Rows[0];
+            if (pulse == 0)
+                foreach (var type in StatChangeKind.Types) game.Entities.RemoveComponent(row, type);
             game.Start(0, KindWorld.Vault);
             for (var i = 0; i < 5; i++) game.Step();
             Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
             Assert.AreEqual(0, game.Slots(0)[0].Tick);
-            Assert.AreEqual(3, game.Stamina(0));
+            Assert.AreEqual(pulse, game.Stamina(0));
+            Assert.IsFalse(game.Entities.GetBuffer<PlaybackSideState>(row, true)[0].History.Empty);
 
-            var holder = game.Entities.CreateEntity(typeof(TlTimelineSet), typeof(TlUnregistered));
-            game.Entities.GetBuffer<TlTimelineSet>(holder).Add(new TlTimelineSet { Blob = shorter.Blobs[shorter.Names.IndexOf("vault")] });
-            game.World.GetExistingSystem<TlTimelineRegisterSystem>().Update(game.World.Unmanaged);
             using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            Assert.AreEqual(2u, published.GetSingleton<TimelineLibrary>().View.Timelines[KindWorld.Vault - 1].Duration);
+            var ordinal = published.GetSingleton<TimelineLibrary>().View.Kinds.IndexOf("KindGame.StatChange");
+            if (pulse == 0 || shiftCatalog)
+            {
+                var errors = new List<string>();
+                Assert.IsTrue(replacement.Add(nextBlobs.Blobs, errors), string.Join("\n", errors));
+                Republish(game, published, replacement, pulse == 0 ? new[] { KindWorld.Vault } : Array.Empty<ushort>());
+            }
+            else
+            {
+                var name = changeTarget ? "waltz" : "vault";
+                var holder = game.Entities.CreateEntity(typeof(TlTimelineSet), typeof(TlUnregistered));
+                game.Entities.GetBuffer<TlTimelineSet>(holder).Add(new TlTimelineSet { Blob = nextBlobs.Blobs[nextBlobs.Names.IndexOf(name)] });
+                game.World.GetExistingSystem<TlTimelineRegisterSystem>().Update(game.World.Unmanaged);
+            }
+            var view = published.GetSingleton<TimelineLibrary>().View;
+            Assert.AreEqual(duration, view.Timelines[KindWorld.Vault - 1].Duration);
+            if (shiftCatalog) Assert.AreEqual(ordinal + 1, view.Kinds.IndexOf("KindGame.StatChange"));
+            Assert.AreEqual(changeTarget, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length != 0);
 
+            if (changeTarget) game.Step(false);
             game.Step(false);
-            Assert.AreEqual(KindWorld.Vault, game.Slots(0)[0].Timeline);
-            Assert.AreEqual(1, game.Slots(0)[0].Tick);
-            Assert.AreEqual(3, game.Stamina(0));
-            game.Step(false);
-            Assert.AreEqual(0, game.Slots(0)[0].Tick);
-            Assert.AreEqual(0, game.Stamina(0));
+            if (changeTarget)
+            {
+                Assert.AreEqual(KindWorld.Vault, game.Slots(0)[0].Timeline);
+                Assert.AreEqual(3, game.Slots(0)[0].Tick);
+                Assert.AreEqual(3, game.Stamina(0));
+                for (var i = 0; i < 3; i++) game.Step(false);
+                Assert.AreEqual(0, game.Slots(0)[0].Tick);
+            }
+            else
+            {
+                for (var i = 0; i < 4; i++) game.Step(false);
+                Assert.IsFalse(Array.Exists(game.Slots(0), slot => slot.Timeline == KindWorld.Vault));
+            }
+            Assert.AreEqual(rewoundStamina, game.Stamina(0));
+        }
+
+        static unsafe void Republish(KindWorld game, EntityQuery published, TlLibrary next, ushort[] swapped)
+        {
+            game.Entities.CompleteAllTrackedJobs();
+            var previous = game.Entities.GetComponentData<TlLibraryHandle>(published.GetSingletonEntity()).Library;
+            var changes = previous.ChangesTo(next.Bytes);
+            var component = next.Component;
+            component.Generation = published.GetSingleton<TimelineLibrary>().Generation + 1;
+            published.SetSingleton(component);
+            var index = component.Kinds;
+            ref var state = ref game.World.Unmanaged.ResolveSystemStateRef(game.TickHandle);
+            var handles = default(KindHandleSet);
+            for (var k = 0; k < index.KindCount; k++)
+                if ((index.Bound & (1ul << k)) != 0)
+                    KindHandleSet.Put(ref handles, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+            using var ids = new NativeArray<ushort>(swapped, Allocator.TempJob);
+            using var targets = game.Entities.CreateEntityQuery(ComponentType.ReadWrite<Playback>());
+            fixed (ulong* changed = changes)
+                new TlTimelineSwapJob
+                {
+                    Index = index,
+                    Handles = handles,
+                    PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
+                    SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
+                    PlayingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false),
+                    ClockHandle = state.GetComponentTypeHandle<TimelineClock>(true),
+                    Swapped = ids,
+                    Changes = changed,
+                    ChangeCount = changes.Length,
+                }.Run(targets);
         }
 
         [Test]

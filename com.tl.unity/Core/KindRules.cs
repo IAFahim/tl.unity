@@ -137,6 +137,9 @@ internal unsafe struct BufferPulseSink : IKindPulseSink
 
 public static unsafe class KindRules
 {
+    [Unity.Burst.BurstDiscard]
+    internal static void CountManagedRun(ref int count) => Interlocked.Increment(ref count);
+
     public static bool Rebind<TRows>(in KindTables t, ref TRows rows, int row, ref Playback s, int slot) where TRows : struct, IKindRows
     {
         if (s.Timeline == 0) return false;

@@ -228,12 +228,18 @@ public sealed partial class TimelineWorld
         if (players.LibraryEpoch == PlaybackEpoch) return;
         players.Thaw();
         if (players.LibraryEpoch != 0 || _generation != 0) RebindPlaybacks(players, null);
+        else BindPlaybacks(players);
+    }
+
+    internal void BindPlaybacks(PlaybackTable players)
+    {
         players.Library = this;
         players.LibraryEpoch = PlaybackEpoch;
     }
 
     internal unsafe void RebindPlaybacks(PlaybackTable players, KindStore? kinds)
     {
+        ReadOnlySpan<ulong> changes = players.Library == this ? _changes : default;
         for (var pass = 0; pass < 2; pass++)
             for (var entity = 0; entity < players.EntityCapacity; entity++)
             {
@@ -257,7 +263,9 @@ public sealed partial class TimelineWorld
                         if (side)
                         {
                             players.SetKey(entity, slot, 0);
-                            if (players.HistoryOf(entity, slot).Empty) playback.Flags &= ~HasSideState;
+                            var history = players.HistoryOf(entity, slot);
+                            history.Rebind(changes, players.LibraryEpoch);
+                            players.SetHistory(entity, slot, history);
                         }
                         if (kinds != null) players.SetPlaying(entity, true);
                     }
@@ -271,6 +279,7 @@ public sealed partial class TimelineWorld
                     }
                 }
             }
+        BindPlaybacks(players);
     }
 
     unsafe void ApplyRecord(PlaybackTable players, in RequestRecord record, bool forward)

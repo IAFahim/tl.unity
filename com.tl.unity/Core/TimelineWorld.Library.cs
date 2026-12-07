@@ -7,784 +7,804 @@ using System.Threading;
 
 using static Tl.LibraryError;
 
-namespace Tl
+namespace Tl;
+
+internal enum LibraryError : byte
 {
-    internal enum LibraryError : byte
+    None = 0,
+    Truncated = 1,
+    BadMagic = 2,
+    BadVersion = 3,
+    SizeMismatch = 4,
+    BadOffsets = 5,
+    SectionsOutOfBounds = 6,
+    TooManyTimelines = 7,
+    KindSectionOutOfBounds = 8,
+    DigestFailure = 9,
+    DigestMismatch = 10,
+    ManifestIdNotDense = 11,
+    ManifestNameOutOfBounds = 12,
+    ManifestNameNotUtf8 = 13,
+    ManifestNameOrder = 14,
+    ManifestBlobOutOfBounds = 15,
+    ManifestChannelOutOfRange = 16,
+    TimelineInvalid = 17,
+    ChannelMismatch = 18,
+    UnknownNext = 19,
+    KindSection = 20,
+    Text = 21,
+    ParamSection = 22,
+}
+
+public sealed unsafe partial class TimelineWorld : IDisposable
+{
+    internal LibraryView _view;
+    internal bool _ownsView;
+    byte* _base;
+    int _byteCount;
+    readonly List<nint> _arenas = new();
+    internal static long NativeBlockCount;
+    static long _playbackEpoch;
+    internal ulong PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
+    ulong[] _changes = [];
+    uint _manifestOff;
+    int _manifestCount;
+    uint _paramOff;
+    ulong* _chained;
+    int _chainedCount;
+
+    static uint U32(ReadOnlySpan<byte> s, int o = 0) => LibraryLayout.U32(s, o);
+    static uint U32(byte* p, int o = 0) => LibraryLayout.U32(new ReadOnlySpan<byte>(p + o, 4));
+    static ushort U16(ReadOnlySpan<byte> s, int o) => BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(o));
+
+    public ushort Find(string name)
     {
-        None = 0,
-        Truncated = 1,
-        BadMagic = 2,
-        BadVersion = 3,
-        SizeMismatch = 4,
-        BadOffsets = 5,
-        SectionsOutOfBounds = 6,
-        TooManyTimelines = 7,
-        KindSectionOutOfBounds = 8,
-        DigestFailure = 9,
-        DigestMismatch = 10,
-        ManifestIdNotDense = 11,
-        ManifestNameOutOfBounds = 12,
-        ManifestNameNotUtf8 = 13,
-        ManifestNameOrder = 14,
-        ManifestBlobOutOfBounds = 15,
-        ManifestChannelOutOfRange = 16,
-        TimelineInvalid = 17,
-        ChannelMismatch = 18,
-        UnknownNext = 19,
-        KindSection = 20,
-        Text = 21,
-        ParamSection = 22,
+        var lo = 0;
+        var hi = _manifestCount - 1;
+        while (name != null && lo <= hi)
+        {
+            var mid = (lo + hi) >> 1;
+            var at = _base + _manifestOff + mid * 32;
+            var found = Encoding.UTF8.GetString(_base + U32(at, 8), (int)U32(at, 12));
+            var order = string.CompareOrdinal(found, name);
+            if (order == 0) return (ushort)(mid + 1);
+            if (order < 0) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return 0;
     }
 
-    public sealed unsafe partial class TimelineWorld : IDisposable
+    struct MarkerTable
     {
-        internal LibraryView _view;
-        internal bool _ownsView;
-        byte* _base;
-        int _byteCount;
-        readonly List<nint> _arenas = new();
-        internal static long NativeBlockCount;
-        static long _playbackEpoch;
-        internal ulong PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
-        uint _manifestOff;
-        int _manifestCount;
-        uint _paramOff;
-        ulong* _chained;
-        int _chainedCount;
+        public void* Values;
+        public int Stride;
+        public int Count;
+    }
 
-        static uint U32(ReadOnlySpan<byte> s, int o = 0) => LibraryLayout.U32(s, o);
-        static uint U32(byte* p, int o = 0) => LibraryLayout.U32(new ReadOnlySpan<byte>(p + o, 4));
-        static ushort U16(ReadOnlySpan<byte> s, int o) => BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(o));
+    MarkerTable* _markers;
+    int _markersCapacity;
 
-        public ushort Find(string name)
+    internal void RegisterMarkers(ushort timeline, void* values, int stride, int count)
+    {
+        if (values == null) throw new ArgumentNullException(nameof(values));
+        if (stride <= 0 || count < 0) throw new ArgumentOutOfRangeException(nameof(stride));
+        if (_markers == null || timeline >= _markersCapacity)
         {
-            var lo = 0;
-            var hi = _manifestCount - 1;
-            while (name != null && lo <= hi)
+            var capacity = _markers == null ? Math.Max(64, (int)timeline + 1) : Math.Max(_markersCapacity * 2, (int)timeline + 1);
+            var next = (MarkerTable*)TrackAlloc((nuint)capacity * (nuint)sizeof(MarkerTable));
+            NativeMemory.Clear(next, (nuint)capacity * (nuint)sizeof(MarkerTable));
+            if (_markers != null)
             {
-                var mid = (lo + hi) >> 1;
-                var at = _base + _manifestOff + mid * 32;
-                var found = Encoding.UTF8.GetString(_base + U32(at, 8), (int)U32(at, 12));
-                var order = string.CompareOrdinal(found, name);
-                if (order == 0) return (ushort)(mid + 1);
-                if (order < 0) lo = mid + 1;
-                else hi = mid - 1;
+                new ReadOnlySpan<MarkerTable>(_markers, _markersCapacity).CopyTo(new Span<MarkerTable>(next, _markersCapacity));
+                TrackFree(_markers);
             }
-            return 0;
+            _markers = next;
+            _markersCapacity = capacity;
         }
+        _markers[timeline] = new MarkerTable { Values = values, Stride = stride, Count = count };
+    }
 
-        struct MarkerTable
-        {
-            public void* Values;
-            public int Stride;
-            public int Count;
-        }
+    internal bool TryResolveMarker(ushort timeline, uint marker, int size, out byte* value)
+    {
+        value = null;
+        if (_markers == null || timeline >= _markersCapacity) return false;
+        var table = _markers[timeline];
+        if ((ulong)marker >= (ulong)table.Count) return false;
+        if (size > table.Stride) return false;
+        value = (byte*)table.Values + (nuint)marker * (nuint)table.Stride;
+        return true;
+    }
 
-        MarkerTable* _markers;
-        int _markersCapacity;
+    internal void ClearMarkers()
+    {
+        if (_markers == null) return;
+        TrackFree(_markers);
+        _markers = null;
+        _markersCapacity = 0;
+    }
 
-        internal void RegisterMarkers(ushort timeline, void* values, int stride, int count)
-        {
-            if (values == null) throw new ArgumentNullException(nameof(values));
-            if (stride <= 0 || count < 0) throw new ArgumentOutOfRangeException(nameof(stride));
-            if (_markers == null || timeline >= _markersCapacity)
-            {
-                var capacity = _markers == null ? Math.Max(64, (int)timeline + 1) : Math.Max(_markersCapacity * 2, (int)timeline + 1);
-                var next = (MarkerTable*)TrackAlloc((nuint)capacity * (nuint)sizeof(MarkerTable));
-                NativeMemory.Clear(next, (nuint)capacity * (nuint)sizeof(MarkerTable));
-                if (_markers != null)
-                {
-                    new ReadOnlySpan<MarkerTable>(_markers, _markersCapacity).CopyTo(new Span<MarkerTable>(next, _markersCapacity));
-                    TrackFree(_markers);
-                }
-                _markers = next;
-                _markersCapacity = capacity;
-            }
-            _markers[timeline] = new MarkerTable { Values = values, Stride = stride, Count = count };
-        }
+    static void* TrackAlloc(nuint size)
+    {
+        var p = NativeMemory.AlignedAlloc(size, 64);
+        Interlocked.Increment(ref NativeBlockCount);
+        return p;
+    }
 
-        internal bool TryResolveMarker(ushort timeline, uint marker, int size, out byte* value)
-        {
-            value = null;
-            if (_markers == null || timeline >= _markersCapacity) return false;
-            var table = _markers[timeline];
-            if ((ulong)marker >= (ulong)table.Count) return false;
-            if (size > table.Stride) return false;
-            value = (byte*)table.Values + (nuint)marker * (nuint)table.Stride;
-            return true;
-        }
+    static void* TrackZero(nuint size)
+    {
+        var p = TrackAlloc(size);
+        NativeMemory.Clear(p, size);
+        return p;
+    }
 
-        internal void ClearMarkers()
-        {
-            if (_markers == null) return;
-            TrackFree(_markers);
-            _markers = null;
-            _markersCapacity = 0;
-        }
+    static void TrackFree(void* p)
+    {
+        if (p == null) return;
+        NativeMemory.AlignedFree(p);
+        Interlocked.Decrement(ref NativeBlockCount);
+    }
+    public TimelineWorld(ReadOnlySpan<byte> library) => LoadLibrary(library);
 
-        static void* TrackAlloc(nuint size)
-        {
-            var p = NativeMemory.AlignedAlloc(size, 64);
-            Interlocked.Increment(ref NativeBlockCount);
-            return p;
-        }
-
-        static void* TrackZero(nuint size)
-        {
-            var p = TrackAlloc(size);
-            NativeMemory.Clear(p, size);
-            return p;
-        }
-
-        static void TrackFree(void* p)
-        {
-            if (p == null) return;
-            NativeMemory.AlignedFree(p);
-            Interlocked.Decrement(ref NativeBlockCount);
-        }
-        public unsafe TimelineWorld(ReadOnlySpan<byte> library)
-        {
-            LoadLibrary(library);
-        }
-
-        public LibraryView View
-        {
-            get
-            {
-                _glideViewEscaped = true;
-                return _view;
-            }
-        }
-        public LibraryView SystemView => _view;
-
-        internal void AdoptView(LibraryView view)
+    public LibraryView View
+    {
+        get
         {
             _glideViewEscaped = true;
-            Free();
-            _view = view;
-            _view.NoNext = true;
-            for (var i = 0; i < view.TimelineCount && _view.NoNext; i++) _view.NoNext = view.Timelines[i].Next == 0;
+            return _view;
+        }
+    }
+    public LibraryView SystemView => _view;
+
+    internal void AdoptView(LibraryView view)
+    {
+        _glideViewEscaped = true;
+        Free();
+        _view = view;
+        _view.NoNext = true;
+        for (var i = 0; i < view.TimelineCount && _view.NoNext; i++) _view.NoNext = view.Timelines[i].Next == 0;
+    }
+
+    public void Reload(ReadOnlySpan<byte> library)
+    {
+        Validate(library);
+        var changes = Changes(library, (ulong)Interlocked.Increment(ref _playbackEpoch));
+        Free();
+        LoadLibrary(library, false);
+        _changes = changes;
+    }
+
+    internal ulong[] Changes(ReadOnlySpan<byte> library, ulong epoch = 1)
+    {
+        var changes = new ulong[U32(library, 8)];
+        fixed (byte* bytes = library)
+        {
+            var at = U32(library, 4) == 1 ? 0 : U32(library, 28);
+            var kinds = at == 0 ? default : KindSectionReader.CreateView(bytes + at, U32(library, 32), changes.Length);
+            var sameCatalog = _view.Kinds.SameCatalog(kinds);
+            var old = new ReadOnlySpan<byte>(_base, _byteCount);
+            for (var i = 0; i < changes.Length; i++)
+                changes[i] = sameCatalog && i < _manifestCount && Tlb(old, i).SequenceEqual(Tlb(library, i))
+                    ? i < _changes.Length ? _changes[i] : 0 : epoch;
+        }
+        return changes;
+    }
+
+    static ReadOnlySpan<byte> Tlb(ReadOnlySpan<byte> library, int index)
+    {
+        var at = (int)U32(library, 12) + index * 32;
+        return library.Slice((int)U32(library, at + 16), (int)U32(library, at + 20));
+    }
+
+    public void Dispose()
+    {
+        Free();
+        GC.SuppressFinalize(this);
+    }
+
+    ~TimelineWorld() => Free();
+
+    void Free()
+    {
+        ClearMarkers();
+        if (_ownsView)
+        {
+            if (_view.Timelines != null)
+            {
+                for (var i = 0; i < _view.TimelineCount; i++)
+                {
+                    var tl = _view.Timelines + i;
+                    if (tl->Stages != null)
+                    {
+                        for (var s = 0; s < tl->StageCount; s++)
+                            if (tl->Stages[s].Steps != null) { TrackFree(tl->Stages[s].Steps); break; }
+                        TrackFree(tl->Stages);
+                    }
+                    TrackFree(tl->Events);
+                    TrackFree(tl->EventTickBits);
+                    TrackFree(tl->Binds);
+                }
+                TrackFree(_view.Timelines);
+            }
+            TrackFree(_view.Texts);
+            TrackFree(_base);
+            foreach (var arena in _arenas) TrackFree((void*)arena);
+            _arenas.Clear();
             _ownsView = false;
         }
+        _view.Timelines = null;
+        _base = null;
+        _view.TimelineCount = 0;
+        _view.ByteCount = 0;
+        _view.Kinds = default;
+        _view.Texts = null;
+        _view.TextCount = 0;
+        _byteCount = 0;
+        _manifestCount = 0;
+        _paramOff = 0;
+        TrackFree(_chained);
+        _chained = null;
+        _chainedCount = 0;
+        _changes = [];
+        _generation++;
+        PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
+    }
 
-        public unsafe void Reload(ReadOnlySpan<byte> library)
-        {
-            Validate(library);
-            Free();
-            LoadLibrary(library);
-            _generation++;
-        }
+    internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset) => Check(library, out offset, out _);
 
-        public unsafe void Dispose()
-        {
-            Free();
-            GC.SuppressFinalize(this);
-        }
+    internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset, out string message)
+    {
+        (var e, offset, message) = CheckCore(library);
+        return e;
+    }
 
-        ~TimelineWorld() { unsafe { Free(); } }
-
-        unsafe void Free()
-        {
-            ClearMarkers();
-            if (_ownsView)
-            {
-                if (_view.Timelines != null)
-                {
-                    for (var i = 0; i < _view.TimelineCount; i++)
-                    {
-                        var tl = _view.Timelines + i;
-                        if (tl->Stages != null)
-                        {
-                            for (var s = 0; s < tl->StageCount; s++)
-                                if (tl->Stages[s].Steps != null) { TrackFree(tl->Stages[s].Steps); break; }
-                            TrackFree(tl->Stages);
-                        }
-                        TrackFree(tl->Events);
-                        TrackFree(tl->EventTickBits);
-                        TrackFree(tl->Binds);
-                    }
-                    TrackFree(_view.Timelines);
-                }
-                TrackFree(_view.Texts);
-                TrackFree(_base);
-                foreach (var arena in _arenas) TrackFree((void*)arena);
-                _arenas.Clear();
-                _ownsView = false;
-            }
-            _view.Timelines = null;
-            _base = null;
-            _view.TimelineCount = 0;
-            _view.ByteCount = 0;
-            _view.Kinds = default;
-            _view.Texts = null;
-            _view.TextCount = 0;
-            _byteCount = 0;
-            _manifestCount = 0;
-            _paramOff = 0;
-            TrackFree(_chained);
-            _chained = null;
-            _chainedCount = 0;
-            _generation++;
-            PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
-        }
-
-        internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset) => Check(library, out offset, out _);
-
-        internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset, out string message)
-        {
-            (var e, offset, message) = CheckCore(library);
-            return e;
-        }
-
-        static (LibraryError, int, string) CheckCore(ReadOnlySpan<byte> library)
-        {
-            if (library.Length < 96) return (Truncated, 0, "game.tlib truncated.");
-            if (U32(library) != LibraryLayout.LibraryMagic) return (BadMagic, 0, "game.tlib magic invalid; rebake with current tl.");
-            var version = U32(library, 4);
-            if (version - 1u > 2u) return (BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
-            var count = U32(library, 8);
-            var manifestOff = U32(library, 12);
-            var blobOff = U32(library, 16);
-            var total = U32(library, 20);
-            if (total != (uint)library.Length) return (SizeMismatch, 20, "game.tlib size mismatch.");
-            if (total < 32) return (Truncated, 20, "game.tlib truncated.");
-            if (manifestOff < 64 || manifestOff % 8 != 0 || blobOff % 8 != 0) return (BadOffsets, 12, "game.tlib offsets must be 8-aligned.");
-            if (manifestOff + count * 32u > blobOff || blobOff > total - 32u) return (SectionsOutOfBounds, 12, "game.tlib sections out of bounds.");
-            if (count > 65535) return (TooManyTimelines, 8, "game.tlib declares more than 65535 timelines.");
-            var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
-            var kindOff = kinds ? U32(library, 28) : 0u;
-            var kindLen = kinds ? U32(library, 32) : 0u;
-            if (kinds && (kindOff % 8 != 0 || kindOff < blobOff || kindLen < 64 || (ulong)kindOff + kindLen > total - 32u))
-                return (KindSectionOutOfBounds, 28, "game.tlib kind section out of bounds; rebake with current tl.");
-            var digestAt = (int)(total - 32u);
+    static (LibraryError, int, string) CheckCore(ReadOnlySpan<byte> library)
+    {
+        if (library.Length < 96) return (Truncated, 0, "game.tlib truncated.");
+        if (U32(library) != LibraryLayout.LibraryMagic) return (BadMagic, 0, "game.tlib magic invalid; rebake with current tl.");
+        var version = U32(library, 4);
+        if (version - 1u > 2u) return (BadVersion, 4, "game.tlib version invalid; rebake with current tl.");
+        var count = U32(library, 8);
+        var manifestOff = U32(library, 12);
+        var blobOff = U32(library, 16);
+        var total = U32(library, 20);
+        if (total != (uint)library.Length) return (SizeMismatch, 20, "game.tlib size mismatch.");
+        if (total < 32) return (Truncated, 20, "game.tlib truncated.");
+        if (manifestOff < 64 || manifestOff % 8 != 0 || blobOff % 8 != 0) return (BadOffsets, 12, "game.tlib offsets must be 8-aligned.");
+        if (manifestOff + count * 32u > blobOff || blobOff > total - 32u) return (SectionsOutOfBounds, 12, "game.tlib sections out of bounds.");
+        if (count > 65535) return (TooManyTimelines, 8, "game.tlib declares more than 65535 timelines.");
+        var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
+        var kindOff = kinds ? U32(library, 28) : 0u;
+        var kindLen = kinds ? U32(library, 32) : 0u;
+        if (kinds && (kindOff % 8 != 0 || kindOff < blobOff || kindLen < 64 || (ulong)kindOff + kindLen > total - 32u))
+            return (KindSectionOutOfBounds, 28, "game.tlib kind section out of bounds; rebake with current tl.");
+        var digestAt = (int)(total - 32u);
 #if NET
-            Span<byte> calc = stackalloc byte[32];
-            if (!SHA256.TryHashData(library.Slice(0, digestAt), calc, out _)) return (DigestFailure, digestAt, "game.tlib digest failure.");
-            var calcSpan = calc;
+        Span<byte> calc = stackalloc byte[32];
+        if (!SHA256.TryHashData(library.Slice(0, digestAt), calc, out _)) return (DigestFailure, digestAt, "game.tlib digest failure.");
+        var calcSpan = calc;
 #else
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            sha.AppendData(library.Slice(0, digestAt));
-            var calcSpan = sha.GetHashAndReset();
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        sha.AppendData(library.Slice(0, digestAt));
+        var calcSpan = sha.GetHashAndReset();
 #endif
-            if (!library.Slice(digestAt).SequenceEqual(calcSpan)) return (DigestMismatch, digestAt, "game.tlib digest mismatch; file is corrupt or truncated.");
-            if (count == 0) return (None, -1, "");
-            var durations = new LibraryTimeline[count];
-            Dictionary<ulong, string>? texts = null;
-            string? prev = null;
-            for (uint i = 0; i < count; i++)
-            {
-                var at = (int)(manifestOff + i * 32u);
-                var id = U32(library, at);
-                var channel = U32(library, at + 4);
-                var nameOff = U32(library, at + 8);
-                var nameLen = U32(library, at + 12);
-                var tlbOff = U32(library, at + 16);
-                var tlbLen = U32(library, at + 20);
-                if (id != i + 1) return (ManifestIdNotDense, at, $"game.tlib manifest entry {i} id {id} is not dense manifest order (expected {i + 1}).");
-                if (nameOff + nameLen > total - 32u) return (ManifestNameOutOfBounds, at, $"game.tlib manifest entry {i} name out of bounds.");
-                string name;
-                try { name = Encoding.UTF8.GetString(library.Slice((int)nameOff, (int)nameLen)); }
-                catch { return (ManifestNameNotUtf8, at, $"game.tlib manifest entry {i} name is not valid UTF-8."); }
-                if (prev != null && string.CompareOrdinal(prev, name) >= 0) return (ManifestNameOrder, at, $"game.tlib manifest names must sort ordinally (entry {i} '{name}' breaks order).");
-                prev = name;
-                if (tlbOff % 8 != 0 || tlbOff < blobOff || (ulong)tlbOff + tlbLen > total - 32u)
-                    return (ManifestBlobOutOfBounds, at, $"game.tlib manifest entry {i} '{name}' blob out of bounds.");
-                if (channel > 65535) return (ManifestChannelOutOfRange, at, $"game.tlib manifest entry {i} channel out of range.");
-                var blob = library.Slice((int)tlbOff, (int)tlbLen);
-                try { TimelineRef.Validate(blob); }
-                catch (ArgumentException ex) { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}': {ex.Message}"); }
-                catch { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}' is invalid."); }
-                durations[i].Duration = U32(blob, 12);
-                var blobVersion = U32(blob, 4);
-                var blobChannel = blobVersion == 6 ? U32(blob, 56) : 0u;
-                var blobNext = blobVersion == 6 ? U32(blob, 52) : 0u;
-                if (channel != blobChannel) return (ChannelMismatch, (int)tlbOff, $"game.tlib manifest entry '{name}' channel {channel} does not match timeline channel {blobChannel}.");
-                if (blobNext > count) return (UnknownNext, (int)tlbOff, "game.tlib timeline has unknown next id; file is corrupt or truncated.");
-                var textCount = TimelineRef.TextCount(blob, out var textAt);
-                for (var t = 0; t < textCount; t++)
-                {
-                    var row = textAt + t * TimelineRef.TextRowBytes;
-                    var key = BinaryPrimitives.ReadUInt64LittleEndian(blob.Slice(row));
-                    var utf8 = blob.Slice((int)U32(blob, row + 8), (int)U32(blob, row + 12));
-                    string text;
-                    try { text = new UTF8Encoding(false, true).GetString(utf8.ToArray()); }
-                    catch { return (LibraryError.Text, (int)tlbOff + row, $"game.tlib timeline '{name}' text is not valid UTF-8."); }
-                    if (Keying.Of(text) != key) return (LibraryError.Text, (int)tlbOff + row, $"game.tlib timeline '{name}' text '{text}' does not match its key; rebake it.");
-                    texts ??= new Dictionary<ulong, string>();
-                    if (texts.TryGetValue(key, out var known) && known != text) return (LibraryError.Text, (int)tlbOff + row, $"game.tlib texts '{known}' and '{text}' share one key; reword one of them.");
-                    texts[key] = text;
-                }
-            }
-            if (version == 3u && ParamsInvalid(library, blobOff, total, count) is { } bad) return (ParamSection, 36, bad);
-            if (kinds)
-            {
-                try
-                {
-                    fixed (byte* libPtr = library)
-                    fixed (LibraryTimeline* tlsPtr = durations)
-                        KindSectionReader.Create(libPtr + kindOff, kindLen, (int)count, tlsPtr);
-                }
-                catch (ArgumentException ex) { return (KindSection, (int)kindOff, ex.Message); }
-                catch { return (KindSection, (int)kindOff, "game.tlib kind section invalid; rebake with current tl."); }
-            }
-            return (None, -1, "");
-        }
-
-        static void Validate(ReadOnlySpan<byte> library)
+        if (!library.Slice(digestAt).SequenceEqual(calcSpan)) return (DigestMismatch, digestAt, "game.tlib digest mismatch; file is corrupt or truncated.");
+        if (count == 0) return (None, -1, "");
+        var durations = new LibraryTimeline[count];
+        Dictionary<ulong, string>? texts = null;
+        string? prev = null;
+        for (uint i = 0; i < count; i++)
         {
-            if (Check(library, out _, out var msg) != None) throw new ArgumentException(msg);
+            var at = (int)(manifestOff + i * 32u);
+            var id = U32(library, at);
+            var channel = U32(library, at + 4);
+            var nameOff = U32(library, at + 8);
+            var nameLen = U32(library, at + 12);
+            var tlbOff = U32(library, at + 16);
+            var tlbLen = U32(library, at + 20);
+            if (id != i + 1) return (ManifestIdNotDense, at, $"game.tlib manifest entry {i} id {id} is not dense manifest order (expected {i + 1}).");
+            if (nameOff + nameLen > total - 32u) return (ManifestNameOutOfBounds, at, $"game.tlib manifest entry {i} name out of bounds.");
+            string name;
+            try { name = Encoding.UTF8.GetString(library.Slice((int)nameOff, (int)nameLen)); }
+            catch { return (ManifestNameNotUtf8, at, $"game.tlib manifest entry {i} name is not valid UTF-8."); }
+            if (prev != null && string.CompareOrdinal(prev, name) >= 0) return (ManifestNameOrder, at, $"game.tlib manifest names must sort ordinally (entry {i} '{name}' breaks order).");
+            prev = name;
+            if (tlbOff % 8 != 0 || tlbOff < blobOff || (ulong)tlbOff + tlbLen > total - 32u)
+                return (ManifestBlobOutOfBounds, at, $"game.tlib manifest entry {i} '{name}' blob out of bounds.");
+            if (channel > 65535) return (ManifestChannelOutOfRange, at, $"game.tlib manifest entry {i} channel out of range.");
+            var blob = library.Slice((int)tlbOff, (int)tlbLen);
+            try { TimelineRef.Validate(blob); }
+            catch (ArgumentException ex) { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}': {ex.Message}"); }
+            catch { return (TimelineInvalid, (int)tlbOff, $"game.tlib timeline '{name}' is invalid."); }
+            durations[i].Duration = U32(blob, 12);
+            var blobVersion = U32(blob, 4);
+            var blobChannel = blobVersion == 6 ? U32(blob, 56) : 0u;
+            var blobNext = blobVersion == 6 ? U32(blob, 52) : 0u;
+            if (channel != blobChannel) return (ChannelMismatch, (int)tlbOff, $"game.tlib manifest entry '{name}' channel {channel} does not match timeline channel {blobChannel}.");
+            if (blobNext > count) return (UnknownNext, (int)tlbOff, "game.tlib timeline has unknown next id; file is corrupt or truncated.");
+            var textCount = TimelineRef.TextCount(blob, out var textAt);
+            for (var t = 0; t < textCount; t++)
+            {
+                var row = textAt + t * TimelineRef.TextRowBytes;
+                var key = BinaryPrimitives.ReadUInt64LittleEndian(blob.Slice(row));
+                var utf8 = blob.Slice((int)U32(blob, row + 8), (int)U32(blob, row + 12));
+                string text;
+                try { text = new UTF8Encoding(false, true).GetString(utf8.ToArray()); }
+                catch { return (LibraryError.Text, (int)tlbOff + row, $"game.tlib timeline '{name}' text is not valid UTF-8."); }
+                if (Keying.Of(text) != key) return (LibraryError.Text, (int)tlbOff + row, $"game.tlib timeline '{name}' text '{text}' does not match its key; rebake it.");
+                texts ??= new Dictionary<ulong, string>();
+                if (texts.TryGetValue(key, out var known) && known != text) return (LibraryError.Text, (int)tlbOff + row, $"game.tlib texts '{known}' and '{text}' share one key; reword one of them.");
+                texts[key] = text;
+            }
         }
-
-        unsafe void LoadLibrary(ReadOnlySpan<byte> library)
+        if (version == 3u && ParamsInvalid(library, blobOff, total, count) is { } bad) return (ParamSection, 36, bad);
+        if (kinds)
         {
-            Validate(library);
-            var version = U32(library, 4);
-            var count = U32(library, 8);
-            var manifestOff = U32(library, 12);
-            var total = U32(library, 20);
-            var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
-            var kindOff = kinds ? U32(library, 28) : 0u;
-            var kindLen = kinds ? U32(library, 32) : 0u;
-            _base = (byte*)TrackAlloc((nuint)library.Length);
-            _ownsView = true;
-            _byteCount = library.Length;
-            fixed (byte* src = library) Buffer.MemoryCopy(src, _base, library.Length, library.Length);
-            _view.Version = version;
-            _view.TimelineCount = (int)count;
-            _view.ByteCount = total;
-            _view.Kinds = default;
-            _manifestOff = manifestOff;
-            _manifestCount = (int)count;
-            _view.NoNext = true;
-            if (count == 0) { _view.Timelines = null; return; }
-            var timelines = (LibraryTimeline*)TrackZero((nuint)(count * (uint)sizeof(LibraryTimeline)));
-            _view.Timelines = timelines;
-            for (uint i = 0; i < count; i++)
+            try
             {
-                var at = (int)(manifestOff + i * 32u);
-                var id = U32(library, at);
-                var tlbOff = U32(library, at + 16);
-                BuildTimeline(timelines + i, (ushort)id, _base + tlbOff);
-                _view.NoNext &= timelines[i].Next == 0;
+                fixed (byte* libPtr = library)
+                fixed (LibraryTimeline* tlsPtr = durations)
+                    KindSectionReader.Create(libPtr + kindOff, kindLen, (int)count, tlsPtr);
             }
-            if (version == 3u) StampParams(timelines, count, _paramOff = U32(library, 36));
-            if (kinds) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count, timelines);
-            LoadTexts(manifestOff, count);
+            catch (ArgumentException ex) { return (KindSection, (int)kindOff, ex.Message); }
+            catch { return (KindSection, (int)kindOff, "game.tlib kind section invalid; rebake with current tl."); }
         }
+        return (None, -1, "");
+    }
 
-        unsafe void LoadTexts(uint manifestOff, uint count)
+    static void Validate(ReadOnlySpan<byte> library)
+    {
+        if (Check(library, out _, out var msg) != None) throw new ArgumentException(msg);
+    }
+
+    void LoadLibrary(ReadOnlySpan<byte> library, bool validate = true)
+    {
+        if (validate) Validate(library);
+        var version = U32(library, 4);
+        var count = U32(library, 8);
+        var manifestOff = U32(library, 12);
+        var total = U32(library, 20);
+        var kinds = version == 2u || (version == 3u && U32(library, 28) != 0);
+        var kindOff = kinds ? U32(library, 28) : 0u;
+        var kindLen = kinds ? U32(library, 32) : 0u;
+        _base = (byte*)TrackAlloc((nuint)library.Length);
+        _ownsView = true;
+        _byteCount = library.Length;
+        fixed (byte* src = library) Buffer.MemoryCopy(src, _base, library.Length, library.Length);
+        _view.Version = version;
+        _view.TimelineCount = (int)count;
+        _view.ByteCount = total;
+        _view.Kinds = default;
+        _manifestOff = manifestOff;
+        _manifestCount = (int)count;
+        _view.NoNext = true;
+        if (count == 0) { _view.Timelines = null; return; }
+        var timelines = (LibraryTimeline*)TrackZero((nuint)(count * (uint)sizeof(LibraryTimeline)));
+        _view.Timelines = timelines;
+        for (uint i = 0; i < count; i++)
         {
-            var rows = new List<LibraryText>();
-            for (uint i = 0; i < count; i++)
-            {
-                var at = (int)(manifestOff + i * 32u);
-                var tlbOff = U32(_base, at + 16);
-                var blob = new ReadOnlySpan<byte>(_base + tlbOff, (int)U32(_base, at + 20));
-                var textCount = TimelineRef.TextCount(blob, out var textAt);
-                for (var t = 0; t < textCount; t++)
-                {
-                    var row = textAt + t * TimelineRef.TextRowBytes;
-                    rows.Add(new LibraryText { Key = BinaryPrimitives.ReadUInt64LittleEndian(blob.Slice(row)), Length = (int)U32(blob, row + 12), Utf8 = _base + tlbOff + U32(blob, row + 8) });
-                }
-            }
-            if (rows.Count == 0) return;
-            rows.Sort((a, b) => a.Key.CompareTo(b.Key));
-            var texts = (LibraryText*)TrackAlloc((nuint)(rows.Count * sizeof(LibraryText)));
-            var n = 0;
-            foreach (var row in rows)
-                if (n == 0 || texts[n - 1].Key != row.Key)
-                    texts[n++] = row;
-            _view.Texts = texts;
-            _view.TextCount = n;
+            var at = (int)(manifestOff + i * 32u);
+            var id = U32(library, at);
+            var tlbOff = U32(library, at + 16);
+            BuildTimeline(timelines + i, (ushort)id, _base + tlbOff);
+            _view.NoNext &= timelines[i].Next == 0;
         }
+        if (version == 3u) StampParams(timelines, count, _paramOff = U32(library, 36));
+        if (kinds) _view.Kinds = KindSectionReader.CreateView(_base + kindOff, kindLen, (int)count);
+        LoadTexts(manifestOff, count);
+    }
 
-        public string Text(TlText text)
+    void LoadTexts(uint manifestOff, uint count)
+    {
+        var rows = new List<LibraryText>();
+        for (uint i = 0; i < count; i++)
         {
-            var utf8 = LibraryViewReader.Text(in _view, text);
-            return utf8.IsEmpty ? "" : Encoding.UTF8.GetString(utf8);
+            var at = (int)(manifestOff + i * 32u);
+            var tlbOff = U32(_base, at + 16);
+            var blob = new ReadOnlySpan<byte>(_base + tlbOff, (int)U32(_base, at + 20));
+            var textCount = TimelineRef.TextCount(blob, out var textAt);
+            for (var t = 0; t < textCount; t++)
+            {
+                var row = textAt + t * TimelineRef.TextRowBytes;
+                rows.Add(new LibraryText { Key = BinaryPrimitives.ReadUInt64LittleEndian(blob.Slice(row)), Length = (int)U32(blob, row + 12), Utf8 = _base + tlbOff + U32(blob, row + 8) });
+            }
         }
+        if (rows.Count == 0) return;
+        rows.Sort((a, b) => a.Key.CompareTo(b.Key));
+        var texts = (LibraryText*)TrackAlloc((nuint)(rows.Count * sizeof(LibraryText)));
+        var n = 0;
+        foreach (var row in rows)
+            if (n == 0 || texts[n - 1].Key != row.Key)
+                texts[n++] = row;
+        _view.Texts = texts;
+        _view.TextCount = n;
+    }
 
-        void BuildTimeline(LibraryTimeline* tl, ushort id, byte* blob)
+    public string Text(TlText text)
+    {
+        var utf8 = LibraryViewReader.Text(in _view, text);
+        return utf8.IsEmpty ? "" : Encoding.UTF8.GetString(utf8);
+    }
+
+    void BuildTimeline(LibraryTimeline* tl, ushort id, byte* blob)
+    {
+        var header = (NativeHeader*)blob;
+        uint markerOff = 0, markerCount = 0;
+        if (header->Version == 6)
         {
-            var header = (NativeHeader*)blob;
-            uint markerOff = 0, markerCount = 0;
-            if (header->Version == 6)
-            {
-                tl->Next = (ushort)U32(blob, 52);
-                tl->Channel = (ushort)U32(blob, 56);
-                tl->Hold = (byte)(U32(blob, 60) & 1u);
-                markerOff = U32(blob, 64);
-                markerCount = U32(blob, 68);
-            }
-            tl->Id = id;
-            tl->Loop = (byte)(header->Loops != 0 ? 1 : 0);
-            tl->Duration = header->Duration;
-            var stageCount = header->StageCount;
-            tl->StageCount = (int)stageCount;
-            if (stageCount == 0) return;
-            var stages = (LibraryStage*)TrackZero((nuint)(stageCount * (uint)sizeof(LibraryStage)));
-            tl->Stages = stages;
-            var pairs = (NativePair*)(blob + header->PairOffset);
-            var source = (NativeStage*)(blob + header->StageOffset);
-            var totalSteps = 0;
-            for (uint s = 0; s < stageCount; s++)
-            {
-                stages[s].Start = source[s].Start;
-                stages[s].End = source[s].End;
-                totalSteps += stages[s].StepCount = (int)source[s].ProgramCount;
-            }
-            var flat = totalSteps > 0 ? (LibraryStep*)TrackZero((nuint)(totalSteps * (uint)sizeof(LibraryStep))) : null;
-            var cursor = 0;
-            for (uint s = 0; s < stageCount; s++)
-            {
-                var program = (NativeStep*)(blob + source[s].ProgramOffset);
-                var progCount = source[s].ProgramCount;
-                stages[s].Steps = progCount > 0 ? flat + cursor : null;
-                for (uint k = 0; k < progCount; k++)
-                {
-                    var pair = program[k].Pair;
-                    var row = (SlotRow*)(blob + program[k].Slot);
-                    var dst = flat + cursor;
-                    dst->Pair = pair;
-                    dst->PairKey = pairs[pair].Key;
-                    dst->TrackIndex = row->TrackIndex;
-                    dst->WindowStart = row->WindowStart;
-                    dst->WindowEnd = row->WindowEnd;
-                    dst->FactorStart = row->FactorStart;
-                    dst->FactorSpan = row->FactorSpan;
-                    dst->TrackValueIndex = row->TrackValueIndex;
-                    dst->FirstValueIndex = row->FirstValueIndex;
-                    dst->SecondValueIndex = row->SecondValueIndex;
-                    dst->FrameRow = row;
-                    cursor++;
-                }
-            }
-            BuildEvents(tl, blob, markerOff, markerCount, totalSteps, flat);
-            MaterializeSteps(tl, blob, pairs, header->PairCount, flat, totalSteps, header->Duration, markerOff, markerCount);
+            tl->Next = (ushort)U32(blob, 52);
+            tl->Channel = (ushort)U32(blob, 56);
+            tl->Hold = (byte)(U32(blob, 60) & 1u);
+            markerOff = U32(blob, 64);
+            markerCount = U32(blob, 68);
         }
-        static nuint Align16(nuint v) => (v + 15u) & ~(nuint)15u;
-
-        const string Bad = "game.tlib params section invalid; rebake with current tl.";
-
-        static string? ParamsInvalid(ReadOnlySpan<byte> library, uint blobOff, uint total, uint timelines)
+        tl->Id = id;
+        tl->Loop = (byte)(header->Loops != 0 ? 1 : 0);
+        tl->Duration = header->Duration;
+        var stageCount = header->StageCount;
+        tl->StageCount = (int)stageCount;
+        if (stageCount == 0) return;
+        var stages = (LibraryStage*)TrackZero((nuint)(stageCount * (uint)sizeof(LibraryStage)));
+        tl->Stages = stages;
+        var pairs = (NativePair*)(blob + header->PairOffset);
+        var source = (NativeStage*)(blob + header->StageOffset);
+        var totalSteps = 0;
+        for (uint s = 0; s < stageCount; s++)
         {
-            var off = U32(library, 36);
-            var len = U32(library, 40);
-            if (off % 8 != 0 || off < blobOff || len < LibraryLayout.ParamHead || (ulong)off + len > total - 32u) return Bad;
-            var s = library.Slice((int)off, (int)len);
-            var paramCount = U32(s, 4);
-            var entryCount = U32(s, 8);
-            var nameBytes = U32(s, 12);
-            var entryAt = LibraryLayout.ParamHead + (ulong)paramCount * LibraryLayout.ParamDecl;
-            var nameAt = entryAt + (ulong)entryCount * LibraryLayout.ParamRow;
-            if (U32(s) != LibraryLayout.ParamMagic || paramCount > 65535 || nameAt + nameBytes > len) return Bad;
-            for (var d = 0; d < (int)paramCount; d++)
-            {
-                var at = LibraryLayout.ParamHead + d * LibraryLayout.ParamDecl;
-                if (s[at + 6] > (byte)ParamType.Bool || U16(s, at + 4) == 0 || (ulong)U32(s, at) + U16(s, at + 4) > nameBytes) return Bad;
-            }
-            var previous = 0ul;
-            for (var e = 0; e < (int)entryCount; e++)
-            {
-                var at = (int)entryAt + e * LibraryLayout.ParamRow;
-                var timeline = U16(s, at);
-                var param = U16(s, at + 10);
-                var key = (ulong)timeline << 40 | (ulong)s[at + 2] << 32 | (ulong)U32(s, at + 4) << 16 | U16(s, at + 8);
-                if (timeline == 0 || timeline > timelines || param >= paramCount || U32(s, at + 4) > 65535 || (e > 0 && key <= previous)) return Bad;
-                if (!LibraryAssembler.ParamFits((ParamType)s[LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl + 6], s[at + 3])) return Bad;
-                previous = key;
-            }
-            return null;
+            stages[s].Start = source[s].Start;
+            stages[s].End = source[s].End;
+            totalSteps += stages[s].StepCount = (int)source[s].ProgramCount;
         }
-
-        void StampParams(LibraryTimeline* timelines, uint count, uint off)
+        var flat = totalSteps > 0 ? (LibraryStep*)TrackZero((nuint)(totalSteps * (uint)sizeof(LibraryStep))) : null;
+        var cursor = 0;
+        for (uint s = 0; s < stageCount; s++)
         {
-            var section = _base + off;
-            var entryAt = LibraryLayout.ParamHead + (int)U32(section, 4) * LibraryLayout.ParamDecl;
-            var entryCount = (int)U32(section, 8);
-            var lo = 0;
-            var binds = new List<ushort>();
-            var chained = new SortedSet<ulong>();
-            for (var i = 0; i < (int)count; i++)
+            var program = (NativeStep*)(blob + source[s].ProgramOffset);
+            var progCount = source[s].ProgramCount;
+            stages[s].Steps = progCount > 0 ? flat + cursor : null;
+            for (uint k = 0; k < progCount; k++)
             {
-                var hi = lo;
-                while (hi < entryCount && *(ushort*)(section + entryAt + hi * LibraryLayout.ParamRow) == i + 1) hi++;
-                if (hi == lo) continue;
-                var tl = timelines + i;
-                binds.Clear();
-                binds.Add(0);
-                for (var s = 0; s < tl->StageCount; s++)
-                    for (var k = 0; k < tl->Stages[s].StepCount; k++)
-                    {
-                        var step = tl->Stages[s].Steps + k;
-                        step->FirstBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->WindowStart);
-                        if (step->FactorSpan != 0 && step->FactorStart != step->WindowStart)
-                            step->SecondBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->FactorStart);
-                        if ((step->FirstBind | step->SecondBind) == 0) continue;
-                        step->FoldLane = null;
-                        chained.Add(step->PairKey);
-                    }
-                if (binds.Count > 65535) throw new ArgumentException($"game.tlib timeline {i + 1} chains too many fields.");
-                tl->Binds = (ushort*)TrackAlloc((nuint)binds.Count * 2);
-                for (var b = 0; b < binds.Count; b++) tl->Binds[b] = binds[b];
-                lo = hi;
+                var pair = program[k].Pair;
+                var row = (SlotRow*)(blob + program[k].Slot);
+                var dst = flat + cursor;
+                dst->Pair = pair;
+                dst->PairKey = pairs[pair].Key;
+                dst->TrackIndex = row->TrackIndex;
+                dst->WindowStart = row->WindowStart;
+                dst->WindowEnd = row->WindowEnd;
+                dst->FactorStart = row->FactorStart;
+                dst->FactorSpan = row->FactorSpan;
+                dst->TrackValueIndex = row->TrackValueIndex;
+                dst->FirstValueIndex = row->FirstValueIndex;
+                dst->SecondValueIndex = row->SecondValueIndex;
+                dst->FrameRow = row;
+                cursor++;
             }
-            if (chained.Count == 0) return;
-            _chained = (ulong*)TrackAlloc((nuint)chained.Count * 8);
-            foreach (var key in chained) _chained[_chainedCount++] = key;
         }
+        BuildEvents(tl, blob, markerOff, markerCount, totalSteps, flat);
+        MaterializeSteps(tl, blob, pairs, header->PairCount, flat, totalSteps, header->Duration, markerOff, markerCount);
+    }
+    static nuint Align16(nuint v) => (v + 15u) & ~(nuint)15u;
 
-        static ushort BindList(List<ushort> binds, byte* entries, int lo, int hi, byte track, uint clipStart)
+    const string Bad = "game.tlib params section invalid; rebake with current tl.";
+
+    static string? ParamsInvalid(ReadOnlySpan<byte> library, uint blobOff, uint total, uint timelines)
+    {
+        var off = U32(library, 36);
+        var len = U32(library, 40);
+        if (off % 8 != 0 || off < blobOff || len < LibraryLayout.ParamHead || (ulong)off + len > total - 32u) return Bad;
+        var s = library.Slice((int)off, (int)len);
+        var paramCount = U32(s, 4);
+        var entryCount = U32(s, 8);
+        var nameBytes = U32(s, 12);
+        var entryAt = LibraryLayout.ParamHead + (ulong)paramCount * LibraryLayout.ParamDecl;
+        var nameAt = entryAt + (ulong)entryCount * LibraryLayout.ParamRow;
+        if (U32(s) != LibraryLayout.ParamMagic || paramCount > 65535 || nameAt + nameBytes > len) return Bad;
+        for (var d = 0; d < (int)paramCount; d++)
         {
-            var head = binds.Count;
+            var at = LibraryLayout.ParamHead + d * LibraryLayout.ParamDecl;
+            if (s[at + 6] > (byte)ParamType.Bool || U16(s, at + 4) == 0 || (ulong)U32(s, at) + U16(s, at + 4) > nameBytes) return Bad;
+        }
+        var previous = 0ul;
+        for (var e = 0; e < (int)entryCount; e++)
+        {
+            var at = (int)entryAt + e * LibraryLayout.ParamRow;
+            var timeline = U16(s, at);
+            var param = U16(s, at + 10);
+            var key = (ulong)timeline << 40 | (ulong)s[at + 2] << 32 | (ulong)U32(s, at + 4) << 16 | U16(s, at + 8);
+            if (timeline == 0 || timeline > timelines || param >= paramCount || U32(s, at + 4) > 65535 || (e > 0 && key <= previous)) return Bad;
+            if (!LibraryAssembler.ParamFits((ParamType)s[LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl + 6], s[at + 3])) return Bad;
+            previous = key;
+        }
+        return null;
+    }
+
+    void StampParams(LibraryTimeline* timelines, uint count, uint off)
+    {
+        var section = _base + off;
+        var entryAt = LibraryLayout.ParamHead + (int)U32(section, 4) * LibraryLayout.ParamDecl;
+        var entryCount = (int)U32(section, 8);
+        var lo = 0;
+        var binds = new List<ushort>();
+        var chained = new SortedSet<ulong>();
+        for (var i = 0; i < (int)count; i++)
+        {
+            var hi = lo;
+            while (hi < entryCount && *(ushort*)(section + entryAt + hi * LibraryLayout.ParamRow) == i + 1) hi++;
+            if (hi == lo) continue;
+            var tl = timelines + i;
+            binds.Clear();
             binds.Add(0);
-            for (var e = lo; e < hi; e++)
-            {
-                var row = entries + e * LibraryLayout.ParamRow;
-                if (row[2] != track || *(uint*)(row + 4) != clipStart) continue;
-                binds[head]++;
-                binds.Add(*(ushort*)(row + 10));
-                binds.Add(*(ushort*)(row + 8));
-                binds.Add(row[3]);
-            }
-            if (binds[head] != 0) return (ushort)head;
-            binds.RemoveAt(head);
-            return 0;
-        }
-
-        public bool Chains(ulong pairKey)
-        {
-            for (var i = 0; i < _chainedCount; i++)
-                if (_chained[i] == pairKey) return true;
-            return false;
-        }
-
-        public int ParamCount => _paramOff == 0 ? 0 : (int)U32(_base + _paramOff, 4);
-
-        public int ParamOf(string name)
-        {
-            for (var d = 0; d < ParamCount; d++)
-                if (ParamName(d) == name) return d;
-            return -1;
-        }
-
-        byte* Decl(int param) => _base + _paramOff + LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl;
-
-        public string ParamName(int param) => (uint)param < (uint)ParamCount ? Encoding.UTF8.GetString(Decl(ParamCount) + U32(_base + _paramOff, 8) * LibraryLayout.ParamRow + U32(Decl(param)), *(ushort*)(Decl(param) + 4)) : "";
-
-        public ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (ParamType)Decl(param)[6] : ParamType.Float;
-
-        unsafe void MaterializeSteps(LibraryTimeline* tl, byte* tlbBase, NativePair* pairs, uint pairCount, LibraryStep* flat, int totalSteps, uint duration, uint markerOff, uint markerCount)
-        {
-            var registry = _systems ??= new SystemRegistry();
-            registry.RefreshModules();
-            var total = (nuint)0;
-            var strideMax = 0u;
-            for (var i = 0; i < totalSteps; i++)
-            {
-                var dst = flat + i;
-                if (dst->Pair >= pairCount) continue;
-                var pe = pairs + dst->Pair;
-                var second = dst->FactorSpan != 0 ? pe->ClipValueBytes : 0u;
-                total += Align16((nuint)(pe->TrackValueBytes + pe->ClipValueBytes + second));
-                var window = dst->WindowEnd > dst->WindowStart ? dst->WindowEnd - dst->WindowStart : 0u;
-                if (window > 0 && registry.TryGet(dst->PairKey, out var entry))
-                {
-                    var laneBytes = entry.Module.FoldLaneBytes(entry.Index);
-                    if (laneBytes > 0) total += Align16((nuint)window * 2u * (uint)laneBytes);
-                }
-            }
-            var stride = 0u;
-            if (markerCount > 0)
-            {
-                var mp = tlbBase + markerOff;
-                var off = 0u;
-                for (uint m = 0; m < markerCount; m++)
-                {
-                    var size = U32(mp + off, 4);
-                    if (size > strideMax) strideMax = size;
-                    off += 16u + ((size + 3u) & ~3u);
-                }
-                stride = (strideMax + 7u) & ~7u;
-                if (stride == 0) stride = 8u;
-                total += Align16((nuint)markerCount * stride);
-            }
-            if (total == 0) return;
-            var arena = (byte*)TrackAlloc(total);
-            NativeMemory.Clear(arena, total);
-            _arenas.Add((nint)arena);
-            var cursor = arena;
-            for (var i = 0; i < totalSteps; i++)
-            {
-                var dst = flat + i;
-                dst->FrameRow = null;
-                dst->FoldLane = null;
-                if (dst->Pair >= pairCount) continue;
-                var pe = pairs + dst->Pair;
-                var trackLen = pe->TrackValueBytes;
-                var firstLen = pe->ClipValueBytes;
-                var secondLen = dst->FactorSpan != 0 ? pe->ClipValueBytes : 0u;
-                var trackSrc = (byte*)pe + pe->TrackPoolOffset + (nuint)dst->TrackValueIndex * trackLen;
-                var firstSrc = (byte*)pe + pe->ClipPoolOffset + (nuint)dst->FirstValueIndex * firstLen;
-                new ReadOnlySpan<byte>(trackSrc, (int)trackLen).CopyTo(new Span<byte>(cursor, (int)trackLen));
-                new ReadOnlySpan<byte>(firstSrc, (int)firstLen).CopyTo(new Span<byte>(cursor + trackLen, (int)firstLen));
-                var rowBase = cursor;
-                var secondPtr = rowBase + trackLen;
-                if (secondLen != 0)
-                {
-                    var secondSrc = (byte*)pe + pe->ClipPoolOffset + (nuint)dst->SecondValueIndex * firstLen;
-                    new ReadOnlySpan<byte>(secondSrc, (int)secondLen).CopyTo(new Span<byte>(rowBase + trackLen + firstLen, (int)secondLen));
-                    secondPtr = rowBase + trackLen + firstLen;
-                }
-                dst->FrameRow = rowBase;
-                cursor += Align16((nuint)(trackLen + firstLen + secondLen));
-                var window = dst->WindowEnd > dst->WindowStart ? dst->WindowEnd - dst->WindowStart : 0u;
-                if (window == 0 || !registry.TryGet(dst->PairKey, out var entry)) continue;
-                var laneBytes = entry.Module.FoldLaneBytes(entry.Index);
-                if (laneBytes <= 0) continue;
-                dst->FoldLane = cursor;
-                for (uint w = 0; w < window; w++)
-                {
-                    var tick = dst->WindowStart + w;
-                    float blend = dst->FactorSpan == 0 ? 0f : dst->FactorSpan <= 1 ? 0.5f : unchecked(tick - dst->FactorStart) / (float)unchecked(dst->FactorSpan - 1);
-                    var at = cursor + (nuint)w * 2u * (uint)laneBytes;
-                    entry.Module.FoldStep(entry.Index, rowBase, rowBase + trackLen, secondPtr, blend, (ushort)tick, (ushort)window, (ushort)w, (ushort)dst->TrackIndex, (ushort)duration, 1, at);
-                    entry.Module.FoldStep(entry.Index, rowBase, rowBase + trackLen, secondPtr, blend, (ushort)tick, (ushort)window, (ushort)w, (ushort)dst->TrackIndex, (ushort)duration, -1, at + (uint)laneBytes);
-                }
-                cursor += Align16((nuint)window * 2u * (uint)laneBytes);
-            }
-            if (markerCount > 0)
-            {
-                var table = cursor;
-                var mp = tlbBase + markerOff;
-                var off = 0u;
-                for (uint m = 0; m < markerCount; m++)
-                {
-                    var size = U32(mp + off, 4);
-                    new ReadOnlySpan<byte>(mp + off + 16, (int)size).CopyTo(new Span<byte>(table + m * stride, (int)size));
-                    off += 16u + ((size + 3u) & ~3u);
-                }
-                MarkerTableRegistry.Register(this, tl->Id, table, (int)stride, (int)markerCount);
-            }
-        }
-
-        unsafe void BuildEvents(LibraryTimeline* tl, byte* tlbBase, uint markerOff, uint markerCount, int totalSteps, LibraryStep* flat)
-        {
-            var cap = totalSteps * 2 + (int)markerCount;
-            if (cap == 0 || tl->Duration == 0)
-            {
-                if (tl->Duration > 0)
-                {
-                    var words = (int)((tl->Duration + 63u) / 64u);
-                    tl->EventTickBits = (ulong*)TrackAlloc((nuint)(words * 8u));
-                    NativeMemory.Clear(tl->EventTickBits, (nuint)(words * 8u));
-                }
-                return;
-            }
-            var tmp = (LibraryEvent*)TrackAlloc((nuint)(cap * (uint)sizeof(LibraryEvent)));
-            var n = 0;
-            var flatIdx = 0;
             for (var s = 0; s < tl->StageCount; s++)
-            {
-                var st = tl->Stages + s;
-                for (var k = 0; k < st->StepCount; k++, flatIdx++)
+                for (var k = 0; k < tl->Stages[s].StepCount; k++)
                 {
-                    var step = flat + flatIdx;
-                    tmp[n++] = new LibraryEvent { Tick = step->WindowStart, Kind = 0, StepIndex = flatIdx, Marker = uint.MaxValue };
-                    var endTick = step->WindowEnd > 0 ? step->WindowEnd - 1u : 0u;
-                    if (endTick != step->WindowStart) tmp[n++] = new LibraryEvent { Tick = endTick, Kind = 1, StepIndex = flatIdx, Marker = uint.MaxValue };
+                    var step = tl->Stages[s].Steps + k;
+                    step->FirstBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->WindowStart);
+                    if (step->FactorSpan != 0 && step->FactorStart != step->WindowStart)
+                        step->SecondBind = BindList(binds, section + entryAt, lo, hi, (byte)step->TrackIndex, step->FactorStart);
+                    if ((step->FirstBind | step->SecondBind) == 0) continue;
+                    step->FoldLane = null;
+                    chained.Add(step->PairKey);
                 }
+            if (binds.Count > 65535) throw new ArgumentException($"game.tlib timeline {i + 1} chains too many fields.");
+            tl->Binds = (ushort*)TrackAlloc((nuint)binds.Count * 2);
+            for (var b = 0; b < binds.Count; b++) tl->Binds[b] = binds[b];
+            lo = hi;
+        }
+        if (chained.Count == 0) return;
+        _chained = (ulong*)TrackAlloc((nuint)chained.Count * 8);
+        foreach (var key in chained) _chained[_chainedCount++] = key;
+    }
+
+    static ushort BindList(List<ushort> binds, byte* entries, int lo, int hi, byte track, uint clipStart)
+    {
+        var head = binds.Count;
+        binds.Add(0);
+        for (var e = lo; e < hi; e++)
+        {
+            var row = entries + e * LibraryLayout.ParamRow;
+            if (row[2] != track || *(uint*)(row + 4) != clipStart) continue;
+            binds[head]++;
+            binds.Add(*(ushort*)(row + 10));
+            binds.Add(*(ushort*)(row + 8));
+            binds.Add(row[3]);
+        }
+        if (binds[head] != 0) return (ushort)head;
+        binds.RemoveAt(head);
+        return 0;
+    }
+
+    public bool Chains(ulong pairKey)
+    {
+        for (var i = 0; i < _chainedCount; i++)
+            if (_chained[i] == pairKey) return true;
+        return false;
+    }
+
+    public int ParamCount => _paramOff == 0 ? 0 : (int)U32(_base + _paramOff, 4);
+
+    public int ParamOf(string name)
+    {
+        for (var d = 0; d < ParamCount; d++)
+            if (ParamName(d) == name) return d;
+        return -1;
+    }
+
+    byte* Decl(int param) => _base + _paramOff + LibraryLayout.ParamHead + param * LibraryLayout.ParamDecl;
+
+    public string ParamName(int param) => (uint)param < (uint)ParamCount ? Encoding.UTF8.GetString(Decl(ParamCount) + U32(_base + _paramOff, 8) * LibraryLayout.ParamRow + U32(Decl(param)), *(ushort*)(Decl(param) + 4)) : "";
+
+    public ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (ParamType)Decl(param)[6] : ParamType.Float;
+
+    void MaterializeSteps(LibraryTimeline* tl, byte* tlbBase, NativePair* pairs, uint pairCount, LibraryStep* flat, int totalSteps, uint duration, uint markerOff, uint markerCount)
+    {
+        var registry = _systems ??= new SystemRegistry();
+        registry.RefreshModules();
+        var total = (nuint)0;
+        var strideMax = 0u;
+        for (var i = 0; i < totalSteps; i++)
+        {
+            var dst = flat + i;
+            if (dst->Pair >= pairCount) continue;
+            var pe = pairs + dst->Pair;
+            var second = dst->FactorSpan != 0 ? pe->ClipValueBytes : 0u;
+            total += Align16((nuint)(pe->TrackValueBytes + pe->ClipValueBytes + second));
+            var window = dst->WindowEnd > dst->WindowStart ? dst->WindowEnd - dst->WindowStart : 0u;
+            if (window > 0 && registry.TryGet(dst->PairKey, out var entry))
+            {
+                var laneBytes = entry.Module.FoldLaneBytes(entry.Index);
+                if (laneBytes > 0) total += Align16((nuint)window * 2u * (uint)laneBytes);
             }
+        }
+        var stride = 0u;
+        if (markerCount > 0)
+        {
             var mp = tlbBase + markerOff;
             var off = 0u;
             for (uint m = 0; m < markerCount; m++)
             {
-                if (mp == tlbBase) break;
-                var tick = U32(mp + off);
-                tmp[n++] = new LibraryEvent { Tick = tick, Kind = 2, StepIndex = -1, Marker = m };
                 var size = U32(mp + off, 4);
+                if (size > strideMax) strideMax = size;
                 off += 16u + ((size + 3u) & ~3u);
             }
-            SortEvents(tmp, n);
-            var uniq = 0;
-            for (var i = 0; i < n; i++)
-            {
-                if (i > 0 && tmp[i].Tick == tmp[i - 1].Tick && tmp[i].Kind == tmp[i - 1].Kind && tmp[i].StepIndex == tmp[i - 1].StepIndex && tmp[i].Marker == tmp[i - 1].Marker) continue;
-                tmp[uniq++] = tmp[i];
-            }
-            var events = (LibraryEvent*)TrackAlloc((nuint)(uniq * (uint)sizeof(LibraryEvent)));
-            for (var i = 0; i < uniq; i++) events[i] = tmp[i];
-            TrackFree(tmp);
-            tl->Events = events;
-            tl->EventCount = uniq;
-            var words2 = (int)((tl->Duration + 63u) / 64u);
-            var bits = (ulong*)TrackAlloc((nuint)(words2 * 8u));
-            NativeMemory.Clear(bits, (nuint)(words2 * 8u));
-            for (var i = 0; i < uniq; i++)
-            {
-                var t = events[i].Tick;
-                if (t < tl->Duration) bits[t >> 6] |= 1UL << (int)(t & 63);
-            }
-            tl->EventTickBits = bits;
+            stride = (strideMax + 7u) & ~7u;
+            if (stride == 0) stride = 8u;
+            total += Align16((nuint)markerCount * stride);
         }
-
-        static unsafe void SortEvents(LibraryEvent* a, int n)
+        if (total == 0) return;
+        var arena = (byte*)TrackAlloc(total);
+        NativeMemory.Clear(arena, total);
+        _arenas.Add((nint)arena);
+        var cursor = arena;
+        for (var i = 0; i < totalSteps; i++)
         {
-            if (n <= 1) return;
-            var sorted = true;
-            for (var i = 1; i < n; i++)
+            var dst = flat + i;
+            dst->FrameRow = null;
+            dst->FoldLane = null;
+            if (dst->Pair >= pairCount) continue;
+            var pe = pairs + dst->Pair;
+            var trackLen = pe->TrackValueBytes;
+            var firstLen = pe->ClipValueBytes;
+            var secondLen = dst->FactorSpan != 0 ? pe->ClipValueBytes : 0u;
+            var trackSrc = (byte*)pe + pe->TrackPoolOffset + (nuint)dst->TrackValueIndex * trackLen;
+            var firstSrc = (byte*)pe + pe->ClipPoolOffset + (nuint)dst->FirstValueIndex * firstLen;
+            new ReadOnlySpan<byte>(trackSrc, (int)trackLen).CopyTo(new Span<byte>(cursor, (int)trackLen));
+            new ReadOnlySpan<byte>(firstSrc, (int)firstLen).CopyTo(new Span<byte>(cursor + trackLen, (int)firstLen));
+            var rowBase = cursor;
+            var secondPtr = rowBase + trackLen;
+            if (secondLen != 0)
             {
-                if (Greater(a[i - 1], a[i])) { sorted = false; break; }
+                var secondSrc = (byte*)pe + pe->ClipPoolOffset + (nuint)dst->SecondValueIndex * firstLen;
+                new ReadOnlySpan<byte>(secondSrc, (int)secondLen).CopyTo(new Span<byte>(rowBase + trackLen + firstLen, (int)secondLen));
+                secondPtr = rowBase + trackLen + firstLen;
             }
-            if (sorted) return;
-            var scratch = (LibraryEvent*)NativeMemory.AlignedAlloc((nuint)n * (nuint)sizeof(LibraryEvent), 64);
-            try
+            dst->FrameRow = rowBase;
+            cursor += Align16((nuint)(trackLen + firstLen + secondLen));
+            var window = dst->WindowEnd > dst->WindowStart ? dst->WindowEnd - dst->WindowStart : 0u;
+            if (window == 0 || !registry.TryGet(dst->PairKey, out var entry)) continue;
+            var laneBytes = entry.Module.FoldLaneBytes(entry.Index);
+            if (laneBytes <= 0) continue;
+            dst->FoldLane = cursor;
+            for (uint w = 0; w < window; w++)
             {
-                var target = new Span<LibraryEvent>(a, n);
-                var source = target;
-                var destination = new Span<LibraryEvent>(scratch, n);
-                var width = 1;
-                while (width < n)
+                var tick = dst->WindowStart + w;
+                float blend = dst->FactorSpan == 0 ? 0f : dst->FactorSpan <= 1 ? 0.5f : unchecked(tick - dst->FactorStart) / (float)unchecked(dst->FactorSpan - 1);
+                var at = cursor + (nuint)w * 2u * (uint)laneBytes;
+                entry.Module.FoldStep(entry.Index, rowBase, rowBase + trackLen, secondPtr, blend, (ushort)tick, (ushort)window, (ushort)w, (ushort)dst->TrackIndex, (ushort)duration, 1, at);
+                entry.Module.FoldStep(entry.Index, rowBase, rowBase + trackLen, secondPtr, blend, (ushort)tick, (ushort)window, (ushort)w, (ushort)dst->TrackIndex, (ushort)duration, -1, at + (uint)laneBytes);
+            }
+            cursor += Align16((nuint)window * 2u * (uint)laneBytes);
+        }
+        if (markerCount > 0)
+        {
+            var table = cursor;
+            var mp = tlbBase + markerOff;
+            var off = 0u;
+            for (uint m = 0; m < markerCount; m++)
+            {
+                var size = U32(mp + off, 4);
+                new ReadOnlySpan<byte>(mp + off + 16, (int)size).CopyTo(new Span<byte>(table + m * stride, (int)size));
+                off += 16u + ((size + 3u) & ~3u);
+            }
+            MarkerTableRegistry.Register(this, tl->Id, table, (int)stride, (int)markerCount);
+        }
+    }
+
+    void BuildEvents(LibraryTimeline* tl, byte* tlbBase, uint markerOff, uint markerCount, int totalSteps, LibraryStep* flat)
+    {
+        var cap = totalSteps * 2 + (int)markerCount;
+        if (cap == 0 || tl->Duration == 0)
+        {
+            if (tl->Duration > 0)
+            {
+                var words = (int)((tl->Duration + 63u) / 64u);
+                tl->EventTickBits = (ulong*)TrackAlloc((nuint)(words * 8u));
+                NativeMemory.Clear(tl->EventTickBits, (nuint)(words * 8u));
+            }
+            return;
+        }
+        var tmp = (LibraryEvent*)TrackAlloc((nuint)(cap * (uint)sizeof(LibraryEvent)));
+        var n = 0;
+        var flatIdx = 0;
+        for (var s = 0; s < tl->StageCount; s++)
+        {
+            var st = tl->Stages + s;
+            for (var k = 0; k < st->StepCount; k++, flatIdx++)
+            {
+                var step = flat + flatIdx;
+                tmp[n++] = new LibraryEvent { Tick = step->WindowStart, Kind = 0, StepIndex = flatIdx, Marker = uint.MaxValue };
+                var endTick = step->WindowEnd > 0 ? step->WindowEnd - 1u : 0u;
+                if (endTick != step->WindowStart) tmp[n++] = new LibraryEvent { Tick = endTick, Kind = 1, StepIndex = flatIdx, Marker = uint.MaxValue };
+            }
+        }
+        var mp = tlbBase + markerOff;
+        var off = 0u;
+        for (uint m = 0; m < markerCount; m++)
+        {
+            if (mp == tlbBase) break;
+            var tick = U32(mp + off);
+            tmp[n++] = new LibraryEvent { Tick = tick, Kind = 2, StepIndex = -1, Marker = m };
+            var size = U32(mp + off, 4);
+            off += 16u + ((size + 3u) & ~3u);
+        }
+        SortEvents(tmp, n);
+        var uniq = 0;
+        for (var i = 0; i < n; i++)
+        {
+            if (i > 0 && tmp[i].Tick == tmp[i - 1].Tick && tmp[i].Kind == tmp[i - 1].Kind && tmp[i].StepIndex == tmp[i - 1].StepIndex && tmp[i].Marker == tmp[i - 1].Marker) continue;
+            tmp[uniq++] = tmp[i];
+        }
+        var events = (LibraryEvent*)TrackAlloc((nuint)(uniq * (uint)sizeof(LibraryEvent)));
+        for (var i = 0; i < uniq; i++) events[i] = tmp[i];
+        TrackFree(tmp);
+        tl->Events = events;
+        tl->EventCount = uniq;
+        var words2 = (int)((tl->Duration + 63u) / 64u);
+        var bits = (ulong*)TrackAlloc((nuint)(words2 * 8u));
+        NativeMemory.Clear(bits, (nuint)(words2 * 8u));
+        for (var i = 0; i < uniq; i++)
+        {
+            var t = events[i].Tick;
+            if (t < tl->Duration) bits[t >> 6] |= 1UL << (int)(t & 63);
+        }
+        tl->EventTickBits = bits;
+    }
+
+    static void SortEvents(LibraryEvent* a, int n)
+    {
+        if (n <= 1) return;
+        var sorted = true;
+        for (var i = 1; i < n; i++)
+        {
+            if (Greater(a[i - 1], a[i])) { sorted = false; break; }
+        }
+        if (sorted) return;
+        var scratch = (LibraryEvent*)NativeMemory.AlignedAlloc((nuint)n * (nuint)sizeof(LibraryEvent), 64);
+        try
+        {
+            var target = new Span<LibraryEvent>(a, n);
+            var source = target;
+            var destination = new Span<LibraryEvent>(scratch, n);
+            var width = 1;
+            while (width < n)
+            {
+                for (var left = 0; left < n; left += width * 2)
                 {
-                    for (var left = 0; left < n; left += width * 2)
-                    {
-                        var mid = Math.Min(left + width, n);
-                        var right = Math.Min(left + width * 2, n);
-                        MergeRun(source.Slice(left, mid - left), source.Slice(mid, right - mid), destination.Slice(left, right - left));
-                    }
-                    var tmp = source;
-                    source = destination;
-                    destination = tmp;
-                    width <<= 1;
+                    var mid = Math.Min(left + width, n);
+                    var right = Math.Min(left + width * 2, n);
+                    MergeRun(source.Slice(left, mid - left), source.Slice(mid, right - mid), destination.Slice(left, right - left));
                 }
-                if (!source.Overlaps(target)) source.CopyTo(target);
+                var tmp = source;
+                source = destination;
+                destination = tmp;
+                width <<= 1;
             }
-            finally
-            {
-                NativeMemory.AlignedFree(scratch);
-            }
+            if (!source.Overlaps(target)) source.CopyTo(target);
         }
-
-        static void MergeRun(Span<LibraryEvent> leftRun, Span<LibraryEvent> rightRun, Span<LibraryEvent> merged)
+        finally
         {
-            var i = 0;
-            var j = 0;
-            var k = 0;
-            while (i < leftRun.Length && j < rightRun.Length)
-            {
-                if (Greater(leftRun[i], rightRun[j])) merged[k++] = rightRun[j++];
-                else merged[k++] = leftRun[i++];
-            }
-            while (i < leftRun.Length) merged[k++] = leftRun[i++];
-            while (j < rightRun.Length) merged[k++] = rightRun[j++];
+            NativeMemory.AlignedFree(scratch);
         }
+    }
 
-        static bool Greater(LibraryEvent a, LibraryEvent b)
+    static void MergeRun(Span<LibraryEvent> leftRun, Span<LibraryEvent> rightRun, Span<LibraryEvent> merged)
+    {
+        var i = 0;
+        var j = 0;
+        var k = 0;
+        while (i < leftRun.Length && j < rightRun.Length)
         {
-            if (a.Tick != b.Tick) return a.Tick > b.Tick;
-            if (a.Kind != b.Kind) return a.Kind > b.Kind;
-            if (a.StepIndex != b.StepIndex) return a.StepIndex > b.StepIndex;
-            return a.Marker > b.Marker;
+            if (Greater(leftRun[i], rightRun[j])) merged[k++] = rightRun[j++];
+            else merged[k++] = leftRun[i++];
         }
+        while (i < leftRun.Length) merged[k++] = leftRun[i++];
+        while (j < rightRun.Length) merged[k++] = rightRun[j++];
+    }
+
+    static bool Greater(LibraryEvent a, LibraryEvent b)
+    {
+        if (a.Tick != b.Tick) return a.Tick > b.Tick;
+        if (a.Kind != b.Kind) return a.Kind > b.Kind;
+        if (a.StepIndex != b.StepIndex) return a.StepIndex > b.StepIndex;
+        return a.Marker > b.Marker;
     }
 }

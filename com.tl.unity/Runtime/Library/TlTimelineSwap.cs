@@ -1,9 +1,14 @@
+using System;
+using System.Runtime.CompilerServices;
 using Unity.Burst;
 using Unity.Burst.Intrinsics;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 using Unity.Entities.LowLevel.Unsafe;
+
+[assembly: InternalsVisibleTo("Tl.Unity.KindsPure")]
+[assembly: InternalsVisibleTo("Tl.Unity.Library.Tests")]
 
 namespace Tl.Unity
 {
@@ -22,10 +27,13 @@ namespace Tl.Unity
         public ushort DenseClock;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
         [ReadOnly] public NativeArray<ushort> Swapped;
+        [NativeDisableUnsafePtrRestriction] internal ulong* Changes;
+        internal int ChangeCount;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
             var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
+            var changes = new ReadOnlySpan<ulong>(Changes, ChangeCount);
             var clocks = chunk.Has(ref ClockHandle) ? (ushort*)chunk.GetNativeArray(ref ClockHandle).GetUnsafeReadOnlyPtr() : null;
             var kinds = Index.KindCount;
             var buffers = stackalloc UnsafeUntypedBufferAccessor[kinds > 0 ? kinds : 1];
@@ -49,6 +57,12 @@ namespace Tl.Unity
                 {
                     ref var s = ref cells[i];
                     if (s.Timeline == 0) continue;
+                    if ((s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0)
+                    {
+                        var history = cursor.HistoryOf(row, i);
+                        history.Rebind(changes, 0);
+                        cursor.SetHistory(row, i, history);
+                    }
                     if (!IsSwapped(s.Timeline)) continue;
                     var tables = Index.Tables;
                     var clock = clocks == null ? (ushort)0 : clocks[row];
