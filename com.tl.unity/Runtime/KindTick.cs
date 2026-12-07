@@ -40,7 +40,7 @@ namespace Tl.Unity
             {
                 var buffer = playbacks[row];
                 var slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
-                if (!DenseSlots.IsDense(slots, buffer.Length)) continue;
+                if (!DenseSlots.IsDense(slots, buffer.Length) || DenseSlots.TakeExactPulses(slots)) continue;
                 for (var i = 0; i < buffer.Length; i++)
                 {
                     var slot = slots + i;
@@ -601,7 +601,7 @@ namespace Tl.Unity
                     raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
                     n = buffer.Length;
                     var sampled = ctx.Copies != null && ctx.Copies[row].Copies != 0;
-                    if (ready && !pending && !sampled && !ctx.HasEntries(row) && Densify(raw, n, leave, to, cells))
+                    if (ready && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells))
                     {
                         if (horizons != null) horizons[row] = 0;
                     }
@@ -616,6 +616,7 @@ namespace Tl.Unity
             if (n == 0 || n > KindDense.MaxSlots) return false;
             var space = Space;
             var live = false;
+            var exactPulses = false;
             for (var i = 0; i < n; i++)
             {
                 var s = raw + i;
@@ -627,7 +628,8 @@ namespace Tl.Unity
                 var t = s->Timeline - 1;
                 if ((uint)t >= (uint)space->Timelines || (s->Flags & ~(global::Tl.PlaybackFlags.Reverse | global::Tl.PlaybackFlags.HasSideState)) != 0 || (s->Rate | s->Phase) != 0) return false;
                 if (Dense->Eligible[t] == 0 || s->Tick >= space->Duration[t] || s->Channel != space->Channel[t]) return false;
-                if (cells != null && HasDensePulse(cells, space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick))) return false;
+                if (cells != null)
+                    exactPulses |= HasDensePulse(cells, space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick));
                 live = true;
             }
             if (!live) return false;
@@ -641,6 +643,7 @@ namespace Tl.Unity
                 DenseSlots.SetDue(s, (ushort)(from + StepDir * (int)(record & DenseSlots.GapMask)), DenseSlots.ExactEnd(record, s->Flags));
             }
             raw->Phase |= DenseSlots.Marker;
+            if (exactPulses) raw->Phase |= DenseSlots.ExactPulses;
             return true;
         }
 
@@ -990,9 +993,9 @@ namespace Tl.Unity
             return ((row < 64 ? bits.ULong0 : bits.ULong1) >> (row & 63) & 1) != 0;
         }
 
-        internal bool HasEntries(int row)
+        internal bool HasEntries(int row, ulong kinds)
         {
-            for (var kinds = Reach; kinds != 0; kinds &= kinds - 1)
+            for (kinds &= Reach; kinds != 0; kinds &= kinds - 1)
                 if (Buffer((int)global::Unity.Mathematics.math.tzcnt(kinds))->GetBufferLength(row) != 0)
                     return true;
             return false;

@@ -186,6 +186,65 @@ namespace KindPure
             Assert.AreEqual(health, entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public unsafe void CertifiedSpillMatchesExplicitPulsesNextHistoryAndKeys(bool disableDamage, bool skipConsumers)
+        {
+            var library = PureControls.SpilledLibrary();
+            using var dense = new PureWorld(1, library, true);
+            using var plain = new PureWorld(1, library, false);
+            var arms = new[] { dense, plain };
+            var slots = stackalloc global::Tl.Playback[5];
+            for (var step = 0; step < 17; step++)
+            {
+                foreach (var arm in arms)
+                {
+                    var entity = arm.Rows[0];
+                    var entities = arm.Entities;
+                    if (step == 2)
+                    {
+                        var requests = entities.GetBuffer<TimelineRequest>(entity);
+                        requests.Add(TimelineRequest.Start(0, 1, 0, 17));
+                        for (uint key = 31; key <= 34; key++) requests.Add(TimelineRequest.Start(0, 3, 0, key));
+                    }
+                    if (step == 5)
+                    {
+                        if (disableDamage) entities.SetComponentEnabled<DamageEnabled>(entity, false);
+                        else arm.Damage(0, 11);
+                    }
+                    if (step == 6 && disableDamage) entities.SetComponentEnabled<DamageEnabled>(entity, true);
+                    if (step == 14) entities.GetBuffer<TimelineRequest>(entity).Add(TimelineRequest.StopInstance(0, 32));
+                    if (step == 15) arm.Request(0, global::Tl.RequestOp.Stop, 3, 0);
+                    arm.Step(step < 12, true, !skipConsumers || step != 5);
+                }
+                Assert.AreEqual("", FirstDifference(dense, plain, step));
+                Assert.AreEqual(plain.Hash(), dense.Hash(), "step " + step);
+                Assert.AreEqual(0, plain.DenseRows());
+                if (step == 4 || step == 5 || step == 11)
+                    Assert.AreEqual(1, dense.DenseRowsWiderThan(4));
+                if (step == 5 || step == 10 || step == 13 || step == 16)
+                {
+                    var count = TimelineTicks.Read(dense.Entities, dense.Rows[0], slots, 5);
+                    Assert.AreEqual(step == 10 ? 2 : 1, slots[0].Timeline);
+                    if (step == 5) Assert.AreEqual(3, slots[0].Tick);
+                    if (step == 13) Assert.AreEqual(7, slots[0].Tick);
+                    if (step == 16)
+                        for (var i = 1; i < count; i++) Assert.AreEqual(0, slots[i].Timeline);
+                }
+                if (step == 14)
+                {
+                    var side = dense.Entities.GetBuffer<PlaybackSideState>(dense.Rows[0], true);
+                    var keys = new uint[5];
+                    for (var i = 0; i < side.Length; i++) keys[side[i].Slot] = side[i].InstanceKey;
+                    CollectionAssert.AreEqual(new uint[] { 17, 31, 0, 33, 34 }, keys);
+                }
+                if (step >= 4 && step <= 6)
+                    Assert.AreEqual(disableDamage || step == 4 ? 1_000_000 : 999_982,
+                        dense.Entities.GetComponentData<Vitals_HealthData>(dense.Rows[0]).Value.Value);
+            }
+        }
+
         [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
@@ -225,7 +284,7 @@ namespace KindPure
             else
             {
                 var dotNet = DotNetDenseRowSteps(control);
-                var least = control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
+                var least = control == PureControl.Mixed ? 839 : control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
                 Assert.GreaterOrEqual(denseRowSteps, least, control + " with " + rows + " rows: only " + denseRowSteps + " of " + PureControls.Rows * steps + " row-steps ran dense; the .NET host runs " + dotNet + " of them dense");
                 if (control == PureControl.Rates) Assert.AreEqual(0, denseWhileRated, "Rates: a row ran dense while one of its playbacks was rated");
             }

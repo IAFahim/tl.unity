@@ -79,11 +79,20 @@ namespace Tl.Unity
     public static unsafe class DenseSlots
     {
         internal const uint SideBoundary = 0x8000u, GapMask = 0x7FFFu;
+        internal const byte ExactPulses = 0x20;
         public const byte Marker = 0x80;
         public const byte ExactAtDue = 0x40;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsDense(global::Tl.Playback* slots, int count) => count != 0 && (slots->Phase & Marker) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TakeExactPulses(global::Tl.Playback* slots)
+        {
+            if ((slots->Phase & ExactPulses) == 0) return false;
+            slots->Phase &= unchecked((byte)~ExactPulses);
+            return true;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ushort DueOf(global::Tl.Playback* slot) => (ushort)(slot->Channel | slot->Rate << 8);
