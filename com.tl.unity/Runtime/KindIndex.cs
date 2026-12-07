@@ -80,6 +80,8 @@ namespace Tl.Unity
 
     public unsafe struct KindIndex
     {
+        const int PulseValuesPrepared = 1;
+
         public int TimelineCount;
         public int KindCount;
         public global::Tl.LibraryTimeline* Timelines;
@@ -185,7 +187,8 @@ namespace Tl.Unity
         public global::Tl.ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (global::Tl.ParamType)ParamTypes[param] : global::Tl.ParamType.Float;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null && PulseValuesTable[kind].Data == null && PulseValuesTable[kind].Cells >= 0;
+        public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null &&
+            PulseValuesTable[kind].Part != PulseValuesPrepared;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
@@ -201,6 +204,128 @@ namespace Tl.Unity
         internal void ClearPulseLanes()
         {
             for (var i = 0; i < KindCount * ThreadCount; i++) PulseLanes[i].Count = 0;
+        }
+
+        internal sealed class PendingPulses : IDisposable
+        {
+            readonly KindIndex _source;
+            readonly KindIndex _target;
+            readonly List<(int Source, int Target, Dictionary<int, (int Cell, int Offset)> Cells, global::Tl.KindPulseValues Values)> _kinds =
+                new List<(int, int, Dictionary<int, (int, int)>, global::Tl.KindPulseValues)>();
+
+            PendingPulses(in KindIndex source, in KindIndex target)
+            {
+                _source = source;
+                _target = target;
+            }
+
+            internal static PendingPulses Prepare(in KindIndex source, in KindIndex target)
+            {
+                PendingPulses pending = null;
+                try
+                {
+                    for (var kind = 0; kind < source.KindCount; kind++)
+                    {
+                        var lanes = source.PulseLanes + kind * source.ThreadCount;
+                        var thread = 0;
+                        while (thread < source.ThreadCount && lanes[thread].Count == 0) thread++;
+                        if (thread == source.ThreadCount) continue;
+                        pending ??= new PendingPulses(in source, in target);
+                        var next = target.Sec.IndexOf(source.Sec.NameOf(kind));
+                        if (next < 0 || (target.Bound >> next & 1) == 0) continue;
+                        pending.PrepareKind(kind, next, lanes);
+                    }
+                    return pending;
+                }
+                catch
+                {
+                    pending?.Dispose();
+                    throw;
+                }
+            }
+
+            void PrepareKind(int sourceKind, int targetKind, KindPulseLane* lanes)
+            {
+                var source = _source.PulseValuesTable[sourceKind];
+                var target = _target.PulseValuesTable[targetKind];
+                var firstCell = Math.Max(target.Cells, _target.PulseCellCount());
+                var firstValue = target.Data == null ? 0 : target.Start[target.Cells];
+                var cells = new Dictionary<int, (int Cell, int Offset)>();
+                var valueCount = firstValue;
+                for (var thread = 0; thread < _source.ThreadCount; thread++)
+                    for (var i = 0; i < lanes[thread].Count; i++)
+                    {
+                        var cell = lanes[thread].Items[i].Cell;
+                        if (cells.TryAdd(cell, (checked(firstCell + cells.Count), valueCount)))
+                            valueCount = checked(valueCount + (source.Start[cell + 1] - source.Start[cell]));
+                    }
+                var cellCount = checked(firstCell + cells.Count);
+                var values = default(global::Tl.KindPulseValues);
+                values.Bytes = ((long)cellCount + 1) * sizeof(int) + (long)valueCount * source.Stride;
+                if (values.Bytes > int.MaxValue)
+                    throw new InvalidOperationException("Tl: migrated pulse table would exceed 2 GB.");
+                values.Stride = source.Stride;
+                values.Cells = cellCount;
+                values.Part = target.Part;
+                try
+                {
+                    values.Start = Zeroed<int>(cellCount + 1);
+                    values.Data = ZeroedBytes((long)valueCount * source.Stride, 64);
+                    if (target.Data != null)
+                    {
+                        UnsafeUtility.MemCpy(values.Start, target.Start, (target.Cells + 1L) * sizeof(int));
+                        UnsafeUtility.MemCpy(values.Data, target.Data, (long)firstValue * source.Stride);
+                    }
+                    foreach (var pair in cells)
+                    {
+                        var (cell, offset) = pair.Value;
+                        var start = source.Start[pair.Key];
+                        var count = source.Start[pair.Key + 1] - start;
+                        values.Start[cell] = offset;
+                        UnsafeUtility.MemCpy(values.Data + (long)offset * source.Stride, source.Data + (long)start * source.Stride, (long)count * source.Stride);
+                    }
+                    values.Start[cellCount] = valueCount;
+                    _kinds.Add((sourceKind, targetKind, cells, values));
+                }
+                catch
+                {
+                    Free(values.Start);
+                    Free(values.Data);
+                    throw;
+                }
+            }
+
+            internal void Commit()
+            {
+                foreach (var kind in _kinds)
+                {
+                    ref var values = ref _target.PulseValuesTable[kind.Target];
+                    Free(values.Start);
+                    Free(values.Data);
+                    values = kind.Values;
+                    for (var thread = 0; thread < _source.ThreadCount; thread++)
+                    {
+                        ref var source = ref _source.PulseLanes[kind.Source * _source.ThreadCount + thread];
+                        ref var target = ref _target.PulseLanes[kind.Target * _target.ThreadCount + thread];
+                        for (var i = 0; i < source.Count; i++)
+                            source.Items[i].Cell = kind.Cells[source.Items[i].Cell].Cell;
+                        (source, target) = (target, source);
+                    }
+                    *_target.TickFastPulses |= 1ul << kind.Target;
+                }
+                if (_kinds.Count != 0) *_target.TickOrderVersion = *_source.TickOrderVersion;
+                _source.ClearPulseLanes();
+                _kinds.Clear();
+            }
+
+            public void Dispose()
+            {
+                foreach (var kind in _kinds)
+                {
+                    Free(kind.Values.Start);
+                    Free(kind.Values.Data);
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -653,20 +778,31 @@ namespace Tl.Unity
             }
         }
 
-        public void PulseValues<T, TEval>(int kind, ref TEval eval) where T : unmanaged where TEval : struct, global::Tl.IKindSpanValues<T>
+        int PulseCellCount()
         {
-            if ((uint)kind >= (uint)KindCount) return;
-            var v = PulseValuesTable + kind;
-            if (v->Data != null || v->Cells < 0) return;
-            if (PerEntity(kind)) { v->Cells = -1; return; }
             long cellsLong = 0;
             for (var tl = 0; tl < TimelineCount; tl++)
                 if (PulseBase[tl] >= 0)
                     cellsLong = Math.Max(cellsLong, ((long)PulseBase[tl] + Timelines[tl].Duration) * 2L);
             if (cellsLong > int.MaxValue - 1)
                 throw new InvalidOperationException("Tl: precombined pulse table would exceed 2 GB.");
-            var cells = (int)cellsLong;
-            var start = Zeroed<int>(cells + 1);
+            return (int)cellsLong;
+        }
+
+        public void PulseValues<T, TEval>(int kind, ref TEval eval) where T : unmanaged where TEval : struct, global::Tl.IKindSpanValues<T>
+        {
+            if (!NeedsPulseValues(kind)) return;
+            var v = PulseValuesTable + kind;
+            if (PerEntity(kind))
+            {
+                if (v->Data == null) v->Cells = -1;
+                v->Part = PulseValuesPrepared;
+                return;
+            }
+            var cells = PulseCellCount();
+            var combinedCells = Math.Max(cells, v->Cells);
+            var carried = v->Data == null ? 0 : v->Start[v->Cells];
+            var start = Zeroed<int>(combinedCells + 1);
             byte* data = null;
             var committed = false;
             try
@@ -681,10 +817,13 @@ namespace Tl.Unity
                     if (pass == 1)
                     {
                         start[cells] = total;
-                        var dataBytes = (long)Math.Max(1, total) * stride;
+                        for (var c = cells + 1; c <= combinedCells; c++) start[c] = checked(total + v->Start[c]);
+                        var dataBytes = Math.Max(1L, (long)total + carried) * stride;
                         if (dataBytes > int.MaxValue)
                             throw new InvalidOperationException("Tl: precombined pulse table would exceed 2 GB.");
                         data = ZeroedBytes(dataBytes, align);
+                        if (carried != 0)
+                            UnsafeUtility.MemCpy(data + (long)total * stride, v->Data, (long)carried * stride);
                     }
                     var cursor = 0;
                     for (var tl = 0; tl < TimelineCount; tl++)
@@ -729,11 +868,14 @@ namespace Tl.Unity
                         }
                     }
                 }
+                Free(v->Start);
+                Free(v->Data);
                 v->Start = start;
                 v->Data = data;
                 v->Stride = stride;
-                v->Cells = cells;
-                v->Bytes = (long)(cells + 1) * 4 + (long)total * stride;
+                v->Cells = combinedCells;
+                v->Part = PulseValuesPrepared;
+                v->Bytes = (combinedCells + 1L) * sizeof(int) + ((long)total + carried) * stride;
                 *TablePulses |= 1ul << kind;
                 committed = true;
             }

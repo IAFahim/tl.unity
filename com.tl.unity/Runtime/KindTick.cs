@@ -137,7 +137,7 @@ namespace Tl.Unity
                         if (!info.Chunk.Has(ref enabled) || !info.Chunk.IsComponentEnabled(ref enabled, info.IndexInChunk)) continue;
                         ref var hit = ref items[i];
                         var c = hit.Cell;
-                        if (starts == null || (uint)c >= (uint)pv->Cells || hit.Timeline == 0 || hit.Timeline > Index.TimelineCount) continue;
+                        if (starts == null || (uint)c >= (uint)pv->Cells || hit.Timeline == 0) continue;
                         var provenance = hit.Provenance;
                         provenance.Batch = 1;
                         if (Requests.HasBuffer(e) && Requests[e].Length != 0 && Deferred.HasBuffer(e))
@@ -1092,7 +1092,7 @@ namespace Tl.Unity
             for (var h = pending.Length - 1; h >= 0; h--)
             {
                 var hit = pending[h];
-                if ((uint)hit.Provenance.Batch != Generation || hit.Timeline == 0 || hit.Timeline > Index->TimelineCount ||
+                if ((uint)hit.Provenance.Batch != Generation || hit.Timeline == 0 ||
                     hit.Kind >= Index->KindCount || Index->PulseValuesTable == null) continue;
                 EnsureReach();
                 if ((Reach & (1ul << hit.Kind)) == 0 || !IsEnabled(row, hit.Kind)) continue;

@@ -192,10 +192,7 @@ namespace Tl.Unity
             Free(dense->Leave);
             dense->Leave = null;
             if (!dense->Fits || dense->Table == null || dense->SpanKinds == 0) return;
-            var lanes = 0ul;
-            for (var k = 0; k < index.KindCount && k < 64; k++)
-                if ((dense->LaneKinds >> k & 1) != 0 && index.PulseValuesTable[k].Data != null)
-                    lanes |= 1ul << k;
+            var lanes = dense->LaneKinds & *index.TablePulses;
             dense->Lanes = lanes;
             for (var t = 0; t < index.TimelineCount; t++)
             {

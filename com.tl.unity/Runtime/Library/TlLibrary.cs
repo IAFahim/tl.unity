@@ -23,11 +23,22 @@ namespace Tl.Unity
             public global::Tl.LibraryParamDecl[] Decls;
         }
 
-        readonly List<Entry> _entries = new List<Entry>();
+        sealed class PublishedTables
+        {
+            public global::Tl.TimelineWorld World;
+            public KindIndex Kinds;
+            public List<Entry> Entries;
+        }
+
+        List<Entry> _entries = new List<Entry>();
         readonly Dictionary<Hash128, ushort> _ids = new Dictionary<Hash128, ushort>();
         readonly global::Tl.LibrarySettings _settings;
         global::Tl.TimelineWorld _world;
         KindIndex _kinds;
+        PublishedTables _retired;
+        World _publisher;
+        Entity _publishedEntity;
+        uint _publishedStamp;
         bool _disposed;
 
         public TlLibrary() : this(global::Tl.LibrarySettings.Default)
@@ -80,32 +91,85 @@ namespace Tl.Unity
             return result;
         }
 
-        public Entity Publish(EntityManager manager)
+        public Entity Publish(EntityManager manager) => PublishToWorld(manager, Entity.Null, null);
+
+        internal void Publish(EntityManager manager, Entity entity, IReadOnlyList<ushort> swapped = null)
+            => PublishToWorld(manager, entity, swapped);
+
+        Entity PublishToWorld(EntityManager manager, Entity holder, IReadOnlyList<ushort> swapped)
         {
             if (!IsLoaded)
                 throw new InvalidOperationException("Tl: the library is not loaded.");
+            CheckPublisher(manager);
             using var libraries = manager.CreateEntityQuery(typeof(TimelineLibrary));
-            var entity = libraries.IsEmptyIgnoreFilter ? manager.CreateEntity() : libraries.GetSingletonEntity();
-            Publish(manager, entity);
+            var replacing = !libraries.IsEmptyIgnoreFilter;
+            var entity = replacing ? libraries.GetSingletonEntity() : holder == Entity.Null ? manager.CreateEntity() : holder;
+            manager.CompleteAllTrackedJobs();
+            var previous = replacing ? manager.GetComponentData<TimelineLibrary>(entity) : default;
+            var migrate = previous.Kinds.Publication != 0 && previous.Kinds.Publication == previous.Generation &&
+                previous.Kinds.Stamp != _kinds.Stamp;
+            using var pending = migrate ? KindIndex.PendingPulses.Prepare(in previous.Kinds, in _kinds) : null;
+            if (swapped == null && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
+                swapped = SwapsSincePublication();
+            TlTimelineSwapJob.Run(manager, _kinds, swapped);
+            var component = Component;
+            component.Generation = KindStamps.Next();
+            component.Kinds.Publication = component.Generation;
+            if (replacing)
+                manager.SetComponentData(entity, component);
+            else
+            {
+                if (!manager.HasComponent<TimelineStep>(entity))
+                    manager.AddComponentData(entity, new TimelineStep { Forward = true });
+                if (!manager.HasBuffer<ClosedPlayback>(entity))
+                    manager.AddBuffer<ClosedPlayback>(entity);
+                manager.AddComponentData(entity, component);
+            }
+            pending?.Commit();
+            ReleaseRetired();
+            _publisher = manager.World;
+            _publishedEntity = entity;
+            _publishedStamp = _kinds.Stamp;
+            Generation = component.Generation;
             return entity;
         }
 
-        internal void Publish(EntityManager manager, Entity entity, IReadOnlyList<ushort> swapped = null)
+        void CheckPublisher(EntityManager manager)
         {
-            manager.CompleteAllTrackedJobs();
-            TlTimelineSwapJob.Run(manager, _kinds, swapped);
-            _kinds.ClearPulseLanes();
-            Generation = KindStamps.Next();
-            var component = Component;
-            component.Kinds.Publication = Generation;
-            if (!manager.HasComponent<TimelineLibrary>(entity))
-            {
-                manager.AddComponentData(entity, new TimelineStep { Forward = true });
-                manager.AddBuffer<ClosedPlayback>(entity);
-                manager.AddComponentData(entity, component);
-            }
-            else
-                manager.SetComponentData(entity, component);
+            if (_publisher != null && _publisher != manager.World && OwnsPublishedComponent())
+                throw new InvalidOperationException("Tl: a library can be published in one world at a time.");
+        }
+
+        bool OwnsPublishedComponent()
+        {
+            if (_publisher == null || !_publisher.IsCreated)
+                return false;
+            var manager = _publisher.EntityManager;
+            return manager.Exists(_publishedEntity) && manager.HasComponent<TimelineLibrary>(_publishedEntity) &&
+                manager.GetComponentData<TimelineLibrary>(_publishedEntity).Kinds.Stamp == _publishedStamp;
+        }
+
+        IReadOnlyList<ushort> SwapsSincePublication()
+        {
+            if (_retired == null)
+                return Array.Empty<ushort>();
+            var published = _retired.Entries;
+            if (published.Count == 0)
+                return null;
+            List<ushort> changed = null;
+            for (var i = 0; i < published.Count; i++)
+                if (published[i].Content != _entries[i].Content)
+                    (changed ??= new List<ushort>()).Add((ushort)(i + 1));
+            return changed == null ? Array.Empty<ushort>() : (IReadOnlyList<ushort>)changed;
+        }
+
+        void ReleaseRetired()
+        {
+            if (_retired == null)
+                return;
+            _retired.Kinds.Dispose();
+            _retired.World.Dispose();
+            _retired = null;
         }
 
         public bool Add(IReadOnlyList<BlobAssetReference<TlTimelineBlob>> blobs, List<string> errors)
@@ -165,8 +229,7 @@ namespace Tl.Unity
             }
             if (!Load(bytes, errors))
                 return false;
-            _entries.Clear();
-            _entries.AddRange(entries);
+            _entries = entries;
             _ids.Clear();
             for (var i = 0; i < _entries.Count; i++)
                 _ids[_entries[i].Asset] = (ushort)(i + 1);
@@ -181,6 +244,16 @@ namespace Tl.Unity
             if (_disposed)
                 return;
             _disposed = true;
+            if (OwnsPublishedComponent())
+            {
+                var manager = _publisher.EntityManager;
+                manager.CompleteAllTrackedJobs();
+                manager.RemoveComponent<TimelineLibrary>(_publishedEntity);
+                manager.RemoveComponent<TimelineStep>(_publishedEntity);
+                manager.RemoveComponent<ClosedPlayback>(_publishedEntity);
+            }
+            ReleaseRetired();
+            _publisher = null;
             if (_world != null)
             {
                 _kinds.Dispose();
@@ -329,8 +402,13 @@ namespace Tl.Unity
             }
             if (_world != null)
             {
-                _kinds.Dispose();
-                _world.Dispose();
+                if (_kinds.Stamp == _publishedStamp)
+                    _retired = new PublishedTables { World = _world, Kinds = _kinds, Entries = _entries };
+                else
+                {
+                    _kinds.Dispose();
+                    _world.Dispose();
+                }
             }
             _world = world;
             _kinds = kinds;

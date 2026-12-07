@@ -427,32 +427,137 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(1000, game.Health(0));
         }
 
-        [Test]
-        public unsafe void RepublishingTheSameLibraryDropsPendingFastHits()
+        [TestCase("add", false, "tick")]
+        [TestCase("add", true, "tick")]
+        [TestCase("add", false, "defer")]
+        [TestCase("add", true, "defer")]
+        [TestCase("catalog", false, "tick")]
+        [TestCase("catalog", true, "tick")]
+        [TestCase("catalog", false, "dispatch")]
+        [TestCase("catalog", true, "dispatch")]
+        [TestCase("shorter", false, "tick")]
+        [TestCase("same", false, "tick")]
+        public void PublishingKeepsTheOutcomeOfAnAdmittedHit(string change, bool disable, string delivery)
         {
             using var blobs = new KindGameBlobs();
-            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
-            game.Step();
-            game.Step();
-            game.Start(0, KindWorld.Stomp);
-            game.Step();
-            game.Step();
-            game.TickHandle.Update(game.World.Unmanaged);
-            game.Entities.CompleteAllTrackedJobs();
+            var defer = delivery == "defer";
+            var control = Run(false);
+            CollectionAssert.AreEqual(control, Run(true));
+            var health = disable ? 1000 : 975;
+            CollectionAssert.AreEqual(defer ? new[] { 1000, disable ? 0 : 1, health, 0, health, 0 } :
+                new[] { health, 0, health, 0, health, 0 }, control);
 
-            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            var previous = published.GetSingleton<TimelineLibrary>();
-            var kind = previous.Kinds.Sec.IndexOf("KindGame.Damage");
-            var pending = 0;
-            for (var thread = 0; thread < previous.Kinds.ThreadCount; thread++)
-                pending += previous.Kinds.PulseLanes[kind * previous.Kinds.ThreadCount + thread].Count;
-            Assert.AreEqual(1, pending);
+            int[] Run(bool publish)
+            {
+                using var otherBlobs = change == "catalog" && publish ? new KindGameBlobs(shiftCatalog: true) : null;
+                using var replacement = publish && (change == "catalog" || change == "shorter")
+                    ? new TlLibrary((otherBlobs ?? blobs).Settings) : null;
+                using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+                var manager = game.Entities;
+                var row = FireStompPulse(game);
+                Assert.AreEqual(1000, game.Health(0));
+                if (disable) manager.SetComponentEnabled<DamageEnabled>(row, false);
+                using var published = manager.CreateEntityQuery(typeof(TimelineLibrary));
+                using var handles = manager.CreateEntityQuery(typeof(TlLibraryHandle));
+                var library = handles.GetSingleton<TlLibraryHandle>().Library;
+                var previous = published.GetSingleton<TimelineLibrary>();
+                var previousEntity = published.GetSingletonEntity();
+                if (publish)
+                {
+                    var errors = new List<string>();
+                    if (change == "add")
+                    {
+                        var waltz = blobs.Names.IndexOf("waltz");
+                        using var newTimeline = TlTimelineBlobs.Create(KindGameBlobs.AssetOf("late waltz"), blobs.TickRate,
+                            "late waltz", Tlb(blobs, waltz), TlTimelineBlobs.ToArray(ref blobs.Blobs[waltz].Value.Kinds), null);
+                        Assert.IsTrue(library.Add(new[] { newTimeline }, errors), string.Join("\n", errors));
+                        Assert.AreEqual(12, library.Find("late waltz"));
+                    }
+                    if (replacement != null)
+                    {
+                        IReadOnlyList<BlobAssetReference<TlTimelineBlob>> next = change == "catalog"
+                            ? otherBlobs.Blobs : new[] { blobs.Blobs[blobs.Names.IndexOf("jump")] };
+                        Assert.IsTrue(replacement.Add(next, errors), string.Join("\n", errors));
+                        Assert.AreEqual(previousEntity, replacement.Publish(manager));
+                        var current = published.GetSingleton<TimelineLibrary>();
+                        if (change == "catalog")
+                            Assert.AreEqual(previous.Kinds.KindOf(DamageKind.Id) + 1, current.Kinds.KindOf(DamageKind.Id));
+                        else
+                            Assert.AreEqual(1, current.View.TimelineCount);
+                        library.Dispose();
+                    }
+                    else
+                        Assert.AreEqual(previousEntity, library.Publish(manager));
+                    Assert.AreEqual(1, published.CalculateEntityCount());
+                    Assert.AreNotEqual(previous.Generation, published.GetSingleton<TimelineLibrary>().Generation);
+                }
 
-            using var handles = game.Entities.CreateEntityQuery(typeof(TlLibraryHandle));
-            Republish(game, published, handles.GetSingleton<TlLibraryHandle>().Library, Array.Empty<ushort>());
-            Assert.AreNotEqual(previous.Generation, published.GetSingleton<TimelineLibrary>().Generation);
-            game.Step();
-            Assert.AreEqual(1000, game.Health(0));
+                if (delivery == "defer") DeferStompPulse(game, row, disable ? 0 : 1);
+                else if (delivery == "dispatch") game.VitalsHandle.Update(game.World.Unmanaged);
+                else game.Step();
+                var firstHealth = game.Health(0);
+                var firstDeferred = manager.GetBuffer<DeferredKindPulse>(row, true).Length;
+                if (defer)
+                {
+                    manager.SetEnabled(row, true);
+                    game.Step();
+                }
+                var secondHealth = game.Health(0);
+                var secondDeferred = manager.GetBuffer<DeferredKindPulse>(row, true).Length;
+                if (disable) manager.SetComponentEnabled<DamageEnabled>(row, true);
+                game.Step();
+                return new[] { firstHealth, firstDeferred, secondHealth, secondDeferred, game.Health(0),
+                    manager.GetBuffer<DeferredKindPulse>(row, true).Length };
+            }
+        }
+
+        [Test]
+        public void AddLeavesThePublishedRevisionUsableUntilPublish()
+        {
+            using var blobs = new KindGameBlobs();
+            using var changed = new KindGameBlobs(jumpStamina: -2);
+            using var latest = new KindGameBlobs(jumpStamina: -3);
+            var control = Run(false);
+            CollectionAssert.AreEqual(control, Run(true));
+            CollectionAssert.AreEqual(new[] { -1, -3 }, control);
+
+            int[] Run(bool addBeforeTick)
+            {
+                using var game = new KindWorld(2, false, world => FromBlobs(world, blobs));
+                var manager = game.Entities;
+                using var handles = manager.CreateEntityQuery(typeof(TlLibraryHandle));
+                using var published = manager.CreateEntityQuery(typeof(TimelineLibrary));
+                var library = handles.GetSingleton<TlLibraryHandle>().Library;
+                var entity = published.GetSingletonEntity();
+                var generation = published.GetSingleton<TimelineLibrary>().Generation;
+                var errors = new List<string>();
+                var jump = blobs.Names.IndexOf("jump");
+                if (addBeforeTick)
+                {
+                    Assert.IsTrue(library.Add(new[] { changed.Blobs[jump] }, errors), string.Join("\n", errors));
+                    Assert.IsTrue(library.Add(new[] { latest.Blobs[jump] }, errors), string.Join("\n", errors));
+                    Assert.AreNotEqual(generation, library.Generation);
+                }
+
+                game.Start(0, KindWorld.Jump);
+                game.Step();
+                var before = game.Stamina(0);
+                Assert.AreEqual(generation, published.GetSingleton<TimelineLibrary>().Generation);
+                if (!addBeforeTick)
+                    Assert.IsTrue(library.Add(new[] { latest.Blobs[jump] }, errors), string.Join("\n", errors));
+
+                Assert.AreEqual(entity, library.Publish(manager));
+                Assert.AreEqual(1, published.CalculateEntityCount());
+                Assert.AreNotEqual(generation, published.GetSingleton<TimelineLibrary>().Generation);
+                game.Start(1, KindWorld.Jump);
+                game.Step();
+                var after = game.Stamina(1);
+                library.Dispose();
+                Assert.AreEqual(0, published.CalculateEntityCount());
+                Assert.IsFalse(manager.HasComponent<TimelineStep>(entity));
+                Assert.IsFalse(manager.HasBuffer<ClosedPlayback>(entity));
+                return new[] { before, after };
+            }
         }
 
         [TestCase(false, false, 975)]
@@ -555,12 +660,12 @@ namespace Tl.Unity.Library.Tests
             return game.Rows[0];
         }
 
-        static void DeferStompPulse(KindWorld game, Entity row)
+        static void DeferStompPulse(KindWorld game, Entity row, int expected = 1)
         {
             game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Pause(0, KindWorld.Stomp));
             game.Entities.SetEnabled(row, false);
             game.TickHandle.Update(game.World.Unmanaged);
-            Assert.AreEqual(1, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            Assert.AreEqual(expected, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
         }
 
         [Test]
