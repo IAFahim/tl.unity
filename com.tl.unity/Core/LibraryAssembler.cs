@@ -1,6 +1,7 @@
-using System.Buffers.Binary;
+using Bin = System.Buffers.Binary.BinaryPrimitives;
 using System.Security.Cryptography;
 using System.Text;
+using static Tl.LibraryLayout;
 
 namespace Tl;
 
@@ -21,8 +22,8 @@ internal static class LibraryLayout
     internal const int KindTimelineRowBytes = 48;
     internal const uint ParamMagic = 0x4D415250u;
     internal const int ParamHead = 16, ParamDecl = 8, ParamRow = 12;
-    internal static uint U32(ReadOnlySpan<byte> b, int o = 0) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(o));
-    internal static void Put(Span<byte> b, int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(b.Slice(o), v);
+    internal static uint U32(ReadOnlySpan<byte> b, int o = 0) => Bin.ReadUInt32LittleEndian(b.Slice(o));
+    internal static void Put(Span<byte> b, int o, uint v) => Bin.WriteUInt32LittleEndian(b.Slice(o), v);
 }
 
 public struct LibraryPart
@@ -75,7 +76,7 @@ public static class LibraryAssembler
         for (var i = 0; i < parts.Count; i++)
             tlbs[i] = Patched(parts[i], parts.Count);
         var payloads = Payloads(parts, out var catalog);
-        capacities = catalog == null ? Array.Empty<KindCapacity>() : Plan(parts, payloads, catalog, settings);
+        capacities = catalog == null ? [] : Plan(parts, payloads, catalog, settings);
         byte[]? section = null;
         foreach (var payload in payloads)
             if (payload != null && payload.KindMask != 0)
@@ -112,21 +113,21 @@ public static class LibraryAssembler
             nameBytes += names[d].Length;
         }
         rows.Sort((a, b) => a.Key.CompareTo(b.Key));
-        var declAt = LibraryLayout.ParamHead;
-        var entryAt = declAt + decls.Count * LibraryLayout.ParamDecl;
-        var nameAt = entryAt + rows.Count * LibraryLayout.ParamRow;
+        var declAt = ParamHead;
+        var entryAt = declAt + decls.Count * ParamDecl;
+        var nameAt = entryAt + rows.Count * ParamRow;
         var section = new byte[(nameAt + nameBytes + 7) & ~7];
         var span = section.AsSpan();
-        Put(span, 0, LibraryLayout.ParamMagic);
+        Put(span, 0, ParamMagic);
         Put(span, 4, (uint)decls.Count);
         Put(span, 8, (uint)rows.Count);
         Put(span, 12, (uint)nameBytes);
         var nameCursor = 0;
         for (var d = 0; d < decls.Count; d++)
         {
-            var at = declAt + d * LibraryLayout.ParamDecl;
+            var at = declAt + d * ParamDecl;
             Put(span, at, (uint)nameCursor);
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 4), (ushort)names[d].Length);
+            Bin.WriteUInt16LittleEndian(span.Slice(at + 4), (ushort)names[d].Length);
             section[at + 6] = (byte)decls[d].Type;
             names[d].CopyTo(section, nameAt + nameCursor);
             nameCursor += names[d].Length;
@@ -137,13 +138,13 @@ public static class LibraryAssembler
             var param = decls.FindIndex(d => d.Name == binding.Name);
             if (param < 0 || !ParamFits(decls[param].Type, binding.Width) || r > 0 && rows[r - 1].Key == key)
                 throw new InvalidOperationException($"Tl: timeline '{parts[key.Timeline - 1].Name}' track {key.Track} tick {key.Start}: param '{binding.Name}' is undeclared, does not fit the field, or the field is chained twice.");
-            var at = entryAt + r * LibraryLayout.ParamRow;
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at), key.Timeline);
+            var at = entryAt + r * ParamRow;
+            Bin.WriteUInt16LittleEndian(span.Slice(at), key.Timeline);
             section[at + 2] = key.Track;
             section[at + 3] = binding.Width;
             Put(span, at + 4, key.Start);
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 8), key.Offset);
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(at + 10), (ushort)param);
+            Bin.WriteUInt16LittleEndian(span.Slice(at + 8), key.Offset);
+            Bin.WriteUInt16LittleEndian(span.Slice(at + 10), (ushort)param);
         }
         return section;
     }
@@ -158,54 +159,64 @@ public static class LibraryAssembler
     public static IReadOnlyList<KindCapacity> Capacities(IReadOnlyList<LibraryPart> parts, LibrarySettings settings)
     {
         var payloads = Payloads(parts, out var catalog);
-        return catalog == null ? Array.Empty<KindCapacity>() : Plan(parts, payloads, catalog, settings);
+        return catalog == null ? [] : Plan(parts, payloads, catalog, settings);
     }
 
     public static uint ChannelOf(ReadOnlySpan<byte> timelineBytes)
-        => HasHeader(timelineBytes) ? U32(timelineBytes, LibraryLayout.TlbChannelAt) : 0u;
+        => HasHeader(timelineBytes) ? U32(timelineBytes, TlbChannelAt) : 0u;
 
     public static uint NextOf(ReadOnlySpan<byte> timelineBytes)
-        => HasHeader(timelineBytes) ? U32(timelineBytes, LibraryLayout.TlbNextAt) : 0u;
+        => HasHeader(timelineBytes) ? U32(timelineBytes, TlbNextAt) : 0u;
 
     static bool HasHeader(ReadOnlySpan<byte> timelineBytes)
-        => timelineBytes.Length >= LibraryLayout.TlbHeaderBytes && U32(timelineBytes, 4) == LibraryLayout.TlbVersionWithHeader;
+        => timelineBytes.Length >= TlbHeaderBytes && U32(timelineBytes, 4) == TlbVersionWithHeader;
 
     static byte[] Patched(LibraryPart part, int count)
     {
         if (part.Tlb == null || part.Tlb.Length == 0)
             throw new InvalidOperationException("Tl: timeline '" + part.Name + "' has no TLB bytes.");
-        var bytes = (byte[])part.Tlb.Clone();
-        if (HasHeader(bytes) && U32(bytes, LibraryLayout.TlbNextAt) != 0)
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(LibraryLayout.TlbNextAt), part.Next <= count ? part.Next : 0u);
-        if (part.Refs != null)
-            for (var i = 0; i + 1 < part.Refs.Length; i += 2)
-            {
-                var at = (long)part.Refs[i];
-                if (at + 2 > bytes.Length)
-                    throw new InvalidOperationException("Tl: timeline '" + part.Name + "' has a timeline reference outside its data; rebake it.");
-                BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan((int)at), part.Refs[i + 1] <= count ? (ushort)part.Refs[i + 1] : (ushort)0);
-            }
+        var bytes = part.Tlb;
+        var next = part.Next <= count ? part.Next : 0u;
+        if (HasHeader(bytes) && U32(bytes, TlbNextAt) is var old && old != 0 && old != next)
+            Put(Writable(TlbNextAt), 0, next);
+        var refs = part.Refs;
+        for (var i = 0; refs != null && i + 1 < refs.Length; i += 2)
+        {
+            var at = (long)refs[i];
+            if (at + 2 > bytes.Length)
+                throw new InvalidOperationException("Tl: timeline '" + part.Name + "' has a timeline reference outside its data; rebake it.");
+            var value = refs[i + 1] <= count ? (ushort)refs[i + 1] : (ushort)0;
+            if (Bin.ReadUInt16LittleEndian(bytes.AsSpan((int)at)) != value)
+                Bin.WriteUInt16LittleEndian(Writable((int)at), value);
+        }
         return bytes;
+
+        Span<byte> Writable(int at)
+        {
+            if (bytes == part.Tlb) bytes = (byte[])bytes.Clone();
+            return bytes.AsSpan(at);
+        }
     }
 
     static KindPayload?[] Payloads(IReadOnlyList<LibraryPart> parts, out KindPayload? catalog)
     {
-        var payloads = new KindPayload?[parts.Count];
+        KindPayload?[] payloads = [];
         catalog = null;
         var catalogName = "";
         for (var i = 0; i < parts.Count; i++)
         {
             var payload = KindPayload.Read(parts[i].Kinds, parts[i].Name);
-            payloads[i] = payload;
             if (payload == null)
                 continue;
             if (catalog == null)
             {
                 catalog = payload;
                 catalogName = parts[i].Name;
+                payloads = new KindPayload?[parts.Count];
             }
             else if (!catalog.SameCatalog(payload))
                 throw new InvalidOperationException("Tl: timeline '" + parts[i].Name + "' was baked against different kinds than '" + catalogName + "'; rebake both after the compile.");
+            payloads[i] = payload;
         }
         return payloads;
     }
@@ -314,9 +325,9 @@ public static class LibraryAssembler
         var kinds = catalog.KindCount;
         var feeders = catalog.FeederCount;
         var count = payloads.Length;
-        var feederTable = LibraryLayout.SectionHeaderBytes + LibraryLayout.KindRowBytes * kinds;
-        var timelineTable = feederTable + LibraryLayout.FeederRowBytes * feeders;
-        var dataStart = timelineTable + LibraryLayout.KindTimelineRowBytes * count;
+        var feederTable = SectionHeaderBytes + KindRowBytes * kinds;
+        var timelineTable = feederTable + FeederRowBytes * feeders;
+        var dataStart = timelineTable + KindTimelineRowBytes * count;
         var dataLength = 0;
         foreach (var payload in payloads)
             if (payload != null && payload.KindMask != 0)
@@ -324,24 +335,24 @@ public static class LibraryAssembler
         var stringsAt = dataStart + dataLength;
         var section = new byte[(stringsAt + catalog.StringsLength + 7) & ~7];
         var span = section.AsSpan();
-        Put(span, 0, LibraryLayout.SectionMagic);
+        Put(span, 0, SectionMagic);
         Put(span, 4, 1u);
         Put(span, 8, (uint)kinds);
         Put(span, 12, (uint)feeders);
         Put(span, 16, (uint)count);
-        Put(span, 20, LibraryLayout.SectionHeaderBytes);
+        Put(span, 20, SectionHeaderBytes);
         Put(span, 24, (uint)feederTable);
         Put(span, 28, (uint)timelineTable);
         Put(span, 32, (uint)stringsAt);
         Put(span, 36, (uint)catalog.StringsLength);
-        catalog.Catalog.CopyTo(span.Slice(LibraryLayout.SectionHeaderBytes));
+        catalog.Catalog.CopyTo(span.Slice(SectionHeaderBytes));
         var groups = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var row in capacities)
             if (row.Group)
                 groups[row.Name] = row.Capacity;
         for (var k = 0; k < kinds; k++)
         {
-            var row = LibraryLayout.SectionHeaderBytes + LibraryLayout.KindRowBytes * k;
+            var row = SectionHeaderBytes + KindRowBytes * k;
             Put(span, row + 16, (uint)capacities[k].Capacity);
             var group = catalog.GroupOf(k);
             Put(span, row + 36, group == null ? 0u : (uint)groups[group]);
@@ -352,8 +363,8 @@ public static class LibraryAssembler
             var payload = payloads[i];
             if (payload == null || payload.KindMask == 0)
                 continue;
-            var row = timelineTable + LibraryLayout.KindTimelineRowBytes * i;
-            payload.Section.AsSpan(payload.TimelineRow, LibraryLayout.KindTimelineRowBytes).CopyTo(span.Slice(row));
+            var row = timelineTable + KindTimelineRowBytes * i;
+            payload.Section.AsSpan(payload.TimelineRow, KindTimelineRowBytes).CopyTo(span.Slice(row));
             var delta = cursor - payload.DataStart;
             Shift(span, row + 8, delta);
             Shift(span, row + 16, delta);
@@ -371,82 +382,87 @@ public static class LibraryAssembler
     static byte[] Emit(IReadOnlyList<LibraryPart> parts, byte[][] tlbs, uint tickRate, byte[]? kindSection, byte[]? paramSection)
     {
         var count = parts.Count;
-        var unique = new List<byte[]>();
-        var uniqueAt = new List<uint>();
-        var index = new int[count];
+        Dictionary<byte[], uint>? seen = null;
+        var offsets = new uint[count];
+        uint strings = 0, blobBytes = 0;
         for (var i = 0; i < count; i++)
         {
-            var found = -1;
-            for (var u = 0; u < unique.Count && found < 0; u++)
-                if (unique[u].AsSpan().SequenceEqual(tlbs[i]))
-                    found = u;
-            if (found < 0)
+            strings += (uint)Encoding.UTF8.GetByteCount(parts[i].Name);
+            var tlb = tlbs[i];
+            if (i > 0 && (tlb == tlbs[i - 1] || seen == null && tlb.AsSpan().SequenceEqual(tlbs[0])))
             {
-                found = unique.Count;
-                unique.Add(tlbs[i]);
-                uniqueAt.Add(0);
+                offsets[i] = offsets[i - 1];
+                continue;
             }
-            index[i] = found;
+            if (i > 0)
+            {
+                seen ??= new(TlbContent.Instance) { [tlbs[0]] = 0 };
+                if (seen.TryGetValue(tlb, out offsets[i])) continue;
+                seen.Add(tlb, blobBytes);
+            }
+            offsets[i] = blobBytes;
+            blobBytes += (uint)((tlb.Length + 7) & ~7);
         }
-        var names = new byte[count][];
-        var strings = 0u;
-        for (var i = 0; i < count; i++)
-        {
-            names[i] = Encoding.UTF8.GetBytes(parts[i].Name);
-            strings += (uint)names[i].Length;
-        }
-        var entries = (uint)count * LibraryLayout.ManifestRowBytes;
-        var blobAt = (LibraryLayout.ManifestAt + entries + strings + 7u) & ~7u;
-        var cursor = blobAt;
-        for (var u = 0; u < unique.Count; u++)
-        {
-            uniqueAt[u] = cursor;
-            cursor += (uint)((unique[u].Length + 7) & ~7);
-        }
-        var kindAt = kindSection == null ? 0u : cursor;
-        if (kindSection != null)
-            cursor += (uint)kindSection.Length;
-        cursor = paramSection == null ? cursor : (cursor + 7u) & ~7u;
-        var paramAt = paramSection == null ? 0u : cursor;
-        if (paramSection != null)
-            cursor += (uint)paramSection.Length;
-        var total = cursor + LibraryLayout.DigestBytes;
-        var bytes = new byte[total];
+        var nameAt = ManifestAt + (uint)count * ManifestRowBytes;
+        var blobAt = (nameAt + strings + 7u) & ~7u;
+        var kindAt = blobAt + blobBytes;
+        var kindLength = (uint)(kindSection?.Length ?? 0);
+        var paramLength = (uint)(paramSection?.Length ?? 0);
+        var kindEnd = kindAt + kindLength;
+        var paramAt = (kindEnd + 7u) & ~7u;
+        var end = paramSection == null ? kindEnd : paramAt + paramLength;
+        var bytes = new byte[end + DigestBytes];
         var span = bytes.AsSpan();
-        Put(span, 0, LibraryLayout.LibraryMagic);
+        Put(span, 0, LibraryMagic);
         Put(span, 4, paramSection != null ? 3u : kindSection == null ? 1u : 2u);
         Put(span, 8, (uint)count);
-        Put(span, 12, LibraryLayout.ManifestAt);
+        Put(span, 12, ManifestAt);
         Put(span, 16, blobAt);
-        Put(span, 20, total);
+        Put(span, 20, (uint)bytes.Length);
         Put(span, 24, tickRate);
-        Put(span, 28, kindAt);
-        Put(span, 32, kindSection == null ? 0u : (uint)kindSection.Length);
-        Put(span, 36, paramAt);
-        Put(span, 40, paramSection == null ? 0u : (uint)paramSection.Length);
-        var nameAt = LibraryLayout.ManifestAt + entries;
+        Put(span, 28, kindSection == null ? 0u : kindAt);
+        Put(span, 32, kindLength);
+        Put(span, 36, paramSection == null ? 0u : paramAt);
+        Put(span, 40, paramLength);
+        uint written = 0;
         for (var i = 0; i < count; i++)
         {
-            var at = (int)(LibraryLayout.ManifestAt + (uint)i * LibraryLayout.ManifestRowBytes);
+            var at = (int)(ManifestAt + (uint)i * ManifestRowBytes);
             Put(span, at, (uint)(i + 1));
             Put(span, at + 4, ChannelOf(tlbs[i]));
             Put(span, at + 8, nameAt);
-            Put(span, at + 12, (uint)names[i].Length);
-            Put(span, at + 16, uniqueAt[index[i]]);
+            var length = (uint)Encoding.UTF8.GetBytes(parts[i].Name.AsSpan(), span.Slice((int)nameAt));
+            Put(span, at + 12, length);
+            Put(span, at + 16, blobAt + offsets[i]);
             Put(span, at + 20, (uint)tlbs[i].Length);
-            names[i].CopyTo(bytes, (int)nameAt);
-            nameAt += (uint)names[i].Length;
+            nameAt += length;
+            if (offsets[i] == written)
+            {
+                tlbs[i].CopyTo(bytes, (int)(blobAt + written));
+                written += (uint)((tlbs[i].Length + 7) & ~7);
+            }
         }
-        for (var u = 0; u < unique.Count; u++)
-            unique[u].CopyTo(bytes, (int)uniqueAt[u]);
         kindSection?.CopyTo(bytes, (int)kindAt);
         paramSection?.CopyTo(bytes, (int)paramAt);
         using (var sha = SHA256.Create())
-            sha.ComputeHash(bytes, 0, (int)(total - LibraryLayout.DigestBytes)).CopyTo(bytes, (int)(total - LibraryLayout.DigestBytes));
+            sha.ComputeHash(bytes, 0, (int)end).CopyTo(bytes, (int)end);
         return bytes;
     }
 
-    static uint U32(ReadOnlySpan<byte> bytes, int at) => LibraryLayout.U32(bytes, at);
-
-    static void Put(Span<byte> bytes, int at, uint value) => LibraryLayout.Put(bytes, at, value);
+    sealed class TlbContent : IEqualityComparer<byte[]>
+    {
+        internal static readonly TlbContent Instance = new();
+        public bool Equals(byte[]? a, byte[]? b) => ReferenceEquals(a, b) || a.AsSpan().SequenceEqual(b);
+        public int GetHashCode(byte[] bytes)
+        {
+            var hash = new HashCode();
+#if NET
+            hash.AddBytes(bytes);
+#else
+            foreach (var word in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(bytes)) hash.Add(word);
+            for (var i = bytes.Length & ~3; i < bytes.Length; i++) hash.Add(bytes[i]);
+#endif
+            return hash.ToHashCode();
+        }
+    }
 }

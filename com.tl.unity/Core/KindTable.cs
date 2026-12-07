@@ -119,7 +119,7 @@ public unsafe struct KindTable
         NativeMemory.AlignedFree(t);
     }
 
-    public long StorageBytesPerRow => 6 + (long)Inline * Stride;
+    public long StorageBytesPerRow => 6L + _rowBytes;
 
     public bool IsActive(int row) => (Active[row >> 6] & (1ul << (row & 63))) != 0;
 
