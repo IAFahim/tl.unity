@@ -55,7 +55,7 @@ public sealed class Host : System.IDisposable
 
 - Requests queue until the next `Step`; `Tick` applies them in a stable order and moves every playback one tick, then each of your
   generated systems (`Movement` here, a `[TimelineSystem]` over your `Motion` column) runs its `Run`.
-- `Pause` holds a playback's tick with its clips active. `Resume` continues playback. Stepping with `forward: false` runs playback backward. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit.
+- `Pause` holds a playback's tick with its clips active. `Resume` continues playback. Stepping with `forward: false` runs playback backward. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 - The `[TimelineSystem]` declaration and the generated `Run` are described in the tl README.
 - Nothing in the step allocates. Dispose the three objects in reverse order.
 - Game pulses: `var damage = DamageKind.Pulses(_kinds);` once (the generator writes `<Kind>Kind` for every kind that accepts pulses,

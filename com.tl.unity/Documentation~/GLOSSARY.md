@@ -22,13 +22,13 @@
 
 **Tick**: one step of Tl's clock. The default is 60 ticks per second (Project Settings > Tl). Clips are rounded to whole ticks when they bake.
 
-**Pulse**: a one-time effect at an instant: when a clip starts, when it ends, at a marker, or sent by game code. A feeder can use the crossing direction to produce a compensating pulse on rewind. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit.
+**Pulse**: a one-time effect at an instant: when a clip starts, when it ends, at a marker, or sent by game code. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 
 **Marker**: a point on a timeline (not a stretch of time) that fires a pulse, for example "pick up the coin at tick 420".
 
-**Speed**: how many ticks a playback crosses per step, in sixteenths: 16 is normal, 32 is twice as fast, 8 is half as fast. Kinds and pulses stay exact at every speed.
+**Speed**: how many ticks a playback crosses per step, in sixteenths: 16 is normal, 32 is twice as fast, 8 is half as fast. Kind effects and pulses match 1x over the same ticks.
 
-**Rewind**: running the whole world backward one tick per step. Clip and marker feeders run for crossed ticks in the playback direction. Backward exit from tick zero leaves applied pulses in place. A value that is simply set, such as a position, comes back only if something sets it again.
+**Rewind**: running the whole world backward one tick per step. See Pulse for the tick-zero boundary. A value that is simply set, such as a position, comes back only if something sets it again.
 
 **Baking**: turning authored data (Timeline assets in Unity, or JSON) into the compact bytes the game plays. In Unity it happens when the SubScene bakes.
 

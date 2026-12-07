@@ -22,8 +22,7 @@ Needs the Stats pack next to `com.tl.unity`: Package Manager > **+** > **Add pac
 
 The **Tl Panel** under the readout (Game view) controls the hero's timelines: **Pause**, **Reverse**, **Speed** 0.25x to 4x. Click
 **World: forward** to rewind: Health climbs back and the Haste bonus drops off. Checked: after 300 steps forward and 300 steps back, Health is
-100 and Attack is 10 again (and Health at step 400 equals Health at step 200). It stays exact because Health is not clamped: a clamp cannot be
-undone, so a game clamps when it draws.
+100 and Attack is 10 again (and Health at step 400 equals Health at step 200). The demo keeps the raw health sum and clamps only the display. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 
 ## What the designer builds
 
@@ -36,7 +35,7 @@ undone, so a game clamps when it draws.
 ## How it works
 
 The pack's `StatsDamage` kind sums hits, heals (negative damage) and poison of one tick into one Health write; `StatsAttackBonus` adds the
-buff on clip start and removes it on clip end, also when a restart interrupts it. Rewind and seek replay these by the same rules.
+buff on clip start and removes it on clip end, also when a restart interrupts it. The buff kinds use the playback direction when calculating their values.
 
 ## Checked headless
 

@@ -9,7 +9,9 @@ A kind is a value type plus a `Combine` rule (or `Each`) plus an `Apply`
 method. A clip feeds a kind through a `[Feeds]` method evaluated every step
 while the clip is active; a `[Pulse]` method fires a one-step value at clip
 start, clip end, or a marker. Game code sends one-step values through
-`KindPulses<K>.To(entity, value)`. The test game (`Tests/Kinds/Game`) defines:
+`KindPulses<K>.To(entity, value)`. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
+
+The test game (`Tests/Kinds/Game`) defines:
 
 | Kind | Value | Combine | Apply target | Fed / pulsed by |
 |---|---|---|---|---|

@@ -153,7 +153,7 @@ Goal: while the player jumps 5 forward, it also moves 2 to the side, so the posi
      }
 ```
 
-**3. Make the track send a `Move`.** Gives you: the jump at the start of a clip and, when `ComeBack` is on, the same move undone at the end. `frame.Direction` makes rewinding work for free.
+**3. Make the track send a `Move`.** Gives you: the jump at the start of a clip and, when `ComeBack` is on, the same move undone at the end. `frame.Direction` signs the move for the direction of travel. See chapter 10 for the tick-zero limit.
 
 ```diff
 -        public static float JumpAtClipStart(in TlFrame<TeleportClip> frame)
@@ -426,12 +426,12 @@ public partial struct Teleported { public float Offset; }
 
 Use a pulse for things that **happen once**: give an item, teleport, deal a hit.
 
-"Once" means once **per crossing of a point on the timeline**: once when the playhead reaches the clip's first tick, once at its last tick. If the timeline loops, it happens again on each lap. If time runs backward over it, it happens in reverse (`frame.Direction = -1`).
+Author a pulse at the clip’s first tick or last tick. It can fire again on each forward lap of a loop.
 
 That is exactly the teleport in chapter 1. Why each part is there:
 
 - `Mode = Each`: every jump must happen exactly once, so no merging.
-- `frame.Direction * ...`: so a rewind undoes the jump (chapter 10).
+- `frame.Direction * ...`: uses the direction of travel to sign the move. See chapter 10 for the tick-zero limit.
 - The second pulse returns `0` when `ComeBack` is off, so the player stays.
 
 Result you will see: `0 → 5` at tick 30, `5 → 13` at tick 90, `13 → 5` at tick 119.
@@ -988,11 +988,11 @@ Open the SubScene (tick the checkbox next to it in the Hierarchy) and press Play
 
 Three controls: **Reverse** one timeline, **World rewind** (everything runs backward one tick per step), **Speed** per timeline or channel.
 
-**A backward crossing can offset an additive effect. Overwritten values require their own restoration logic.**
+A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 
 | Your change | Comes back on rewind? |
 |---|---|
-| Pulse that returns a signed value (`frame.Direction * x`) | offsets the forward value when playback crosses the authored tick backward |
+| Pulse that returns a signed value (`frame.Direction * x`) | a pulse delivered at tick zero stays applied on backward exit |
 | Per-tick `[Feeds]` sum signed with `frame.Direction` | yes, **one tick short** |
 | Per-tick `[Feeds]` sum **without** `frame.Direction` | **no**, it keeps adding |
 | Your own per-frame integration (`position += v * dt`) | close, not exact |
@@ -1001,7 +1001,7 @@ Three controls: **Reverse** one timeline, **World rewind** (everything runs back
 
 So: **always multiply by `frame.Direction`** when your kind adds, and write health as an unclamped sum (clamp when you draw it).
 
-Measured: a per-tick sum walks back step by step, but after a full rewind to tick 0 it is left with the contribution of the tick where time turned around (0.5714 left of 7.714). Pulses applied at tick zero stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. The Inventory and Stats demos rewind their authored crossed pulses and recover their starting values.
+Measured: a per-tick sum walks back step by step, but after a full rewind to tick 0 it is left with the contribution of the tick where time turned around (0.5714 left of 7.714).
 
 Other facts you need:
 
@@ -1011,7 +1011,7 @@ Other facts you need:
 - Snapshot format 5 captures instance keys, motion history, typed crossings and deferred pulse provenance. The reader also accepts format 4. Each state hash row includes the slot data, a counted sequence of slot and key pairs, and the fixed history for every slot.
 - World rewind (`TimelineStep.Forward = false`) also moves playbacks of a library without kinds backward.
 - Pausing: a paused timeline does not move in either direction until **Resume** or **Seek**.
-- **Speed** is in sixteenths of a tick per step. 1.5x crosses 1, 2, 1, 2 ticks. Kinds and pulses are exact at every speed (tests at 0.5x, 1.5x, 2x, 2.5x, 3x, 4x match a 1x run bit for bit). `ITlTrack` event methods (`OnClipStart`, `OnClipEnd`, `ExecuteActive` with `Events<T>`) walk crossings as on .NET: each step raises events for the ticks it just crossed, read from the same per-crossing copies the kinds apply, so every clip boundary and active tick is raised once at any speed, across a speed change too, and in the same step as the kind pulse it feeds.
+- **Speed** is in sixteenths of a tick per step. 1.5x crosses 1, 2, 1, 2 ticks. Kinds and pulses match 1x over the same crossed ticks (tests at 0.5x, 1.5x, 2x, 2.5x, 3x, 4x match a 1x run bit for bit). `ITlTrack` event methods (`OnClipStart`, `OnClipEnd`, `ExecuteActive` with `Events<T>`) walk crossings as on .NET: each step raises events for the ticks it just crossed, read from the same per-crossing copies the kinds apply, so every clip boundary and active tick is raised once at any speed, across a speed change too, and in the same step as the kind pulse it feeds.
 
 ---
 
@@ -1134,7 +1134,7 @@ Why it is fun: the designer shapes the motion with a curve in the Inspector, and
 
 ### 14.2 Buffs and debuffs that stack
 
-**Pattern C** with separate tracks. Haste, poison, shield: each is a clip, the designer drops them on **different tracks** to stack, and `Combine` adds them. The Stats pack does this, including a buff that gives a bonus at clip start and takes it back at clip end (two pulses, so it also survives a rewind).
+**Pattern C** with separate tracks. Haste, poison, shield: each is a clip, the designer drops them on **different tracks** to stack, and `Combine` adds them. The Stats pack does this, including a buff that gives a bonus at clip start and takes it back at clip end (two pulses subject to the tick-zero limit in chapter 10).
 
 ### 14.3 A time machine (hold a key to rewind the world)
 
@@ -1173,7 +1173,7 @@ requests.SetChannelSpeed(enemyChannel, 4);     // 4 sixteenths = 0.25x, only the
 requests.SetChannelSpeed(enemyChannel, 16);    // back to normal
 ```
 
-Kinds and pulses stay exact at every speed (chapter 10), so a slowed enemy still hits for the same total, just later.
+Kinds and pulses match 1x over the same crossed ticks (chapter 10), so a slowed enemy still hits for the same total, just later.
 
 ### 14.5 A boss fight as a script the designer owns
 
@@ -1185,7 +1185,7 @@ Beats are **markers** on a timeline (chapter 8.5). A marker's pulse asks your ga
 
 ### 14.7 Kill-cam and lockstep replays
 
-Tl is deterministic: the same requests on the same steps give the same hash, in Unity and in a plain .NET program. So a replay file can be just "the requests and the step they happened at". A server can re-run it and compare hashes to detect cheating, or a kill-cam can replay the last 5 seconds by running the world backward then forward again.
+Tl is deterministic: the same requests on the same steps give the same hash, in Unity and in a plain .NET program. So a replay file can be just "the requests and the step they happened at". A server can re-run it and compare hashes to detect cheating, or a kill-cam can restore a coupled snapshot from five seconds ago and replay forward.
 
 ### 14.8 Ship a tiny game
 
@@ -1262,7 +1262,7 @@ curl -sSL https://raw.githubusercontent.com/IAFahim/tl/main/install/unity.sh | b
 | Force | a push, "there and back", live edit, a follow camera |
 | Events | strikes raising events into gameplay, a dummy that is hurt |
 | Crowd | 10,000 and 100,000 entities, 0 bytes per frame |
-| Motion, Stats, Inventory | the same ideas as packs: animation, health and buffs, a bag that rewinds to empty |
+| Motion, Stats, Inventory | the same ideas as packs: animation, health and buffs, a bag with signed pulses |
 | Demo hub | one scene with a button per demo |
 
 **Guides:** [docs/USING-ECS.md](docs/USING-ECS.md), [docs/UNITY-TIMELINE.md](docs/UNITY-TIMELINE.md), [docs/USING-PLAIN-CSHARP.md](docs/USING-PLAIN-CSHARP.md), [docs/KINDS.md](docs/KINDS.md), [docs/FORCE-DEMO-CHECK.md](docs/FORCE-DEMO-CHECK.md), [docs/COMPARISON.md](docs/COMPARISON.md); words in plain language: [Glossary](com.tl.unity/Documentation~/GLOSSARY.md); what comes back on rewind: [REWIND-AND-SPEED.md](com.tl.unity/Documentation~/REWIND-AND-SPEED.md); plans: [docs/design/](docs/design/).

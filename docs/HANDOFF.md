@@ -40,7 +40,7 @@ Install for users: Package Manager > Install package from git URL `https://githu
 ## Open items
 
 - **Naming review** (see the main README, chapter 13, for the list of inconsistencies).
-- Per-tick sums come back **one tick short** on rewind. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit.
+- Per-tick sums come back **one tick short** on rewind. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 - Kind `Order` across groups and assemblies, and a foreign feeder at a rate on the Unity host, are untested.
 - Bug 3 of tl.unity #24 (load context not unloaded): editor hooks are now released before reload, unverified on Linux (needs the Linux Editor log).
 - Real Timeline-window click check, `unity.sh` on Linux/macOS, the Linux runner (#17) are owner-only.
