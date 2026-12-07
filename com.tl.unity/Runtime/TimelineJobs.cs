@@ -13,6 +13,7 @@ namespace Tl.Unity
         public BufferTypeHandle<Playback> PlaybackHandle;
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public bool Backward;
+        public uint Generation;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
         {
@@ -48,7 +49,9 @@ namespace Tl.Unity
             if ((slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && (View.NoNext || (uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
                 return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
             var history = side.Read(index).History;
+            if (history.Generation != Generation) history = default;
             var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);
+            history.Generation = Generation;
             if (result == global::Tl.AdvanceResult.Kept) side.SetHistory(index, ref slot, history);
             return result;
         }
@@ -57,6 +60,9 @@ namespace Tl.Unity
     public static partial class TimelineJobs
     {
         public static JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn)
+            => ScheduleAdvance(ref state, query, view, forward, dependsOn, 0);
+
+        internal static JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn, uint generation)
         {
             var job = new TimelineAdvanceJob
             {
@@ -64,6 +70,7 @@ namespace Tl.Unity
                 PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
                 SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
                 Backward = !forward,
+                Generation = generation,
             };
             return job.ScheduleParallel(query, dependsOn);
         }

@@ -100,7 +100,12 @@ namespace KindGame
                 var library = query.GetSingleton<TimelineLibrary>();
                 Assert.Greater(library.Kinds.KindCount, 0);
                 Assert.AreEqual(4, global::Unity.Mathematics.math.countbits(library.Kinds.Bound));
-                Assert.AreEqual(1u, library.Generation);
+                using var other = new KindWorld(1);
+                using var otherQuery = other.Entities.CreateEntityQuery(typeof(TimelineLibrary), typeof(TimelineStep));
+                Assert.AreNotEqual(0u, library.Generation);
+                Assert.AreNotEqual(library.Generation, otherQuery.GetSingleton<TimelineLibrary>().Generation);
+                other.Step(false);
+                Assert.IsFalse(otherQuery.GetSingleton<TimelineStep>().Forward);
                 Assert.IsTrue(query.GetSingleton<TimelineStep>().Forward);
                 Assert.IsTrue(game.Tick.IsCreated);
             }

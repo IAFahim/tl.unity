@@ -65,6 +65,21 @@ namespace Tl.Unity
             return -1;
         }
 
+        internal bool BindUndo(ulong binding)
+        {
+            var at = Find(-2);
+            if (at < 0 && binding == 0 || at >= 0 && _items[at].DeferredKinds == binding) return false;
+            var item = new KindEntryProvenance { Kind = _kind, Index = -2, DeferredKinds = binding };
+            Write(at, item);
+            return true;
+        }
+
+        public bool MatchesUndo(ulong binding)
+        {
+            var at = Find(-2);
+            return binding == (at < 0 ? 0 : _items[at].DeferredKinds);
+        }
+
         public int DeferredCount => _items.IsCreated && _items.Length != 0 && (_items[0].DeferredKinds & (1ul << _kind)) != 0
             ? Read(-1).Batch : 0;
 
@@ -112,7 +127,11 @@ namespace Tl.Unity
         void Write(int index, global::Tl.KindProvenance value)
         {
             var at = Find(index);
-            var item = new KindEntryProvenance { Kind = _kind, Index = index, Value = value };
+            Write(at, new KindEntryProvenance { Kind = _kind, Index = index, Value = value });
+        }
+
+        void Write(int at, KindEntryProvenance item)
+        {
             if (at < 0)
             {
                 if (_items.Length == 0) _items.Add(new KindEntryProvenance { Kind = -1 });

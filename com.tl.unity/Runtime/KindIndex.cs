@@ -127,6 +127,7 @@ namespace Tl.Unity
         public global::Tl.KindPulseValues* PulseValuesTable;
         public ulong* TablePulses;
         public int ThreadCount;
+        internal uint Publication;
         public KindPulseLane* PulseLanes;
         public ulong* TickFastPulses;
         public byte* HeldBufferKinds;
@@ -265,11 +266,18 @@ namespace Tl.Unity
             return cell < 0 ? 0 : Score.Start[cell + 1] - Score.Start[cell];
         }
 
+        public bool CanUndo(global::Tl.KindEntry* entry, int valueAt)
+        {
+            var timeline = Sec.TimelineOf(entry->Timeline);
+            return Timelines != null && timeline != null && entry->Step < timeline->WindowCount &&
+                *(uint*)((byte*)entry + valueAt) == Publication;
+        }
+
         public byte* MarkerOf(ushort timeline, int window)
         {
             var t = timeline - 1;
-            if ((uint)t >= (uint)TimelineCount) return null;
-            return MarkerValues[WindowBase[t] + window];
+            var tk = Sec.TimelineOf(timeline);
+            return tk == null || MarkerValues == null || (uint)window >= tk->WindowCount ? null : MarkerValues[WindowBase[t] + window];
         }
 
         public uint MarkerPair(ushort timeline, int window)

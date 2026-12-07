@@ -84,7 +84,8 @@ namespace Tl.Unity
         {
             if (!IsLoaded)
                 throw new InvalidOperationException("Tl: the library is not loaded.");
-            var entity = manager.CreateEntity();
+            using var libraries = manager.CreateEntityQuery(typeof(TimelineLibrary));
+            var entity = libraries.IsEmptyIgnoreFilter ? manager.CreateEntity() : libraries.GetSingletonEntity();
             Publish(manager, entity);
             return entity;
         }
@@ -94,14 +95,16 @@ namespace Tl.Unity
             manager.CompleteAllTrackedJobs();
             TlTimelineSwapJob.Run(manager, _kinds, swapped);
             Generation = KindStamps.Next();
+            var component = Component;
+            component.Kinds.Publication = Generation;
             if (!manager.HasComponent<TimelineLibrary>(entity))
             {
                 manager.AddComponentData(entity, new TimelineStep { Forward = true });
                 manager.AddBuffer<ClosedPlayback>(entity);
-                manager.AddComponentData(entity, Component);
+                manager.AddComponentData(entity, component);
             }
             else
-                manager.SetComponentData(entity, Component);
+                manager.SetComponentData(entity, component);
         }
 
         public bool Add(IReadOnlyList<BlobAssetReference<TlTimelineBlob>> blobs, List<string> errors)

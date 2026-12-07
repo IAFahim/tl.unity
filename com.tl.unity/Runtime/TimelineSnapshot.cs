@@ -564,7 +564,9 @@ namespace Tl.Unity
                 _events = new NativeList<SnapshotType>(8, Allocator.Persistent);
             }
 
-            var currentGen = _library.IsEmptyIgnoreFilter ? 0u : _library.GetSingleton<TimelineLibrary>().Generation;
+            var library = _library.IsEmptyIgnoreFilter ? default : _library.GetSingleton<TimelineLibrary>();
+            library.Validate();
+            var currentGen = library.Generation;
             if (_schemaBuilt != 0 && currentGen == _builtGeneration)
                 return;
 

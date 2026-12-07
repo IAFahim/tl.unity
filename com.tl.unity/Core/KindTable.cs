@@ -15,6 +15,7 @@ public enum KindEntryFlags : byte
     Ready = 16,
     Deferred = 32,
     HasProvenance = 64,
+    Inverse = 128,
 }
 
 [StructLayout(LayoutKind.Sequential, Size = 8)]
@@ -221,7 +222,7 @@ public unsafe struct KindTable
         SetBit(Spilled, row, true);
     }
 
-    internal void Image(PlaybackImage m)
+    internal void Image(PlaybackImage m, bool sameStore = true)
     {
         m.Io(Active, Words * 8L);
         m.Io(Enabled, Words * 8L);
@@ -238,10 +239,13 @@ public unsafe struct KindTable
             Length[r] = n;
             m.Io(Data(r), (long)n * Stride);
             m.Io(Firing(r), n * 4L);
-            if (Deferred[r] == 0) continue;
-            var count = m.Of(m.Saving ? Math.Min(n, *(int*)_provenance[r]) : 0);
-            if (!m.Saving) WriteProvenance(r, count - 1, default);
-            m.Io(_provenance[r] + 1, (long)count * sizeof(KindProvenance));
+            if (Deferred[r] != 0)
+            {
+                var count = m.Of(m.Saving ? Math.Min(n, *(int*)_provenance[r]) : 0);
+                if (!m.Saving) WriteProvenance(r, count - 1, default);
+                m.Io(_provenance[r] + 1, (long)count * sizeof(KindProvenance));
+            }
+            if (!m.Saving && !sameStore) Filter(r, -1, 0);
         }
     }
 
@@ -255,7 +259,9 @@ public unsafe struct KindTable
 
     public ushort KindOf(KindEntry* entry) => Grouped ? *(ushort*)((byte*)entry + KindEntry.Bytes) : (ushort)Kind;
 
-    public void Purge(int row, byte slot, ushort timeline)
+    public void Purge(int row, byte slot, ushort timeline) => Filter(row, slot, timeline);
+
+    void Filter(int row, int slot, ushort timeline)
     {
         var length = Length[row];
         var data = Data(row);
@@ -263,7 +269,7 @@ public unsafe struct KindTable
         for (var i = 0; i < length; i++)
         {
             var entry = (KindEntry*)(data + (nuint)i * (nuint)Stride);
-            if (entry->Slot == slot && entry->Timeline != 0 && (timeline == 0 || entry->Timeline == timeline))
+            if (slot < 0 ? (entry->Flags & Inverse) != 0 : entry->Slot == slot && entry->Timeline != 0 && (timeline == 0 || entry->Timeline == timeline))
             {
                 if ((entry->Flags & KindEntryFlags.Deferred) != 0) Deferred[row]--;
                 continue;

@@ -34,6 +34,7 @@ namespace Tl.Unity
         public unsafe void OnUpdate(ref SystemState state)
         {
             var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            library.Validate();
             if (library.Kinds.KindCount != 0)
                 return;
             var view = library.View;
@@ -96,11 +97,12 @@ namespace Tl.Unity
         public void OnUpdate(ref SystemState state)
         {
             var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            library.Validate();
             if (library.Kinds.KindCount != 0)
                 return;
             var view = library.View;
             var forward = !SystemAPI.TryGetSingleton<TimelineStep>(out var step) || step.Forward;
-            state.Dependency = TimelineJobs.ScheduleAdvance(ref state, _playbackQuery, view, forward, state.Dependency);
+            state.Dependency = TimelineJobs.ScheduleAdvance(ref state, _playbackQuery, view, forward, state.Dependency, library.Generation);
         }
     }
 

@@ -308,15 +308,20 @@ public sealed unsafe class PlaybackTable : IDisposable
     internal MotionHistory HistoryOf(int entity, int slot)
     {
         var history = _history.Get(SparseRows.Key(entity, slot));
+        if (!history.Empty && (history.Generation != HistoryGeneration || history.Binding != Params.Revision(entity))) return default;
         return IsDense(entity) ? _kinds!.DenseHistory(entity, in SlotsOf(entity)[slot], history) : history;
     }
 
-    internal void SetHistory(int entity, int slot, in MotionHistory history)
+    uint HistoryGeneration => (uint)(_kinds?.Epoch ?? LibraryEpoch);
+
+    internal void SetHistory(int entity, int slot, MotionHistory history)
     {
         var key = SparseRows.Key(entity, slot);
         ref var flags = ref SlotsOf(entity)[slot].Flags;
         if (!history.Empty)
         {
+            history.Generation = HistoryGeneration;
+            history.Binding = Params.Revision(entity);
             _history.Set(key, history);
             flags |= HasSideState;
         }
@@ -616,21 +621,7 @@ public sealed unsafe class PlaybackTable : IDisposable
         _history.Image(m);
         _kinds?.Image(m);
         if (saving) m.StoreEpoch = _kinds?.Epoch ?? 0;
-        else if (m.StoreEpoch != (_kinds?.Epoch ?? 0)) DropHistory();
         m.End();
-    }
-
-    void DropHistory()
-    {
-        for (var i = 0; i < _history.Capacity; i++)
-        {
-            var key = _history.Items[i].Key;
-            if (key == 0 || _keys.Get(key) != 0) continue;
-            key--;
-            SlotsOf((int)(key >> 8))[(byte)key].Flags &= ~HasSideState;
-        }
-        _history.Dispose();
-        _history = default;
     }
 
     public void Dispose()

@@ -76,13 +76,20 @@ public sealed unsafe class PlaybackImage : IDisposable
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
-[StructLayout(LayoutKind.Sequential)]
+[StructLayout(LayoutKind.Explicit, Size = 112)]
 public struct MotionHistory
 {
     internal const int Depth = 4;
-    ulong _mask;
-    uint _count, _truncated;
-    Record _first, _second, _third, _fourth;
+    [FieldOffset(0)] ulong _mask;
+    [FieldOffset(8)] uint _count;
+    [FieldOffset(12)] uint _truncated;
+    [FieldOffset(36)] public uint Generation;
+    [FieldOffset(16)] Record _first;
+    [FieldOffset(40)] Record _second;
+    [FieldOffset(64)] Record _third;
+    [FieldOffset(88)] Record _fourth;
+    [FieldOffset(84)] public uint Binding;
+    [FieldOffset(108)] public int ParamRow;
 
     [StructLayout(LayoutKind.Sequential)]
     struct Record
@@ -91,15 +98,21 @@ public struct MotionHistory
         internal ushort Timeline, Tick;
     }
 
-    public bool Empty => _count == 0 && _mask == 0 && _truncated == 0;
+    public bool Empty => (_count | _mask | _truncated) == 0;
     internal bool AtLimit => _count == 0 && _truncated != 0;
+    public ushort Predecessor => _first.Timeline;
     internal ulong Mask { readonly get => _mask; set => _mask = value; }
 
     internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick, Mask = _mask });
 
-    internal bool Return(ref Playback slot)
+    internal unsafe bool Return(ref Playback slot, LibraryTimeline* timelines, int count)
     {
         if (_first.Timeline == 0) return false;
+        if (_first.Timeline > count || _first.Tick >= timelines[_first.Timeline - 1].Duration)
+        {
+            this = default;
+            return false;
+        }
         slot.Timeline = _first.Timeline;
         slot.Tick = _first.Tick;
         Pop();

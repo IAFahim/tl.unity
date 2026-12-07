@@ -196,6 +196,7 @@ namespace Tl.Unity
         public void OnUpdate(ref SystemState state)
         {
             var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            library.Validate();
             if (library.Kinds.KindCount == 0)
                 return;
             var index = library.Kinds;
@@ -288,7 +289,7 @@ namespace Tl.Unity
             _storage.Update(ref state);
             var orderVer = state.EntityManager.GetComponentOrderVersion<Playback>();
             dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
-                Requests = _requests, Deferred = _deferred, Provenance = _provenance }.Schedule(dependency);
+                Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation }.Schedule(dependency);
             var tick = new KindTickJob
             {
                 Index = index,
@@ -324,6 +325,7 @@ namespace Tl.Unity
                 DenseChunkHandle = _denseChunkHandle,
                 ParamRowHandle = _paramRowHandle,
                 Params = TimelineParams.Of(_params, index),
+                Generation = library.Generation,
                 Resets = _resets.AsParallelWriter(),
                 TrackResets = senders->Length != 0,
             };

@@ -23,8 +23,9 @@ public sealed partial class TimelineWorld
     unsafe void ApplyRequests(PlaybackTable players, bool forward, bool ticking)
     {
         if (players is null) throw new ArgumentNullException(nameof(players));
-        if (players.Kinds != null) players.Kinds.Sync();
+        if (players.Kinds is { } kinds) kinds.Sync(this);
         else SyncPlaybacks(players);
+        if (ticking) ClosingList.Clear(players.Closing);
         var bad = Invalid(players, players.Consumer) ?? Invalid(players, players.Pending);
         if (bad != null)
         {
@@ -57,7 +58,6 @@ public sealed partial class TimelineWorld
     {
         if (players is null) throw new ArgumentNullException(nameof(players));
         var kinds = players.Kinds ?? throw new InvalidOperationException("Tick needs a KindStore attached to the PlaybackTable; use Advance for kind-free playback.");
-        ClosingList.Clear(players.Closing);
         ApplyRequests(players, forward, true);
         kinds.TickPass(forward, workers);
     }

@@ -291,6 +291,176 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(0, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length);
         }
 
+        [TestCase("row")]
+        [TestCase("table")]
+        [TestCase("restore")]
+        [TestCase("queued")]
+        [TestCase("reach")]
+        public void RewindValidatesTheCurrentRow(string change)
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: 5, bindVaultStamina: true);
+            using var game = new KindWorld(2, false, world => FromBlobs(world, blobs));
+            using var parameters = new ParamTable(1, 1, 3);
+            var layout = parameters.AddLayout(new ushort[] { 0 });
+            for (var i = 0; i < 2; i++)
+            {
+                parameters.SetLayout(i, layout);
+                unsafe { parameters.ValuesOf(i)[0] = 3; }
+                game.Entities.AddComponentData(game.Rows[i], new TimelineParamRow { Value = i });
+                game.Start(i, KindWorld.Vault);
+            }
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = published.GetSingleton<TimelineLibrary>().Kinds;
+            var holder = game.Entities.CreateEntity(typeof(TimelineParams));
+            game.Entities.SetComponentData(holder, TimelineParams.For(index, parameters.Rows));
+            for (var i = 0; i < 5; i++) game.Step();
+            Assert.AreEqual(3, game.Stamina(0));
+            Assert.AreEqual(3, game.Stamina(1));
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+
+            var snapshotter = new TimelineSnapshotter();
+            var image = default(TimelineSnapshot);
+            try
+            {
+                if (change == "restore") Assert.IsTrue(snapshotter.Capture(game.Entities, ref image));
+                if (change == "queued")
+                {
+                    for (var i = 0; i < 3; i++) game.Step(false);
+                    game.TickHandle.Update(game.World.Unmanaged);
+                    Assert.AreEqual(1, game.Entities.GetBuffer<StatChangeEntry>(game.Rows[0], true).Length);
+                }
+                if (change == "table") game.Entities.SetComponentData(holder, default(TimelineParams));
+                else if (change == "reach")
+                {
+                    foreach (var type in StatChangeKind.Types) game.Entities.RemoveComponent(game.Rows[0], type);
+                    game.RecreateTickSystem();
+                }
+                else game.Entities.SetComponentData(game.Rows[0], new TimelineParamRow { Value = 2 });
+                if (change == "restore") Assert.IsTrue(snapshotter.Restore(game.Entities, image));
+
+                if (change == "queued") game.MovementHandle.Update(game.World.Unmanaged);
+                else
+                {
+                    game.Step(false);
+                    Assert.IsFalse(Array.Exists(game.Slots(0), slot => slot.Timeline == KindWorld.Vault));
+                }
+                for (var i = 0; i < 5; i++) game.Step(false);
+                Assert.AreEqual(3, game.Stamina(0));
+                Assert.AreEqual(change == "table" ? 3 : 0, game.Stamina(1));
+            }
+            finally
+            {
+                image.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        [Test]
+        public void TickRejectsRawLibraryReplacementBeforeFollowingTheReturnPoint()
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: 3);
+            using var replacement = new TlLibrary(blobs.Settings);
+            var errors = new List<string>();
+            Assert.IsTrue(replacement.Add(new[] { blobs.Blobs[blobs.Names.IndexOf("waltz")] }, errors), string.Join("\n", errors));
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var component = replacement.Component;
+            component.Generation = published.GetSingleton<TimelineLibrary>().Generation + 1;
+            published.SetSingleton(component);
+
+            var error = Assert.Throws<InvalidOperationException>(() => game.Step(false));
+            StringAssert.Contains("TlLibrary.Publish", error.Message);
+            Assert.AreEqual(3, game.Stamina(0));
+            replacement.Publish(game.Entities);
+            game.Step(false);
+            Assert.AreEqual(3, game.Stamina(0));
+        }
+
+        [Test]
+        public void ACloneCannotUseHistoryFromBeforeItsLibraryWasPublished()
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: 3);
+            using var nextBlobs = new KindGameBlobs(vaultStamina: 5);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            var prefab = game.Rows[0];
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            game.Entities.AddComponent<Prefab>(prefab);
+            Register(game, nextBlobs, "vault");
+            game.Rows[0] = game.Entities.Instantiate(prefab);
+
+            game.Step(false);
+            Assert.IsFalse(Array.Exists(game.Slots(0), slot => slot.Timeline == KindWorld.Vault));
+            for (var i = 0; i < 5; i++) game.Step(false);
+            Assert.AreEqual(3, game.Stamina(0));
+        }
+
+        [Test]
+        public void ADeferredPulseFromBeforeAPartialSwapIsDroppedOnRewind()
+        {
+            using var blobs = new KindGameBlobs();
+            using var nextBlobs = new KindGameBlobs(vaultStamina: 12);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            var row = game.Rows[0];
+            game.Step();
+            game.Step();
+            game.Start(0, KindWorld.Stomp);
+            game.Step();
+            game.Step();
+            game.TickHandle.Update(game.World.Unmanaged);
+            var requests = game.Entities.GetBuffer<TimelineRequest>(row);
+            requests.Add(TimelineRequest.Pause(0, KindWorld.Stomp));
+            game.Entities.SetEnabled(row, false);
+            game.TickHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(1, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            Register(game, nextBlobs, "vault");
+
+            game.Entities.SetEnabled(row, true);
+            game.Step(false);
+            Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            Assert.AreEqual(1000, game.Health(0));
+        }
+
+        [Test]
+        public void AnUnrelatedSwapKeepsDamageDisabledOnRewind()
+        {
+            using var blobs = new KindGameBlobs();
+            using var nextBlobs = new KindGameBlobs(vaultStamina: 5);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Stomp);
+            for (var i = 0; i < 4; i++) game.Step();
+            Assert.AreEqual(975, game.Health(0));
+            var row = game.Rows[0];
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
+            Register(game, nextBlobs, "vault");
+
+            for (var i = 0; i < 4; i++) game.Step(false);
+            Assert.IsFalse(game.Entities.IsComponentEnabled<DamageEnabled>(row));
+            Assert.AreEqual(975, game.Health(0));
+        }
+
+        [Test]
+        public void AQueuedMarkerInverseCannotCrossAPartialSwap()
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: 0, vaultMarker: 3);
+            using var nextBlobs = new KindGameBlobs(waltzSpeed: 8);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            for (var i = 0; i < 3; i++) game.Step(false);
+            game.TickHandle.Update(game.World.Unmanaged);
+            var entries = game.Entities.GetBuffer<StatChangeEntry>(game.Rows[0], true);
+            Assert.AreEqual(1, entries.Length);
+            Register(game, nextBlobs, "waltz");
+
+            game.MovementHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(3, game.Stamina(0));
+        }
+
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]

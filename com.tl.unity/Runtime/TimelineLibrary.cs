@@ -11,6 +11,12 @@ namespace Tl.Unity
         public global::Tl.LibraryView View;
         public KindIndex Kinds;
         public uint Generation;
+
+        internal void Validate()
+        {
+            if (Kinds.Stamp != 0 && (Kinds.Publication == 0 || Kinds.Publication != Generation))
+                throw new InvalidOperationException("Tl: install the timeline library with TlLibrary.Publish.");
+        }
     }
 
     public struct TimelineStep : IComponentData

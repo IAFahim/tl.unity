@@ -294,6 +294,7 @@ namespace KindGame
 
         unsafe struct PulseRows : global::Tl.IKindRows
         {
+            public bool HasMarker(ushort timeline, int window) => true;
             internal bool Enabled;
             internal int Fired;
             internal global::Tl.KindEntry* Entry;
@@ -1007,11 +1008,7 @@ namespace KindGame
             _game.Step();
             _game.Entities.CompleteAllTrackedJobs();
             using var next = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
-            using var query = _game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            var published = query.GetSingleton<TimelineLibrary>();
-            var component = next.Component;
-            component.Generation = published.Generation + 1;
-            query.SetSingleton(component);
+            next.Publish(_game.Entities);
             _game.Step();
             Assert.AreEqual(1000, _game.Health(0));
             _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[0], true);

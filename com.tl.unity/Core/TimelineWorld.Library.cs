@@ -87,16 +87,12 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     {
         if (values == null) throw new ArgumentNullException(nameof(values));
         if (stride <= 0 || count < 0) throw new ArgumentOutOfRangeException(nameof(stride));
-        if (_markers == null || timeline >= _markersCapacity)
+        if (timeline >= _markersCapacity)
         {
-            var capacity = _markers == null ? Math.Max(64, (int)timeline + 1) : Math.Max(_markersCapacity * 2, (int)timeline + 1);
-            var next = (MarkerTable*)TrackAlloc((nuint)capacity * (nuint)sizeof(MarkerTable));
-            NativeMemory.Clear(next, (nuint)capacity * (nuint)sizeof(MarkerTable));
-            if (_markers != null)
-            {
-                new ReadOnlySpan<MarkerTable>(_markers, _markersCapacity).CopyTo(new Span<MarkerTable>(next, _markersCapacity));
-                TrackFree(_markers);
-            }
+            var capacity = Math.Max(timeline + 1, Math.Max(64, _markersCapacity * 2));
+            var next = (MarkerTable*)TrackZero((nuint)capacity * (nuint)sizeof(MarkerTable));
+            new Span<MarkerTable>(_markers, _markersCapacity).CopyTo(new Span<MarkerTable>(next, capacity));
+            TrackFree(_markers);
             _markers = next;
             _markersCapacity = capacity;
         }
@@ -107,10 +103,9 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     internal bool TryResolveMarker(ushort timeline, uint marker, int size, out byte* value)
     {
         value = null;
-        if (_markers == null || timeline >= _markersCapacity) return false;
+        if (timeline >= _markersCapacity) return false;
         var table = _markers[timeline];
-        if ((ulong)marker >= (ulong)table.Count) return false;
-        if (size > table.Stride) return false;
+        if (marker >= (uint)table.Count || size > table.Stride) return false;
         value = (byte*)table.Values + (nuint)marker * (nuint)table.Stride;
         return true;
     }

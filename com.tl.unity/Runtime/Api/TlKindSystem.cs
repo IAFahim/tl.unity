@@ -38,6 +38,7 @@ namespace Tl.Unity
         public void OnUpdate(ref SystemState state)
         {
             var library = _library.GetSingleton<TimelineLibrary>();
+            library.Validate();
             var step = _library.GetSingleton<TimelineStep>();
             state.Dependency = _jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, state.Dependency);
         }
@@ -66,6 +67,7 @@ namespace Tl.Unity
         public void OnUpdate(ref SystemState state)
         {
             var library = _library.GetSingleton<TimelineLibrary>();
+            library.Validate();
             var step = _library.GetSingleton<TimelineStep>();
             state.Dependency = _jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, state.Dependency);
         }

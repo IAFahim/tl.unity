@@ -129,6 +129,7 @@ namespace Tl.Unity
         public void OnUpdate(ref SystemState state)
         {
             var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            library.Validate();
             var index = library.Kinds;
             if (index.KindCount == 0 || index.GrowStart == null || index.Bound == 0)
                 return;

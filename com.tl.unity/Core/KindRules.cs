@@ -101,6 +101,7 @@ public unsafe struct KindTables
 public unsafe interface IKindRows
 {
     KindEntry* Append(int row, LibraryFeeder* feeder, KindProvenance provenance);
+    bool HasMarker(ushort timeline, int window) => false;
     void Purge(int row, byte slot);
     MotionHistory HistoryOf(int row, int slot);
     void SetHistory(int row, int slot, in MotionHistory history);
@@ -339,8 +340,9 @@ public static unsafe class KindRules
         var history = rows.HistoryOf(row, slot);
         var id = s->Timeline;
         var undo = dir < 0 && s->Tick == 0 ? history.Mask : 0;
+        var predecessor = history.Predecessor;
         var motion = PlaybackRules.Move(ref *s, t.Timelines, t.TimelineCount, stepDir > 0, &history);
-        if (undo != 0)
+        if (undo != 0 && (predecessor == 0 || motion == Returned))
         {
             ApplyEventsFiltered(in t, ref rows, row, slot, id, 0, -1, substep, undo);
             if (motion is not (Returned or Wrapped)) history.Mask = 0;
@@ -353,11 +355,10 @@ public static unsafe class KindRules
     static bool HasZeroPulse(in KindTables t, ushort id)
     {
         if (t.HasPulseLookup) return t.PulseCell(id - 1, 0, 0) >= 0;
-        var timeline = t.Sec.Timelines + (id - 1);
-        if (t.KindCount == 0 || timeline->KindMask == 0) return false;
+        var timeline = t.Sec.TimelineOf(id);
+        if (timeline == null || timeline->KindMask == 0) return false;
         var events = t.Sec.Events(timeline);
-        var end = t.Sec.EventEnd(timeline, 0, 0);
-        for (var i = t.Sec.EventStart(timeline, 0, 0); i < end; i++)
+        for (var i = t.Sec.EventStart(timeline, 0, 0); i < t.Sec.EventEnd(timeline, 0, 0); i++)
             if (events[i].Op >= (byte)KindEventOp.PulseStart) return true;
         return false;
     }
@@ -395,8 +396,7 @@ public static unsafe class KindRules
     static void UndoZero<TRows>(in KindTables t, ref TRows rows, int row, int slot, ref Playback s, byte substep) where TRows : struct, IKindRows
     {
         var history = rows.HistoryOf(row, slot);
-        if (history.Mask == 0) return;
-        ApplyEventsFiltered(in t, ref rows, row, slot, s.Timeline, 0, -1, substep, history.Mask);
+        if (history.Mask != 0) ApplyEventsFiltered(in t, ref rows, row, slot, s.Timeline, 0, -1, substep, history.Mask);
         history.Mask = 0;
         SaveHistory(ref rows, row, slot, ref s, in history);
     }
@@ -477,7 +477,9 @@ public static unsafe class KindRules
 
     static ulong ApplyEventsFiltered<TRows>(in KindTables t, ref TRows rows, int row, int i, ushort id, int tick, int dir, byte substep, ulong kindMask) where TRows : struct, IKindRows
     {
-        var tk = t.Sec.Timelines + (id - 1);
+        var tk = t.Sec.TimelineOf(id);
+        if (tk == null || id > t.TimelineCount) return 0;
+        var inverse = tick == 0 && dir < 0;
         var events = t.Sec.Events(tk);
         var d = dir > 0 ? 0 : 1;
         var to = t.Sec.EventEnd(tk, tick, d);
@@ -487,7 +489,8 @@ public static unsafe class KindRules
             var ev = events[n];
             var feeder = t.Sec.Feeders + ev.Feeder;
             if (ev.Op >= (byte)KindEventOp.PulseStart && (kindMask >> feeder->Kind & 1) != 0 &&
-                Append(ref rows, row, feeder, i, id, ev.Window, Pulse, tick, dir, substep)) fired |= 1ul << feeder->Kind;
+                (!inverse || ev.Op != (byte)KindEventOp.PulseMarker || rows.HasMarker(id, ev.Window)) &&
+                Append(ref rows, row, feeder, i, id, ev.Window, inverse ? Pulse | Inverse : Pulse, tick, dir, substep)) fired |= 1ul << feeder->Kind;
         }
         return fired;
     }

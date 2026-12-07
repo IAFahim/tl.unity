@@ -365,7 +365,7 @@ public static unsafe class PlaybackRules
             slot.Flags = flags & ~StartPending;
             return Stayed;
         }
-        if (slot.Timeline == 0 || (uint)(slot.Timeline - 1) >= (uint)timelineCount) return Unknown;
+        if (timelines == null || slot.Timeline == 0 || slot.Timeline > timelineCount) return Unknown;
         var tl = timelines + (slot.Timeline - 1);
         var duration = tl->Duration;
         if (duration == 0)
@@ -378,7 +378,7 @@ public static unsafe class PlaybackRules
         {
             if (slot.Tick == 0)
             {
-                if (history != null && history->Return(ref slot))
+                if (history != null && history->Return(ref slot, timelines, timelineCount))
                 {
                     slot.Flags = flags & ~(Began | StartPending | Ended);
                     return Returned;

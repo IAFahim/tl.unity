@@ -445,8 +445,9 @@ namespace KindGame
             using var reference = new KindWorld(8);
             using var candidate = new KindWorld(8);
             Lazy(candidate);
-            using var query = candidate.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            var original = default(TimelineLibrary);
+            using var original = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            using var eagerOther = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            using var eagerOriginal = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
             for (var step = 0; step < 120; step++)
             {
                 if (step == 0 || step == 60)
@@ -459,12 +460,8 @@ namespace KindGame
                     }
                 if (step == 17 || step == 77)
                 {
-                    candidate.Entities.CompleteAllTrackedJobs();
-                    var published = query.GetSingleton<TimelineLibrary>();
-                    if (step == 17) original = published;
-                    var next = step == 17 ? other.Component : original;
-                    next.Generation = step == 17 ? published.Generation : published.Generation + 1;
-                    query.SetSingleton(next);
+                    (step == 17 ? other : original).Publish(candidate.Entities);
+                    (step == 17 ? eagerOther : eagerOriginal).Publish(reference.Entities);
                 }
                 reference.Step();
                 candidate.Step();
