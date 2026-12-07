@@ -469,12 +469,6 @@ namespace Tl.Unity.Library.Tests
             var holder = game.Entities.CreateEntity(typeof(TimelineParams));
             game.Entities.SetComponentData(holder, TimelineParams.For(index, parameters.Rows));
             var row = FireStompPulse(game);
-            game.Entities.CompleteAllTrackedJobs();
-            var damage = index.KindOf(DamageKind.Id);
-            var hits = 0;
-            for (var thread = 0; thread < index.ThreadCount; thread++)
-                hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
-            Assert.AreEqual(1, hits);
             Assert.AreEqual(1000, game.Health(0));
 
             if (pause) DeferStompPulse(game, row);
@@ -510,7 +504,39 @@ namespace Tl.Unity.Library.Tests
             }
         }
 
-        static Entity FireStompPulse(KindWorld game)
+        [Test]
+        public void AHitDisabledAtDispatchDoesNotReplayAfterReenable()
+        {
+            using var game = new KindWorld(1);
+            var row = FireStompPulse(game);
+
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
+            game.VitalsHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(1000, game.Health(0));
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, true);
+            game.Step();
+            Assert.AreEqual(1000, game.Health(0));
+
+            game.Start(0, KindWorld.Stomp, 2);
+            game.Step();
+            Assert.AreEqual(975, game.Health(0));
+        }
+
+        [Test]
+        public void ADisabledHitDoesNotEnterTheDeferredBufferWhilePauseIsPending()
+        {
+            using var game = new KindWorld(1);
+            var row = FireStompPulse(game);
+
+            game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Pause(0, KindWorld.Stomp));
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
+            game.Entities.SetEnabled(row, false);
+            game.TickHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(1, game.Entities.GetBuffer<TimelineRequest>(row, true).Length);
+            Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+        }
+
+        static unsafe Entity FireStompPulse(KindWorld game)
         {
             game.Step();
             game.Step();
@@ -518,6 +544,14 @@ namespace Tl.Unity.Library.Tests
             game.Step();
             game.Step();
             game.TickHandle.Update(game.World.Unmanaged);
+            game.Entities.CompleteAllTrackedJobs();
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = published.GetSingleton<TimelineLibrary>().Kinds;
+            var damage = index.KindOf(DamageKind.Id);
+            var hits = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
+            Assert.AreEqual(1, hits);
             return game.Rows[0];
         }
 

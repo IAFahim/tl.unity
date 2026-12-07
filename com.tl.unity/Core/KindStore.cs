@@ -313,13 +313,12 @@ public sealed unsafe partial class KindStore : IDisposable
     {
         if ((uint)kind >= (uint)_kindCount) return;
         var buf = _pulseHits + kind;
-        var table = _tables[kind];
         var kept = 0;
-        if (buf->Count != 0 && (limit < _players.EntityCapacity || table->Disabled != 0))
+        if (buf->Count != 0 && limit < _players.EntityCapacity)
             for (var i = 0; i < buf->Count; i++)
             {
                 var hit = buf->Items[i];
-                if (hit.Entity >= limit || !table->IsEnabled(hit.Entity)) buf->Items[kept++] = hit;
+                if (hit.Entity >= limit) buf->Items[kept++] = hit;
             }
         if (kept == 0 && buf->Capacity > Math.Max(4096, buf->Count * 8)) buf->Free();
         buf->Count = kept;
