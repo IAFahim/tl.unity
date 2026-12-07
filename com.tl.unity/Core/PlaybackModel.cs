@@ -582,7 +582,7 @@ public sealed unsafe class PlaybackTable : IDisposable
         m.Same(_entities);
         m.Same(_slotsPerEntity);
         if (saving) _kinds?.Sync();
-        m.Same((long)(_kinds?.LibraryEpoch ?? LibraryEpoch), saving || _kinds != null || Library == null || Library.PlaybackEpoch == LibraryEpoch);
+        m.Same((long)LibraryEpoch, saving || Library == null || Library.PlaybackEpoch == LibraryEpoch);
         m.Same(_kinds?.Shape ?? -1);
         _kinds?.MatchRows(m);
         if (saving)
@@ -615,7 +615,22 @@ public sealed unsafe class PlaybackTable : IDisposable
         _keys.Image(m);
         _history.Image(m);
         _kinds?.Image(m);
+        if (saving) m.StoreEpoch = _kinds?.Epoch ?? 0;
+        else if (m.StoreEpoch != (_kinds?.Epoch ?? 0)) DropHistory();
         m.End();
+    }
+
+    void DropHistory()
+    {
+        for (var i = 0; i < _history.Capacity; i++)
+        {
+            var key = _history.Items[i].Key;
+            if (key == 0 || _keys.Get(key) != 0) continue;
+            key--;
+            SlotsOf((int)(key >> 8))[(byte)key].Flags &= ~HasSideState;
+        }
+        _history.Dispose();
+        _history = default;
     }
 
     public void Dispose()

@@ -99,14 +99,14 @@ public sealed unsafe partial class KindStore : IDisposable
     int[] _valueBytes = [];
     byte[] _pulseModes = [];
     int[] _owner = [];
-    int _epoch;
+    ulong _epoch;
 
     internal sealed class PulseHandle
     {
         readonly KindStore _store;
         readonly string _name;
         int _kind;
-        int _epoch;
+        ulong _epoch;
         bool _folds;
 
         internal PulseHandle(KindStore store, string name, int kind)
@@ -150,13 +150,8 @@ public sealed unsafe partial class KindStore : IDisposable
             throw new ArgumentException("kindNames holds at most 64 names and reach needs one mask per entity.");
         _names = kindNames;
         _reach = reach;
-        Build();
         players.AttachKinds(this);
-        try
-        {
-            if (players.LibraryEpoch != 0 && players.LibraryEpoch != world.PlaybackEpoch) world.RebindPlaybacks(players, this);
-            else world.BindPlaybacks(players);
-        }
+        try { Build(); }
         catch { Dispose(); throw; }
     }
 
@@ -597,7 +592,7 @@ public sealed unsafe partial class KindStore : IDisposable
     }
 
     internal long Shape => (long)_generation << 8 | (uint)_kindCount;
-    internal ulong LibraryEpoch => _world.PlaybackEpoch;
+    internal ulong Epoch => _epoch;
     internal void MatchRows(PlaybackImage m) => m.Same(_mask, _players.EntityCapacity);
 
     internal void Image(PlaybackImage m)
@@ -647,7 +642,7 @@ public sealed unsafe partial class KindStore : IDisposable
 
     internal void Sync()
     {
-        if (_generation != _world._generation) Rebuild();
+        if (_generation != _world.PlaybackEpoch) Rebuild();
     }
 
     static bool HasActive(KindTable* t)
@@ -837,7 +832,6 @@ public sealed unsafe partial class KindStore : IDisposable
                 if (next < 0 || _valueBytes[next] != sizes[k]) DroppedPulses += queues[k].Count;
                 else (_queues[next], queues[k]) = (queues[k], default(PulseQueue));
             }
-            _world.RebindPlaybacks(_players, this);
         }
         catch
         {
@@ -851,13 +845,13 @@ public sealed unsafe partial class KindStore : IDisposable
     {
         Release();
         var view = _world._view;
-        _generation = _world._generation;
+        _generation = _world.PlaybackEpoch;
         _sec = view.Kinds;
         _tls = view.Timelines;
         _timelineCount = view.TimelineCount;
         _kindCount = _sec.IsEmpty ? 0 : _sec.KindCount;
         var capacity = Math.Max(1, _kindCount);
-        _epoch++;
+        _epoch = TimelineWorld.NextPlaybackEpoch();
         _kindNames = new string[_kindCount];
         _valueBytes = new int[_kindCount];
         _pulseModes = new byte[_kindCount];
@@ -1046,6 +1040,8 @@ public sealed unsafe partial class KindStore : IDisposable
         _score = KindScore.Build(in _t, ref steps);
         _t.Tables = _tables;
         _kindRows = new Rows { Store = this };
+        if (_players.LibraryEpoch != 0) _world.RebindPlaybacks(_players, this);
+        else _world.BindPlaybacks(_players);
     }
 
     ulong BoundKinds()
@@ -1199,6 +1195,7 @@ public sealed unsafe partial class KindStore : IDisposable
         foreach (var column in _columns.Values) NativeMemory.AlignedFree((void*)column);
         _columns.Clear();
         _players.AttachKinds(null);
+        _players.LibraryEpoch = _epoch;
         GC.SuppressFinalize(this);
     }
 

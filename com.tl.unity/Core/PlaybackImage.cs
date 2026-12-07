@@ -6,6 +6,7 @@ public sealed unsafe class PlaybackImage : IDisposable
 {
     byte* _data;
     long _capacity, _at;
+    internal ulong StoreEpoch;
     internal bool Saving;
 
     public long Length { get; private set; }

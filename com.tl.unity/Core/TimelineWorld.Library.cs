@@ -44,7 +44,8 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     readonly List<nint> _arenas = new();
     internal static long NativeBlockCount;
     static long _playbackEpoch;
-    internal ulong PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
+    internal static ulong NextPlaybackEpoch() => (ulong)Interlocked.Increment(ref _playbackEpoch);
+    internal ulong PlaybackEpoch { get; private set; }
     uint _manifestOff;
     int _manifestCount;
     uint _paramOff;
@@ -100,6 +101,7 @@ public sealed unsafe partial class TimelineWorld : IDisposable
             _markersCapacity = capacity;
         }
         _markers[timeline] = new MarkerTable { Values = values, Stride = stride, Count = count };
+        PlaybackEpoch = NextPlaybackEpoch();
     }
 
     internal bool TryResolveMarker(ushort timeline, uint marker, int size, out byte* value)
@@ -217,8 +219,7 @@ public sealed unsafe partial class TimelineWorld : IDisposable
         TrackFree(_chained);
         _chained = null;
         _chainedCount = 0;
-        _generation++;
-        PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
+        PlaybackEpoch = NextPlaybackEpoch();
     }
 
     internal static LibraryError Check(ReadOnlySpan<byte> library, out int offset) => Check(library, out offset, out _);
@@ -331,6 +332,7 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     void LoadLibrary(ReadOnlySpan<byte> library, bool validate = true)
     {
         if (validate) Validate(library);
+        PlaybackEpoch = NextPlaybackEpoch();
         var version = U32(library, 4);
         var count = U32(library, 8);
         var manifestOff = U32(library, 12);

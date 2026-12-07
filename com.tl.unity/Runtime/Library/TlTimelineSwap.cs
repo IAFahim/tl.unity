@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Unity.Burst;
 using Unity.Burst.Intrinsics;
@@ -14,6 +15,8 @@ namespace Tl.Unity
     [BurstCompile]
     public unsafe struct TlTimelineSwapJob : IJobChunk
     {
+        const ushort AllTimelines = 0;
+
         [NativeDisableUnsafePtrRestriction] public KindIndex Index;
         public BufferTypeHandle<Playback> PlaybackHandle;
         public BufferTypeHandle<PlaybackSideState> SideHandle;
@@ -26,6 +29,37 @@ namespace Tl.Unity
         public ushort DenseClock;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
         [ReadOnly] public NativeArray<ushort> Swapped;
+
+        internal static void Run(EntityManager manager, KindIndex index, IReadOnlyList<ushort> swapped)
+        {
+            using var targets = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>()
+                .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
+            if (targets.IsEmptyIgnoreFilter) return;
+            using var ids = new NativeArray<ushort>(swapped?.Count ?? 1, Allocator.TempJob);
+            var values = (ushort*)ids.GetUnsafePtr();
+            if (swapped == null) values[0] = AllTimelines;
+            else for (var i = 0; i < ids.Length; i++) values[i] = swapped[i];
+            var handles = default(KindHandleSet);
+            for (var k = 0; k < index.KindCount; k++)
+                if ((index.Bound & (1ul << k)) != 0)
+                    KindHandleSet.Put(ref handles, k, manager.GetDynamicComponentTypeHandle(index.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+            var dense = TimelineTicks.Dense(manager);
+            new TlTimelineSwapJob
+            {
+                Index = index,
+                PlaybackHandle = manager.GetBufferTypeHandle<Playback>(false),
+                PlayingHandle = manager.GetComponentTypeHandle<TimelinePlaying>(false),
+                SideHandle = manager.GetBufferTypeHandle<PlaybackSideState>(false),
+                CrossingHandle = manager.GetBufferTypeHandle<PlaybackCrossing>(false),
+                DeferredHandle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
+                ProvenanceHandle = manager.GetBufferTypeHandle<KindEntryProvenance>(false),
+                ClockHandle = manager.GetComponentTypeHandle<TimelineClock>(true),
+                Space = dense.Space,
+                DenseClock = dense.Clock,
+                Handles = handles,
+                Swapped = ids,
+            }.Run(targets);
+        }
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
@@ -40,8 +74,7 @@ namespace Tl.Unity
                 Crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default,
                 Deferred = chunk.Has(ref DeferredHandle) ? chunk.GetBufferAccessor(ref DeferredHandle) : default,
                 Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
-            if (kinds > 0)
-                cursor.Bind(in chunk);
+            cursor.Bind(in chunk);
             var tables = Index.Tables;
             for (var row = 0; row < chunk.Count; row++)
             {
@@ -71,7 +104,7 @@ namespace Tl.Unity
         bool IsSwapped(ushort id)
         {
             for (var i = 0; i < Swapped.Length; i++)
-                if (Swapped[i] == id)
+                if (Swapped[i] == id || Swapped[i] == AllTimelines)
                     return true;
             return false;
         }

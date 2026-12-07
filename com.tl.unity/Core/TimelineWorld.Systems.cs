@@ -10,7 +10,6 @@ namespace Tl;
 public sealed partial class TimelineWorld
 {
     internal SystemRegistry? _systems;
-    internal ulong _generation;
     bool _glideViewEscaped;
 
     public unsafe Requests Requests(PlaybackTable players)
@@ -227,7 +226,7 @@ public sealed partial class TimelineWorld
     {
         if (players.LibraryEpoch == PlaybackEpoch) return;
         players.Thaw();
-        if (players.LibraryEpoch != 0 || _generation != 0) RebindPlaybacks(players, null);
+        if (players.LibraryEpoch != 0) RebindPlaybacks(players, null);
         else BindPlaybacks(players);
     }
 

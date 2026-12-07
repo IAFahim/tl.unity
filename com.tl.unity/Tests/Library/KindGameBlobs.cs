@@ -20,7 +20,7 @@ namespace Tl.Unity.Library.Tests
 
         public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4, int vaultStamina = 0,
             uint staminaAt = 0, bool shiftCatalog = false, float waltzSpeed = 7f, int jumpStamina = -1,
-            bool omitVaultKinds = false, bool omitAllKinds = false, bool bindVaultStamina = false)
+            bool omitVaultKinds = false, bool omitAllKinds = false, bool bindVaultStamina = false, int vaultMarker = 0)
         {
             var fixture = KindGameFixture.Load();
             Names = fixture.Names;
@@ -44,6 +44,8 @@ namespace Tl.Unity.Library.Tests
                 {
                     timeline.Duration = vaultDuration;
                     timeline.Tracks[0].Clips[0].End = vaultDuration;
+                    if (vaultMarker != 0)
+                        timeline.Markers.Add(new TypedMarker { Type = typeof(KindGame.StepMarker), Tick = 0, Data = BitConverter.GetBytes(vaultMarker) });
                     if (vaultStamina != 0)
                     {
                         var track = new TypedTrack { Type = typeof(KindGame.StatTrack) };

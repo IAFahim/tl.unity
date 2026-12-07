@@ -77,7 +77,6 @@ namespace Tl.Unity
                 throw new ArgumentException(errors.Count > 0 ? errors[0] : "Tl: no library bytes.");
             }
             result.Bytes = library;
-            result.Generation = 1;
             return result;
         }
 
@@ -86,10 +85,23 @@ namespace Tl.Unity
             if (!IsLoaded)
                 throw new InvalidOperationException("Tl: the library is not loaded.");
             var entity = manager.CreateEntity();
-            manager.AddComponentData(entity, new TimelineStep { Forward = true });
-            manager.AddBuffer<ClosedPlayback>(entity);
-            manager.AddComponentData(entity, Component);
+            Publish(manager, entity);
             return entity;
+        }
+
+        internal void Publish(EntityManager manager, Entity entity, IReadOnlyList<ushort> swapped = null)
+        {
+            manager.CompleteAllTrackedJobs();
+            TlTimelineSwapJob.Run(manager, _kinds, swapped);
+            Generation = KindStamps.Next();
+            if (!manager.HasComponent<TimelineLibrary>(entity))
+            {
+                manager.AddComponentData(entity, new TimelineStep { Forward = true });
+                manager.AddBuffer<ClosedPlayback>(entity);
+                manager.AddComponentData(entity, Component);
+            }
+            else
+                manager.SetComponentData(entity, Component);
         }
 
         public bool Add(IReadOnlyList<BlobAssetReference<TlTimelineBlob>> blobs, List<string> errors)
@@ -157,7 +169,6 @@ namespace Tl.Unity
             TickRate = tickRate;
             Bytes = bytes;
             Swapped.AddRange(swapped);
-            Generation++;
             return true;
         }
 
@@ -319,6 +330,7 @@ namespace Tl.Unity
             }
             _world = world;
             _kinds = kinds;
+            Generation = kinds.Stamp;
             return true;
         }
 

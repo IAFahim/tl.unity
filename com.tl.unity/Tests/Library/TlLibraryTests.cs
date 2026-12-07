@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using KindGame;
 using NUnit.Framework;
-using Unity.Collections;
 using Unity.Entities;
 
 namespace Tl.Unity.Library.Tests
@@ -187,8 +186,8 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(duration, current.View.Timelines[KindWorld.Vault - 1].Duration);
             if (edit == "catalog") Assert.AreEqual(ordinal + 1, current.View.Kinds.IndexOf("KindGame.StatChange"));
             var kept = edit == "known blob" || edit == "recreate without publication";
-            Assert.AreEqual(kept, previous.Generation == current.Generation);
-            Assert.AreEqual(kept, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length != 0);
+            Assert.AreEqual(kept, previous.Generation == current.Generation, "published generation");
+            Assert.AreEqual(kept, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length != 0, "saved history");
 
             if (edit == "successor") game.Step(false);
             game.Step(false);
@@ -240,6 +239,100 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(-1, game.Stamina(0));
         }
 
+        [TestCase("public")]
+        [TestCase("disabled")]
+        [TestCase("reach")]
+        [TestCase("marker")]
+        public void RewindKeepsOnlyTheNewLibraryHistory(string change)
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: change == "marker" ? 0 : 3,
+                vaultMarker: change == "marker" ? 3 : 0);
+            using var nextBlobs = new KindGameBlobs(vaultStamina: change == "marker" ? 0 : 5,
+                omitVaultKinds: change == "reach");
+            using var replacement = new TlLibrary(nextBlobs.Settings);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            var row = game.Rows[0];
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            Assert.AreEqual(0, game.Slots(0)[0].Tick);
+            Assert.AreEqual(3, game.Stamina(0));
+            Assert.IsFalse(game.Entities.GetBuffer<PlaybackSideState>(row, true)[0].History.Empty);
+
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var generation = published.GetSingleton<TimelineLibrary>().Generation;
+            if (change == "disabled")
+            {
+                game.Entities.SetEnabled(row, false);
+                Register(game, nextBlobs, "vault");
+                Assert.IsTrue(game.Entities.HasComponent<Disabled>(row));
+                game.Entities.SetEnabled(row, true);
+            }
+            else
+            {
+                var errors = new List<string>();
+                Assert.IsTrue(replacement.Add(nextBlobs.Blobs, errors), string.Join("\n", errors));
+                if (change == "reach")
+                {
+                    foreach (var type in StatChangeKind.Types) game.Entities.RemoveComponent(row, type);
+                    game.RecreateTickSystem();
+                    Assert.IsFalse(game.Entities.HasComponent<StatChangeEntry>(row));
+                }
+                var holder = published.GetSingletonEntity();
+                game.Entities.RemoveComponent(holder, typeof(TimelineLibrary));
+                game.Entities.RemoveComponent(holder, typeof(TimelineStep));
+                replacement.Publish(game.Entities);
+            }
+            game.Step(false);
+            Assert.IsFalse(Array.Exists(game.Slots(0), slot => slot.Timeline == KindWorld.Vault));
+            for (var i = 0; i < 5; i++) game.Step(false);
+            Assert.AreEqual(3, game.Stamina(0));
+            Assert.AreNotEqual(generation, published.GetSingleton<TimelineLibrary>().Generation);
+            Assert.AreEqual(0, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public unsafe void AClockedSlotKeepsItsTickWhenSwapDropsItsLastReturnPoint(bool reverse, bool swapCurrent)
+        {
+            using var blobs = new KindGameBlobs();
+            using var nextBlobs = new KindGameBlobs(vaultDuration: 2, waltzSpeed: swapCurrent ? 8f : 7f);
+            using var replacement = new TlLibrary(nextBlobs.Settings);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            var row = game.Rows[0];
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            game.Entities.CompleteAllTrackedJobs();
+            var side = game.Entities.GetBuffer<PlaybackSideState>(row, true);
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            Assert.IsFalse(side[0].History.Empty);
+            Assert.AreEqual(0u, side[0].InstanceKey);
+            game.Edit(0, 0, slot =>
+            {
+                slot.Tick = 1;
+                slot.Flags = global::Tl.PlaybackFlags.HasSideState |
+                    (reverse ? global::Tl.PlaybackFlags.Reverse : global::Tl.PlaybackFlags.None);
+                return slot;
+            });
+            game.Entities.AddComponentData(row, new TimelineClock { Value = 40 });
+
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var errors = new List<string>();
+            Assert.IsTrue(replacement.Add(nextBlobs.Blobs, errors), string.Join("\n", errors));
+            var swapped = swapCurrent ? new[] { KindWorld.Vault, KindWorld.Waltz } : new[] { KindWorld.Vault };
+            Republish(game, published, replacement, swapped);
+
+            Assert.AreEqual(40, game.Entities.GetComponentData<TimelineClock>(row).Value);
+            Assert.AreEqual(0, game.Entities.GetBuffer<PlaybackSideState>(row, true).Length);
+            var slotAfter = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(game.Entities, row, &slotAfter, 1));
+            Assert.AreEqual(KindWorld.Waltz, slotAfter.Timeline);
+            Assert.AreEqual(1, slotAfter.Tick);
+            Assert.AreEqual(reverse, (slotAfter.Flags & global::Tl.PlaybackFlags.Reverse) != 0);
+        }
+
         static void Register(KindWorld game, KindGameBlobs blobs, string name)
         {
             var holder = game.Entities.CreateEntity(typeof(TlTimelineSet), typeof(TlUnregistered));
@@ -247,31 +340,8 @@ namespace Tl.Unity.Library.Tests
             game.World.GetExistingSystem<TlTimelineRegisterSystem>().Update(game.World.Unmanaged);
         }
 
-        static unsafe void Republish(KindWorld game, EntityQuery published, TlLibrary next, ushort[] swapped)
-        {
-            game.Entities.CompleteAllTrackedJobs();
-            var component = next.Component;
-            component.Generation = published.GetSingleton<TimelineLibrary>().Generation + 1;
-            published.SetSingleton(component);
-            var index = component.Kinds;
-            ref var state = ref game.World.Unmanaged.ResolveSystemStateRef(game.TickHandle);
-            var handles = default(KindHandleSet);
-            for (var k = 0; k < index.KindCount; k++)
-                if ((index.Bound & (1ul << k)) != 0)
-                    KindHandleSet.Put(ref handles, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
-            using var ids = new NativeArray<ushort>(swapped, Allocator.TempJob);
-            using var targets = game.Entities.CreateEntityQuery(ComponentType.ReadWrite<Playback>());
-            new TlTimelineSwapJob
-            {
-                Index = index,
-                Handles = handles,
-                PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
-                SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
-                PlayingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false),
-                ClockHandle = state.GetComponentTypeHandle<TimelineClock>(true),
-                Swapped = ids,
-            }.Run(targets);
-        }
+        static void Republish(KindWorld game, EntityQuery published, TlLibrary next, ushort[] swapped)
+            => next.Publish(game.Entities, published.GetSingletonEntity(), swapped);
 
         [Test]
         public void AWorldGetsItsLibraryFromTimelineSetsAndHashesLikeTheLegacyRoute()
