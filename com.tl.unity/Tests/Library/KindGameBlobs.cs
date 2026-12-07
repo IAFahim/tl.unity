@@ -16,7 +16,7 @@ namespace Tl.Unity.Library.Tests
         public readonly uint TickRate;
         public readonly LibrarySettings Settings;
 
-        public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4)
+        public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4, int vaultStamina = 0)
         {
             var fixture = KindGameFixture.Load();
             Names = fixture.Names;
@@ -34,6 +34,12 @@ namespace Tl.Unity.Library.Tests
                 {
                     timeline.Duration = vaultDuration;
                     timeline.Tracks[0].Clips[0].End = vaultDuration;
+                    if (vaultStamina != 0)
+                    {
+                        var track = new TypedTrack { Type = typeof(KindGame.StatTrack) };
+                        track.Clips.Add(new TypedClip { Type = typeof(KindGame.StatClip), Start = 0, End = 1, Data = BitConverter.GetBytes(vaultStamina) });
+                        timeline.Tracks.Add(track);
+                    }
                 }
                 var next = timeline.Next == null ? Array.Empty<string>() : new[] { timeline.Next };
                 var manifest = LibraryBake.Manifest(next, fixture.Channels, TickRate);

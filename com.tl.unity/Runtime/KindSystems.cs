@@ -96,6 +96,8 @@ namespace Tl.Unity
         EntityTypeHandle _entityHandle;
         EntityStorageInfoLookup _storage;
         KindHandleSet _handles;
+        KindEnableHandles _enableHandles;
+        ulong _pulseKinds;
         TimelineKindTick _tick;
         uint _bound;
         bool _isBound;
@@ -176,11 +178,15 @@ namespace Tl.Unity
         void Bind(ref SystemState state, in KindIndex index)
         {
             var set = default(KindHandleSet);
+            _enableHandles = default;
+            _pulseKinds = 0;
             for (var k = 0; k < index.KindCount; k++)
             {
                 if ((index.Bound & (1ul << k)) == 0) continue;
-                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]),
-                    state.GetDynamicComponentTypeHandle(index.EnabledTypes[k]));
+                KindHandleSet.Put(ref set, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+                if (index.Sec.Kinds[k].Accepts == 0) continue;
+                KindEnableHandles.At(ref _enableHandles, k) = state.GetDynamicComponentTypeHandle(index.EnabledTypes[k]);
+                _pulseKinds |= 1ul << k;
             }
             _handles = set;
             _isBound = true;
@@ -207,6 +213,8 @@ namespace Tl.Unity
             if (!_bare.IsEmptyIgnoreFilter)
                 state.EntityManager.AddComponent(_bare, ComponentType.ChunkComponent<TimelineDenseChunk>());
             KindHandleSet.Update(ref _handles, ref state, index.KindCount);
+            for (var kinds = _pulseKinds; kinds != 0; kinds &= kinds - 1)
+                KindEnableHandles.At(ref _enableHandles, (int)global::Unity.Mathematics.math.tzcnt(kinds)).Update(ref state);
             _denseChunkHandle.Update(ref state);
             _paramRowHandle.Update(ref state);
             _playbackHandle.Update(ref state);
@@ -298,6 +306,8 @@ namespace Tl.Unity
                 Now = now,
                 Sweep = (now & 63) == 0,
                 Handles = handles,
+                EnableHandles = _enableHandles,
+                PulseKinds = _pulseKinds,
                 Tables = index.Tables,
                 Counters = counters,
                 StepDir = stepDir,
@@ -332,6 +342,7 @@ namespace Tl.Unity
                         ForEachCount = stream.ForEachCount,
                         Storage = storage,
                         Handles = handles,
+                        EnableHandles = _enableHandles,
                         Counters = counters,
                         Index = index,
                         Resets = _resetSet,

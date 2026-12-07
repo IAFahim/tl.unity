@@ -83,8 +83,16 @@ public unsafe struct KindTables
     internal KindPulseBuffer* PulseHits;
     internal KindTable** Tables;
     internal ulong* EntryPulse;
+    internal ulong DisabledPulses;
     public ulong FastPulseMask;
     internal bool HasPulseLookup => PulseBase != null && PulseBits != null && PulseMasks != null;
+
+    [MethodImpl(Inline)]
+    internal int PulseCell(int timeline, int tick, int dir)
+    {
+        var start = PulseBase[timeline];
+        return start < 0 || (PulseBits[start + tick] & (1 << dir)) == 0 ? -1 : ((start + tick) << 1) + dir;
+    }
 
     [MethodImpl(Inline)]
     public bool Reaches(ushort timeline, ulong reach) => KindCount == 0 || (Closure[timeline - 1] & ~reach) == 0;
@@ -120,7 +128,7 @@ internal unsafe struct BufferPulseSink : IKindPulseSink
     public bool Active => true;
     public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance, bool checkEnabled)
     {
-        if (!t.Tables[kind]->IsEnabled(row)) return false;
+        if ((t.DisabledPulses >> kind & 1) != 0 && !t.Tables[kind]->IsEnabled(row)) return false;
         t.PulseHits[kind].Push(row, cell, slot);
         return true;
     }
@@ -133,12 +141,13 @@ public static unsafe class KindRules
     {
         if (s.Timeline == 0) return false;
         rows.Purge(row, (byte)slot);
-        if ((s.Flags & HasSideState) != 0)
-        {
-            rows.ClearSlot(row, slot);
-            s.Flags &= ~HasSideState;
-        }
-        return PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount);
+        var side = (s.Flags & HasSideState) != 0;
+        var history = side ? rows.HistoryOf(row, slot) : default;
+        if (side) rows.ClearSlot(row, slot);
+        s.Flags &= ~HasSideState;
+        if (!PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount)) return false;
+        if (!history.Empty) SaveHistory(ref rows, row, slot, ref s, in history);
+        return true;
     }
 
     public static void Close<TRows>(in KindTables t, ref TRows rows, int row, ref Playback s, int slot, int stepDir = 1) where TRows : struct, IKindRows
@@ -344,11 +353,7 @@ public static unsafe class KindRules
     [MethodImpl(Inline)]
     static bool HasZeroPulse(in KindTables t, ushort id)
     {
-        if (t.HasPulseLookup)
-        {
-            var pb = t.PulseBase[id - 1];
-            return pb >= 0 && (t.PulseBits[pb] & 1) != 0;
-        }
+        if (t.HasPulseLookup) return t.PulseCell(id - 1, 0, 0) >= 0;
         var timeline = t.Sec.Timelines + (id - 1);
         if (t.KindCount == 0 || timeline->KindMask == 0) return false;
         var events = t.Sec.Events(timeline);
@@ -372,9 +377,8 @@ public static unsafe class KindRules
         var fired = 0ul;
         if (t.HasPulseLookup)
         {
-            var pb = t.PulseBase[id - 1];
-            if (pb < 0 || (t.PulseBits[pb + tick] & (1 << d)) == 0) return;
-            var cell = ((pb + tick) << 1) + d;
+            var cell = t.PulseCell(id - 1, tick, d);
+            if (cell < 0) return;
             var mask = t.PulseMasks[cell];
             for (var bits = pulse.Active ? mask & fastMask : 0ul; bits != 0; bits &= bits - 1)
                 if (pulse.Push(in t, Tz(bits), row, cell, slot, new KindProvenance(tick, (sbyte)dir, substep), tick == 0)) fired |= bits & (0ul - bits);
@@ -424,13 +428,12 @@ public static unsafe class KindRules
                 var p = slots + j;
                 var pid = p->Timeline;
                 if (pid == 0 || (p->Flags & ~(Reverse | HasSideState)) != 0 || p->Rate != 0) continue;
-                var pb = t.PulseBase[pid - 1];
-                if (pb < 0) continue;
                 var dir = Direction(p->Flags, stepDir);
-                var d = dir > 0 ? 0 : 1;
-                int tick = p->Tick;
-                if (tick == 0 && dir < 0 || (t.PulseBits[pb + tick] & (1 << d)) == 0) continue;
-                var km = t.PulseMasks[((pb + tick) << 1) + d] & hitFast;
+                var tick = p->Tick;
+                if (tick == 0 && dir < 0) continue;
+                var cell = t.PulseCell(pid - 1, tick, dir > 0 ? 0 : 1);
+                if (cell < 0) continue;
+                var km = t.PulseMasks[cell] & hitFast;
                 if (km != 0) ApplyEventsFiltered(in t, ref rows, row, j, pid, tick, dir, 0, km);
             }
         hitFast = 0;

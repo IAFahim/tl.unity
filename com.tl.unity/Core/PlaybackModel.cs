@@ -290,7 +290,7 @@ public sealed unsafe class PlaybackTable : IDisposable
 
     public uint InstanceKeyOf(int entity, int slot) => (uint)entity < (uint)_entities && (uint)slot < MaxSlots ? _keys.Get(SparseRows.Key(entity, slot)) : 0;
 
-    void SetKey(int entity, int slot, uint key)
+    internal void SetKey(int entity, int slot, uint key)
     {
         var at = SparseRows.Key(entity, slot);
         if (key == 0) _keys.Remove(at);

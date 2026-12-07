@@ -227,8 +227,14 @@ public sealed partial class TimelineWorld
     {
         if (players.LibraryEpoch == PlaybackEpoch) return;
         players.Thaw();
-        var rebind = players.LibraryEpoch != 0 || _generation != 0;
-        for (var pass = 0; rebind && pass < 2; pass++)
+        if (players.LibraryEpoch != 0 || _generation != 0) RebindPlaybacks(players, null);
+        players.Library = this;
+        players.LibraryEpoch = PlaybackEpoch;
+    }
+
+    internal unsafe void RebindPlaybacks(PlaybackTable players, KindStore? kinds)
+    {
+        for (var pass = 0; pass < 2; pass++)
             for (var entity = 0; entity < players.EntityCapacity; entity++)
             {
                 var slots = players.SlotsOf(entity);
@@ -236,24 +242,35 @@ public sealed partial class TimelineWorld
                 for (var slot = 0; slot < count; slot++)
                 {
                     ref var playback = ref slots[slot];
+                    if (playback.Timeline == 0) continue;
                     if (pass == 0)
                     {
-                        if (playback.Timeline > _view.TimelineCount && (playback.Flags & Stopping) == 0)
+                        if ((playback.Flags & Stopping) != 0) continue;
+                        if (playback.Timeline > _view.TimelineCount)
                             throw new ArgumentException($"Playback slot {slot} of entity {entity} names no timeline in the reloaded library.");
+                        if (kinds?.Unreachable(entity, playback.Timeline) is { } error) throw error;
                         continue;
                     }
-                    if ((playback.Flags & HasSideState) != 0)
+                    var side = (playback.Flags & HasSideState) != 0;
+                    if (PlaybackRules.Rebind(ref playback, _view.Timelines, _view.TimelineCount))
                     {
-                        players.ClearSlot(entity, slot);
-                        playback.Flags &= ~HasSideState;
+                        if (side)
+                        {
+                            players.SetKey(entity, slot, 0);
+                            if (players.HistoryOf(entity, slot).Empty) playback.Flags &= ~HasSideState;
+                        }
+                        if (kinds != null) players.SetPlaying(entity, true);
                     }
-                    if (PlaybackRules.Rebind(ref playback, _view.Timelines, _view.TimelineCount)) continue;
-                    players.RemoveSlot(entity, slot);
-                    slots = players.SlotsOf(entity);
+                    else
+                    {
+                        if (side) players.ClearSlot(entity, slot);
+                        if (kinds != null) continue;
+                        players.RemoveSlot(entity, slot);
+                        slots = players.SlotsOf(entity);
+                        count = players.CountOf(entity);
+                    }
                 }
             }
-        players.Library = this;
-        players.LibraryEpoch = PlaybackEpoch;
     }
 
     unsafe void ApplyRecord(PlaybackTable players, in RequestRecord record, bool forward)

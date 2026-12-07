@@ -100,6 +100,7 @@ namespace Tl.Unity
         public int ForEachCount;
         [ReadOnly] public EntityStorageInfoLookup Storage;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
+        [ReadOnly] internal KindEnableHandles EnableHandles;
         [NativeDisableUnsafePtrRestriction] public int* Counters;
         [NativeDisableUnsafePtrRestriction] public KindIndex Index;
         [ReadOnly] public NativeHashSet<Entity> Resets;
@@ -108,9 +109,12 @@ namespace Tl.Unity
         {
             var resets = !Resets.IsEmpty;
             var buffers = stackalloc UnsafeUntypedBufferAccessor[64];
-            var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles), Buffers = buffers, Counters = Counters };
+            var enableMasks = stackalloc global::Unity.Burst.Intrinsics.v128[Index.KindCount];
+            var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles),
+                EnableMasks = enableMasks, Buffers = buffers, Counters = Counters };
             var last = default(ArchetypeChunk);
             var lastValid = false;
+            ulong enabledRead = 0;
             for (var f = 0; f < ForEachCount; f++)
             {
                 Reader.BeginForEachIndex(f);
@@ -133,9 +137,19 @@ namespace Tl.Unity
                         last = info.Chunk;
                         lastValid = true;
                         cursor.Bind(in last);
+                        enabledRead = 0;
                     }
                     cursor.EnsureReach();
-                    if ((cursor.Reach & (1ul << kind)) != 0 && !cursor.IsEnabled(info.IndexInChunk, kind)) continue;
+                    var bit = 1ul << kind;
+                    if ((cursor.Reach & bit) != 0)
+                    {
+                        if ((enabledRead & bit) == 0)
+                        {
+                            cursor.ReadEnablement(ref EnableHandles, bit);
+                            enabledRead |= bit;
+                        }
+                        if (!cursor.IsEnabled(info.IndexInChunk, kind)) continue;
+                    }
                     var entry = cursor.AppendEntry(info.IndexInChunk, kind);
                     if (entry == null)
                     {

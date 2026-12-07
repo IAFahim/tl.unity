@@ -78,6 +78,7 @@ public unsafe struct KindTable
     KindProvenance** _provenance;
     public ulong* Active;
     public ulong* Enabled;
+    internal int Disabled;
     public int MaxLength;
     public int Overflows;
 
@@ -224,6 +225,11 @@ public unsafe struct KindTable
     {
         m.Io(Active, Words * 8L);
         m.Io(Enabled, Words * 8L);
+        if (!m.Saving)
+        {
+            Disabled = Rows;
+            for (var w = 0; w < Words; w++) Disabled -= Pop(Enabled[w]);
+        }
         m.Io(Deferred, Rows * 2L);
         for (var r = 0; r < Rows; r++)
         {
@@ -239,8 +245,13 @@ public unsafe struct KindTable
         }
     }
 
-    internal int ColdMaxLength() { var m = 0; for (var r = 0; r < Rows; r++) if (Length[r] > m) m = Length[r]; return m; }
-    internal int ColdOverflows() { var s = 0; for (var r = 0; r < Rows; r++) if (IsSpilled(r)) s++; return s; }
+    internal KindStats Stats()
+    {
+        int max = 0, spilled = 0;
+        for (var w = 0; w < Words; w++) spilled += Pop(Spilled[w]);
+        for (var r = 0; r < Rows; r++) max = Math.Max(max, Length[r]);
+        return new(Rows, max, spilled, StorageBytesPerRow);
+    }
 
     public ushort KindOf(KindEntry* entry) => Grouped ? *(ushort*)((byte*)entry + KindEntry.Bytes) : (ushort)Kind;
 
@@ -298,5 +309,10 @@ public unsafe struct KindTable
         SetBit(Active, row, false);
     }
 
-    public void SetEnabled(int row, bool value) => SetBit(Enabled, row, value);
+    public void SetEnabled(int row, bool value)
+    {
+        if (IsEnabled(row) == value) return;
+        SetBit(Enabled, row, value);
+        Interlocked.Add(ref Disabled, value ? -1 : 1);
+    }
 }

@@ -197,6 +197,8 @@ namespace Tl.Unity
         public ComponentTypeHandle<TimelineClock> ClockHandle;
         public BufferTypeHandle<PlaybackDue> DueHandle;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
+        [ReadOnly] internal KindEnableHandles EnableHandles;
+        internal ulong PulseKinds;
         [NativeDisableUnsafePtrRestriction] public int* Counters;
         public int StepDir;
         public uint LastSystemVersion;
@@ -300,11 +302,13 @@ namespace Tl.Unity
             if (Space != null && clocks == null && chunk.HasChunkComponent(ref DenseChunkHandle))
                 info = (TimelineDenseChunk*)UnsafeUtility.AddressOf(ref chunk.GetChunkComponentDataRW(ref DenseChunkHandle));
             ulong requested0 = 0, requested1 = 0;
+            var enableMasks = stackalloc v128[Index.KindCount];
             var ctx = new KindCursor
             {
                 Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index),
                 Tables = &tables,
                 Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles),
+                EnableMasks = enableMasks,
                 Buffers = buffers,
                 Masks = masks,
                 Counters = Counters,
@@ -329,6 +333,7 @@ namespace Tl.Unity
             ctx.Defer();
             if (paramChunk) tables.FastPulseMask = 0;
             if (!requested && playing.ULong0 == 0 && (count <= 64 || playing.ULong1 == 0)) return;
+            ctx.ReadEnablement(ref EnableHandles, ctx.Reach & PulseKinds);
             if (requested)
             {
                 var requests = chunk.GetBufferAccessor(ref RequestHandle);
@@ -513,16 +518,16 @@ namespace Tl.Unity
             var leave = ready ? Dense->Leave + half : null;
             var cells = ready && Dense->Lanes != 0 ? Dense->Table + (long)half * Dense->Stride + Dense->CellLane : null;
             ulong pending0 = 0, pending1 = 0, admitted0 = ulong.MaxValue, admitted1 = ulong.MaxValue;
-            if (ready)
+            if (!settleAll)
             {
                 ctx.EnsureReach();
                 if ((Dense->Lanes & ~(tables.FastPulseMask & ctx.Reach)) != 0)
                     admitted0 = admitted1 = 0;
                 else
-                    for (var kinds = Dense->Lanes; kinds != 0; kinds &= kinds - 1)
+                    for (var kinds = Dense->Lanes & ctx.DisabledKinds; kinds != 0; kinds &= kinds - 1)
                     {
                         var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
-                        var enabled = chunk.GetEnableableBits(ref *KindHandleSet.Enabled(ctx.Handles, kind));
+                        var enabled = ctx.EnableMasks[kind];
                         admitted0 &= enabled.ULong0;
                         admitted1 &= enabled.ULong1;
                     }
@@ -819,6 +824,8 @@ namespace Tl.Unity
         public global::Tl.KindTables* Tables;
         public ArchetypeChunk Chunk;
         public KindHandleSet* Handles;
+        internal v128* EnableMasks;
+        internal ulong DisabledKinds;
         public UnsafeUntypedBufferAccessor* Buffers;
         public int* Counters;
         public int StepDir;
@@ -860,6 +867,7 @@ namespace Tl.Unity
             HasReach = false;
             Taken = 0;
             Masked = 0;
+            DisabledKinds = 0;
             SlowMarked = 0;
             Closed0 = 0;
             Closed1 = 0;
@@ -935,11 +943,28 @@ namespace Tl.Unity
             return Buffers + kind;
         }
 
+        internal void ReadEnablement(ref KindEnableHandles handles, ulong kinds)
+        {
+            if (kinds == 0) return;
+            var count = Chunk.Count;
+            var all0 = count >= 64 ? ulong.MaxValue : (1ul << count) - 1;
+            var all1 = count <= 64 ? 0ul : count == 128 ? ulong.MaxValue : (1ul << (count - 64)) - 1;
+            for (; kinds != 0; kinds &= kinds - 1)
+            {
+                var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                var enabled = Chunk.GetEnableableBits(ref KindEnableHandles.At(ref handles, kind));
+                if ((enabled.ULong0 & all0) == all0 && (enabled.ULong1 & all1) == all1) continue;
+                EnableMasks[kind] = enabled;
+                DisabledKinds |= 1ul << kind;
+            }
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool IsEnabled(int row, int kind)
         {
-            var bits = Chunk.GetEnableableBits(ref *KindHandleSet.Enabled(Handles, kind));
-            return ((row < 64 ? bits.ULong0 : bits.ULong1) >> row & 1) != 0;
+            if ((DisabledKinds >> kind & 1) == 0) return true;
+            var bits = EnableMasks[kind];
+            return ((row < 64 ? bits.ULong0 : bits.ULong1) >> (row & 63) & 1) != 0;
         }
 
         internal bool HasEntries(int row)

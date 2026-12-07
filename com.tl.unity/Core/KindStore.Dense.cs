@@ -47,7 +47,6 @@ public sealed unsafe partial class KindStore
         for (var t = 0; t < _timelineCount; t++)
         {
             var duration = Duration(t);
-            var pb = _pulseBase[t];
             var loops = (_spanMeta[t] & 0x8000_0000u) != 0;
             if (!loops && duration != 0) _pulseKinds = ulong.MaxValue;
             for (var d = 0; d < 2; d++)
@@ -63,7 +62,7 @@ public sealed unsafe partial class KindStore
                     var wraps = (uint)next >= (uint)duration;
                     if (wraps && !loops) { gap[tick] = 1; continue; }
                     if (wraps) next = dir > 0 ? 0 : duration - 1;
-                    var cell = pb >= 0 && (dir > 0 || next != 0) && (_pulseBits[pb + next] & (1 << d)) != 0 ? 1 + ((pb + next) << 1) + d : 0;
+                    var cell = dir > 0 || next != 0 ? 1 + _t.PulseCell(t, next, d) : 0;
                     gap[tick] = wraps || cell != 0 || next == 0 && dir < 0 ? (ushort)1 : (ushort)(1 + gap[next]);
                     var kinds = cell == 0 ? 0 : _pulseMasks[cell - 1];
                     _pulseKinds |= kinds;
@@ -121,23 +120,12 @@ public sealed unsafe partial class KindStore
         }
         _denseReady &= _denseValues;
         if (_denseReady && _leave == null) BuildLeave();
-        var defer = _denseReady && step > 0 && _zeroKinds != 0 && CanDeferWraps();
+        var defer = _denseReady && step > 0 && _zeroKinds != 0 && _pulseKinds != ulong.MaxValue &&
+            (_pulseKinds & ~_t.FastPulseMask) == 0 && (_zeroKinds & _t.DisabledPulses) == 0;
         if (!_denseReady || step != _denseDir || defer != _deferWraps || defer && _players.DenseClock == ushort.MaxValue) UndenseAll();
         _deferWraps = defer;
         if (defer && _denseSince == null) _denseSince = Zeroed<ushort>(_players.EntityCapacity);
         if (_denseReady) _players.EnsureDense();
-    }
-
-    bool CanDeferWraps()
-    {
-        if (_pulseKinds == ulong.MaxValue || (_pulseKinds & ~_t.FastPulseMask) != 0) return false;
-        for (var kinds = _zeroKinds; kinds != 0; kinds &= kinds - 1)
-        {
-            var table = _tables[Tz(kinds)];
-            for (var row = 0; row < table->Rows; row += 64)
-                if (table->Enabled[row >> 6] != ~0ul >> Math.Max(0, row + 64 - table->Rows)) return false;
-        }
-        return true;
     }
 
     [MethodImpl(Inline)]
@@ -152,7 +140,7 @@ public sealed unsafe partial class KindStore
     {
         var slots = _players.SlotsOf(entity);
         var origins = _players.OriginsOf(entity);
-        var n = _players.CountOf(entity);
+        var n = Math.Min(_players.CountOf(entity), _players.SlotsPerEntity);
         var clock = _players.DenseClock;
         var elapsed = _deferWraps ? (clock - _denseSince[entity]) : 0;
         for (var i = 0; i < n; i++)
@@ -207,11 +195,12 @@ public sealed unsafe partial class KindStore
 
     void Densify(int entity, ushort clock, int step)
     {
-        if (_players.IsSpilled(entity)) return;
         var h = _players.Params.Header;
         if (_sampled && SamplesOf(entity) != 0 || _boundKinds != 0 && h != null && (uint)entity < (uint)h->Count && h->Layouts[entity] != 0) return;
         var slots = _players.SlotsOf(entity);
-        var n = _players.CountOf(entity);
+        var count = _players.CountOf(entity);
+        var n = Math.Min(count, _players.SlotsPerEntity);
+        for (var i = n; i < count; i++) if (slots[i].Timeline != 0) return;
         var origins = _players.OriginsOf(entity);
         var dues = _players.InlineDues + (nuint)entity * (nuint)_players.SlotsPerEntity;
         var allowed = _deferWraps ? HasSideState : Reverse | HasSideState;
@@ -256,7 +245,7 @@ public sealed unsafe partial class KindStore
 
     void DenseRange(int step, int first, int end, KindPulseBuffer* buffers)
     {
-        if (_deferWraps && _t.EntryPulse == null)
+        if (_deferWraps && _t.EntryPulse == null && _t.DisabledPulses == 0)
         {
             var remaining = _players.EntityCapacity - (first << 6);
             for (var w = first; w < end; w++, remaining -= 64)
@@ -265,7 +254,8 @@ public sealed unsafe partial class KindStore
             return;
         }
     exact:
-        DenseRange<int>(step, first, end, buffers);
+        if (_t.DisabledPulses == 0) DenseRange<int>(step, first, end, buffers);
+        else DenseRange<bool>(step, first, end, buffers);
     }
 
     [MethodImpl(Optimized)]
@@ -291,7 +281,6 @@ public sealed unsafe partial class KindStore
             var offset = (nuint)entity * (nuint)stride;
             var due = _players.InlineDues + offset;
             var origins = view.Origins + offset;
-            var slots = view.Slots + offset;
             var count = 0;
             var bad = 0ul;
             if (direct || fast != 0)
@@ -308,10 +297,10 @@ public sealed unsafe partial class KindStore
                         var record = leave[(ushort)(origins[at] + from)];
                         if (direct)
                         {
-                            Land(entity + row, slot, record, step, to, origins + at, due + at, buffers);
+                            Land<T>(entity + row, slot, record, step, to, origins + at, due + at, buffers);
                             continue;
                         }
-                        if (!CanLand(record, (closed >> row & 1) == 0 ? fastPulse : 0, slots + at)) bad |= 1ul << row;
+                        if (!CanLand(record, (closed >> row & 1) == 0 ? fastPulse : 0, entity + row, slot)) bad |= 1ul << row;
                         ref var hit = ref landings[count++];
                         hit.Record = record;
                         hit.At = (ushort)at;
@@ -327,7 +316,7 @@ public sealed unsafe partial class KindStore
                 for (; h < count && landings[h].Row < next; h++)
                 {
                     ref var hit = ref landings[h];
-                    Land(entity + hit.Row, hit.Slot, hit.Record, step, to, origins + hit.At, due + hit.At, buffers);
+                    Land<T>(entity + hit.Row, hit.Slot, hit.Record, step, to, origins + hit.At, due + hit.At, buffers);
                 }
                 if (h == count) break;
                 Exact(entity + next, step, to, buffers);
@@ -352,23 +341,25 @@ public sealed unsafe partial class KindStore
         else _players.PlayingBits[entity >> 6] &= ~(1ul << entity);
     }
 
-    bool CanLand(ulong record, ulong available, Playback* slot)
+    bool CanLand(ulong record, ulong available, int entity, int slot)
     {
         var kinds = KindsOf(record);
         return (ushort)record != 0 && (kinds & ~available) == 0 && (_deferWraps ||
             ((record & (BackwardBoundary | ForwardWrap)) == 0 ||
-             (slot->Flags & HasSideState) == 0 && ((record & ForwardWrap) == 0 || kinds == 0)));
+             ((record & ForwardWrap) == 0 || kinds == 0) && (_players.SlotsOf(entity)[slot].Flags & HasSideState) == 0));
     }
 
     [MethodImpl(Inline)]
-    void Land(int entity, int slot, ulong record, int step, ushort clock, ushort* origin, ushort* due, KindPulseBuffer* buffers)
+    void Land<T>(int entity, int slot, ulong record, int step, ushort clock, ushort* origin, ushort* due, KindPulseBuffer* buffers)
     {
         var cell = (ushort)(record >> 32) - 1;
-        for (var m = KindsOf(record); m != 0; m &= m - 1)
+        var kinds = KindsOf(record);
+        for (var m = typeof(T) == typeof(bool) ? kinds & _t.DisabledPulses : 0; m != 0; m &= m - 1)
         {
             var k = Tz(m);
-            if (_tables[k]->IsEnabled(entity)) buffers[k].Push(entity, cell, slot);
+            if (!_tables[k]->IsEnabled(entity)) kinds &= ~(1ul << k);
         }
+        for (; kinds != 0; kinds &= kinds - 1) buffers[Tz(kinds)].Push(entity, cell, slot);
         if ((ushort)(record >> 16) != 0) *origin += (ushort)(record >> 16);
         *due = (ushort)(clock + step * (ushort)record);
     }
