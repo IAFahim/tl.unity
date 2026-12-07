@@ -152,7 +152,12 @@ public sealed unsafe partial class KindStore : IDisposable
         _reach = reach;
         Build();
         players.AttachKinds(this);
-        world.BindPlaybacks(players);
+        try
+        {
+            if (players.LibraryEpoch != 0 && players.LibraryEpoch != world.PlaybackEpoch) world.RebindPlaybacks(players, this);
+            else world.BindPlaybacks(players);
+        }
+        catch { Dispose(); throw; }
     }
 
     public int KindCount => _kindCount;

@@ -68,8 +68,8 @@ namespace KindPure
                 case PureControl.Handover: return 0x621F2D813DB41A50UL;
                 case PureControl.Loop: return 0x274928F50EA2688EUL;
                 case PureControl.Stop: return 0x280EFAF900AA74F1UL;
-                case PureControl.Republish: return 0x7C379862DEC7069EUL;
-                default: return 0xB6D333F582A1C768UL;
+                case PureControl.Republish: return 0x914F84DE0581C0E6UL;
+                default: return 0x08BB734C30445F3DUL;
             }
         }
 

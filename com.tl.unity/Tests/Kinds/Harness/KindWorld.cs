@@ -104,7 +104,7 @@ namespace KindGame
         public readonly World World;
         public readonly EntityManager Entities;
         public readonly SystemHandle LibraryHandle;
-        public readonly SystemHandle TickHandle;
+        public SystemHandle TickHandle { get; private set; }
         public readonly SystemHandle ReachHandle;
         public readonly SystemHandle MovementHandle;
         public readonly SystemHandle VitalsHandle;
@@ -227,6 +227,13 @@ namespace KindGame
             VitalsHandle.Update(World.Unmanaged);
             if (_aims)
                 _aim.Update(World.Unmanaged);
+        }
+
+        public void RecreateTickSystem()
+        {
+            Entities.CompleteAllTrackedJobs();
+            World.DestroySystem(TickHandle);
+            TickHandle = World.CreateSystem<TimelineKindTickSystem>();
         }
 
         public void AimEachRowAtTheNext()

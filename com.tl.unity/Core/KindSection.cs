@@ -82,23 +82,6 @@ public unsafe struct KindSectionView
 
     public bool IsEmpty => Base == null;
 
-    internal bool SameCatalog(KindSectionView other)
-    {
-        var feederBytes = FeederCount * sizeof(LibraryFeeder);
-        if (KindCount != other.KindCount || FeederCount != other.FeederCount ||
-            !new ReadOnlySpan<byte>(Strings, (int)StringsLength).SequenceEqual(new(other.Strings, (int)other.StringsLength)) ||
-            !new ReadOnlySpan<byte>(Feeders, feederBytes).SequenceEqual(new(other.Feeders, feederBytes)))
-            return false;
-        for (var k = 0; k < KindCount; k++)
-        {
-            var a = Kinds[k];
-            var b = other.Kinds[k];
-            a.Capacity = b.Capacity = a.GroupCapacity = b.GroupCapacity = 0;
-            if (!new ReadOnlySpan<byte>(&a, sizeof(LibraryKind)).SequenceEqual(new(&b, sizeof(LibraryKind)))) return false;
-        }
-        return true;
-    }
-
     public string NameOf(int kind) => Text(Kinds[kind].NameOffset, Kinds[kind].NameLength);
 
     public string GroupOf(int kind) => Text(Kinds[kind].GroupNameOffset, Kinds[kind].GroupNameLength);

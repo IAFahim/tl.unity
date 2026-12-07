@@ -239,7 +239,6 @@ public sealed partial class TimelineWorld
 
     internal unsafe void RebindPlaybacks(PlaybackTable players, KindStore? kinds)
     {
-        ReadOnlySpan<ulong> changes = players.Library == this ? _changes : default;
         for (var pass = 0; pass < 2; pass++)
             for (var entity = 0; entity < players.EntityCapacity; entity++)
             {
@@ -257,21 +256,17 @@ public sealed partial class TimelineWorld
                         if (kinds?.Unreachable(entity, playback.Timeline) is { } error) throw error;
                         continue;
                     }
-                    var side = (playback.Flags & HasSideState) != 0;
+                    if ((playback.Flags & HasSideState) != 0)
+                    {
+                        players.ClearSlot(entity, slot);
+                        playback.Flags &= ~HasSideState;
+                    }
                     if (PlaybackRules.Rebind(ref playback, _view.Timelines, _view.TimelineCount))
                     {
-                        if (side)
-                        {
-                            players.SetKey(entity, slot, 0);
-                            var history = players.HistoryOf(entity, slot);
-                            history.Rebind(changes, players.LibraryEpoch);
-                            players.SetHistory(entity, slot, history);
-                        }
                         if (kinds != null) players.SetPlaying(entity, true);
                     }
                     else
                     {
-                        if (side) players.ClearSlot(entity, slot);
                         if (kinds != null) continue;
                         players.RemoveSlot(entity, slot);
                         slots = players.SlotsOf(entity);

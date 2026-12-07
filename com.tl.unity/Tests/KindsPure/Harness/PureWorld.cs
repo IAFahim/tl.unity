@@ -234,7 +234,7 @@ namespace KindPure
             state.RequireForUpdate<TimelineLibrary>();
         }
 
-        public void Swap(ref SystemState state, KindIndex index, ulong[] changes)
+        public void Swap(ref SystemState state, KindIndex index)
         {
             state.CompleteDependency();
             var everyTimeline = new NativeArray<ushort>(index.TimelineCount, Allocator.TempJob);
@@ -254,24 +254,21 @@ namespace KindPure
             _playingHandle.Update(ref state);
             _clockHandle.Update(ref state);
             var dense = TimelineTicks.Dense(state.EntityManager);
-            fixed (ulong* changed = changes)
-                new TlTimelineSwapJob
-                {
-                    Index = index,
-                    PlaybackHandle = _playbackHandle,
-                    SideHandle = _sideHandle,
-                    CrossingHandle = _crossingHandle,
-                    DeferredHandle = _deferredHandle,
-                    ProvenanceHandle = _provenanceHandle,
-                    PlayingHandle = _playingHandle,
-                    ClockHandle = _clockHandle,
-                    Space = dense.Space,
-                    DenseClock = dense.Clock,
-                    Handles = handles,
-                    Swapped = everyTimeline,
-                    Changes = changed,
-                    ChangeCount = changes.Length,
-                }.Run(_playbacks);
+            new TlTimelineSwapJob
+            {
+                Index = index,
+                PlaybackHandle = _playbackHandle,
+                SideHandle = _sideHandle,
+                CrossingHandle = _crossingHandle,
+                DeferredHandle = _deferredHandle,
+                ProvenanceHandle = _provenanceHandle,
+                PlayingHandle = _playingHandle,
+                ClockHandle = _clockHandle,
+                Space = dense.Space,
+                DenseClock = dense.Clock,
+                Handles = handles,
+                Swapped = everyTimeline,
+            }.Run(_playbacks);
             everyTimeline.Dispose();
         }
     }
@@ -338,7 +335,6 @@ namespace KindPure
         readonly EntityQuery _step;
         readonly EntityQuery _published;
         readonly SystemHandle _swap;
-        bool _usingSecond;
         bool _forward = true;
 
         public PureWorld(int count, byte[] library) : this(count, library, null, false, PureRows.Eager, true)
@@ -455,13 +451,11 @@ namespace KindPure
             Entities.CompleteAllTrackedJobs();
             var published = _published.GetSingleton<TimelineLibrary>();
             var nextLibrary = second ? _second : _library;
-            var changes = (_usingSecond ? _second : _library).ChangesTo(nextLibrary.Bytes);
             var next = nextLibrary.Component;
             next.Generation = published.Generation + 1;
             _published.SetSingleton(next);
             ref var state = ref World.Unmanaged.ResolveSystemStateRef(_swap);
-            World.Unmanaged.GetUnsafeSystemRef<PureSwapEveryTimelineSystem>(_swap).Swap(ref state, next.Kinds, changes);
-            _usingSecond = second;
+            World.Unmanaged.GetUnsafeSystemRef<PureSwapEveryTimelineSystem>(_swap).Swap(ref state, next.Kinds);
         }
 
         public void RequestEvery(int every)

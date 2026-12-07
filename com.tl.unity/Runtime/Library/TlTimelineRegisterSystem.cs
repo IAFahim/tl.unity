@@ -14,6 +14,10 @@ namespace Tl.Unity
         EntityQuery _published;
         EntityQuery _playbacks;
         BufferTypeHandle<Playback> _playbackHandle;
+        BufferTypeHandle<PlaybackSideState> _sideHandle;
+        BufferTypeHandle<PlaybackCrossing> _crossingHandle;
+        BufferTypeHandle<DeferredKindPulse> _deferredHandle;
+        BufferTypeHandle<KindEntryProvenance> _provenanceHandle;
         ComponentTypeHandle<TimelinePlaying> _playingHandle;
         ComponentTypeHandle<TimelineClock> _clockHandle;
 
@@ -26,6 +30,10 @@ namespace Tl.Unity
             _published = state.GetEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
             _playbacks = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>().WithOptions(EntityQueryOptions.IgnoreComponentEnabledState).Build(ref state);
             _playbackHandle = state.GetBufferTypeHandle<Playback>(false);
+            _sideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false);
+            _crossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false);
+            _deferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false);
+            _provenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false);
             _playingHandle = state.GetComponentTypeHandle<TimelinePlaying>(false);
             _clockHandle = state.GetComponentTypeHandle<TimelineClock>(true);
             state.RequireForUpdate(_store);
@@ -51,7 +59,8 @@ namespace Tl.Unity
                     blobs.Add(set[i].Blob);
             }
             var errors = new List<string>();
-            if (library.Add(blobs, errors) && Publish(manager, holder, library, errors) && library.Changes.Length != 0)
+            var wasPublished = manager.HasComponent<TimelineLibrary>(holder);
+            if (library.Add(blobs, errors) && Publish(manager, holder, library, errors) && wasPublished)
                 Swap(ref state, manager.GetComponentData<TimelineLibrary>(holder), library);
             foreach (var error in errors)
                 UnityEngine.Debug.LogError(error);
@@ -93,39 +102,40 @@ namespace Tl.Unity
 
         void Swap(ref SystemState state, TimelineLibrary published, TlLibrary library)
         {
-            var ids = new NativeArray<ushort>(library.Swapped.Count, Allocator.TempJob);
+            var ids = new NativeArray<ushort>(library.Swapped.Count, Allocator.Temp);
             for (var i = 0; i < ids.Length; i++)
                 ids[i] = library.Swapped[i];
+            var manager = state.EntityManager;
             var index = published.Kinds;
             var handles = default(KindHandleSet);
             for (var k = 0; k < index.KindCount; k++)
             {
                 if ((index.Bound & (1ul << k)) == 0) continue;
-                KindHandleSet.Put(ref handles, k, state.GetDynamicComponentTypeHandle(index.EntryTypes[k]), state.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+                KindHandleSet.Put(ref handles, k, manager.GetDynamicComponentTypeHandle(index.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
             }
             _playbackHandle.Update(ref state);
+            _sideHandle.Update(ref state);
+            _crossingHandle.Update(ref state);
+            _deferredHandle.Update(ref state);
+            _provenanceHandle.Update(ref state);
             _playingHandle.Update(ref state);
             _clockHandle.Update(ref state);
-            var dense = TimelineTicks.Dense(state.EntityManager);
-            fixed (ulong* changes = library.Changes)
-                new TlTimelineSwapJob
-                {
-                    Index = index,
-                    PlaybackHandle = _playbackHandle,
-                    PlayingHandle = _playingHandle,
-                    SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
-                    CrossingHandle = state.GetBufferTypeHandle<PlaybackCrossing>(false),
-                    DeferredHandle = state.GetBufferTypeHandle<DeferredKindPulse>(false),
-                    ProvenanceHandle = state.GetBufferTypeHandle<KindEntryProvenance>(false),
-                    ClockHandle = _clockHandle,
-                    Space = dense.Space,
-                    DenseClock = dense.Clock,
-                    Handles = handles,
-                    Swapped = ids,
-                    Changes = changes,
-                    ChangeCount = library.Changes.Length,
-                }.Run(_playbacks);
-            ids.Dispose();
+            var dense = TimelineTicks.Dense(manager);
+            new TlTimelineSwapJob
+            {
+                Index = index,
+                PlaybackHandle = _playbackHandle,
+                PlayingHandle = _playingHandle,
+                SideHandle = _sideHandle,
+                CrossingHandle = _crossingHandle,
+                DeferredHandle = _deferredHandle,
+                ProvenanceHandle = _provenanceHandle,
+                ClockHandle = _clockHandle,
+                Space = dense.Space,
+                DenseClock = dense.Clock,
+                Handles = handles,
+                Swapped = ids,
+            }.Run(_playbacks);
         }
 
         bool Publish(EntityManager manager, Entity holder, TlLibrary library, List<string> errors)

@@ -449,20 +449,23 @@ namespace KindGame
         }
 
         [Test]
-        public void RepublishClearsTheKeyOnASurvivingPlayback()
+        public void RepublishClearsTheKeyAndTheInverseOnASurvivingPlayback()
         {
             Steps(1);
             var entities = _game.Entities;
             var row = _game.Rows[0];
             entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 42));
-            _game.Step();
+            Steps(2);
             Assert.AreEqual(42u, entities.GetBuffer<PlaybackSideState>(row)[0].InstanceKey);
+            Assert.AreEqual(1, _game.Slots(0)[0].Tick);
+            Assert.AreEqual(-1, _game.Stamina(0));
             Swap(KindWorld.Jump);
-            var side = entities.GetBuffer<PlaybackSideState>(row, true);
-            Assert.AreEqual(1, side.Length);
-            Assert.AreEqual(0u, side[0].InstanceKey);
-            Assert.IsFalse(side[0].History.Empty);
+            Assert.AreEqual(0, entities.GetBuffer<PlaybackSideState>(row, true).Length);
+            _game.Step(false);
+            _game.Step(false);
             Assert.IsTrue(Plays(0, KindWorld.Jump));
+            Assert.AreEqual(0, _game.Slots(0)[0].Tick);
+            Assert.AreEqual(-1, _game.Stamina(0));
         }
 
         [Test]
@@ -472,7 +475,7 @@ namespace KindGame
             var requests = _game.Entities.GetBuffer<TimelineRequest>(row);
             requests.Add(TimelineRequest.Start(0, KindWorld.RunLegacy, instanceKey: 42));
             requests.Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 7));
-            _game.Step();
+            Steps(2);
             Assert.IsTrue(Plays(0, KindWorld.RunLegacy));
             Assert.IsTrue(Plays(0, KindWorld.Jump));
             var before = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
@@ -482,13 +485,15 @@ namespace KindGame
             Swap(KindWorld.Jump);
 
             var side = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
-            Assert.AreEqual(2, side.Length);
-            CollectionAssert.AreEquivalent(new[] { 42u, 0u }, new[] { side[0].InstanceKey, side[1].InstanceKey });
-            Assert.IsFalse((side[0].InstanceKey == 0 ? side[0] : side[1]).History.Empty);
+            Assert.AreEqual(1, side.Length);
+            Assert.AreEqual(42u, side[0].InstanceKey);
             _game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
-            Steps(2);
+            _game.Step(false);
+            _game.Step(false);
             Assert.IsFalse(Plays(0, KindWorld.RunLegacy));
             Assert.IsTrue(Plays(0, KindWorld.Jump));
+            Assert.AreEqual(0, System.Array.Find(_game.Slots(0), slot => slot.Timeline == KindWorld.Jump).Tick);
+            Assert.AreEqual(-1, _game.Stamina(0));
         }
 
         [Test]

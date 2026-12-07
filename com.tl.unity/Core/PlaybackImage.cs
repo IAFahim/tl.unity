@@ -105,19 +105,6 @@ public struct MotionHistory
         return true;
     }
 
-    internal unsafe void Rebind(ReadOnlySpan<ulong> changes, ulong epoch)
-    {
-        fixed (Record* records = &_first)
-            for (var i = 0; i < _count; i++)
-            {
-                var timeline = records[i].Timeline;
-                if (timeline == 0 || timeline <= changes.Length && changes[timeline - 1] <= epoch) continue;
-                while (_count > i) records[--_count] = default;
-                _truncated = 0;
-                break;
-            }
-    }
-
     internal void Wrap(bool forward, ulong count = 1)
     {
         if (!forward)

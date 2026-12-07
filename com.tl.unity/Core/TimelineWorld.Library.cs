@@ -41,12 +41,10 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     internal LibraryView _view;
     internal bool _ownsView;
     byte* _base;
-    int _byteCount;
     readonly List<nint> _arenas = new();
     internal static long NativeBlockCount;
     static long _playbackEpoch;
     internal ulong PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
-    ulong[] _changes = [];
     uint _manifestOff;
     int _manifestCount;
     uint _paramOff;
@@ -167,32 +165,8 @@ public sealed unsafe partial class TimelineWorld : IDisposable
     public void Reload(ReadOnlySpan<byte> library)
     {
         Validate(library);
-        var changes = Changes(library, (ulong)Interlocked.Increment(ref _playbackEpoch));
         Free();
         LoadLibrary(library, false);
-        _changes = changes;
-    }
-
-    internal ulong[] Changes(ReadOnlySpan<byte> library, ulong epoch = 1)
-    {
-        var changes = new ulong[U32(library, 8)];
-        fixed (byte* bytes = library)
-        {
-            var at = U32(library, 4) == 1 ? 0 : U32(library, 28);
-            var kinds = at == 0 ? default : KindSectionReader.CreateView(bytes + at, U32(library, 32), changes.Length);
-            var sameCatalog = _view.Kinds.SameCatalog(kinds);
-            var old = new ReadOnlySpan<byte>(_base, _byteCount);
-            for (var i = 0; i < changes.Length; i++)
-                changes[i] = sameCatalog && i < _manifestCount && Tlb(old, i).SequenceEqual(Tlb(library, i))
-                    ? i < _changes.Length ? _changes[i] : 0 : epoch;
-        }
-        return changes;
-    }
-
-    static ReadOnlySpan<byte> Tlb(ReadOnlySpan<byte> library, int index)
-    {
-        var at = (int)U32(library, 12) + index * 32;
-        return library.Slice((int)U32(library, at + 16), (int)U32(library, at + 20));
     }
 
     public void Dispose()
@@ -238,13 +212,11 @@ public sealed unsafe partial class TimelineWorld : IDisposable
         _view.Kinds = default;
         _view.Texts = null;
         _view.TextCount = 0;
-        _byteCount = 0;
         _manifestCount = 0;
         _paramOff = 0;
         TrackFree(_chained);
         _chained = null;
         _chainedCount = 0;
-        _changes = [];
         _generation++;
         PlaybackEpoch = (ulong)Interlocked.Increment(ref _playbackEpoch);
     }
@@ -368,7 +340,6 @@ public sealed unsafe partial class TimelineWorld : IDisposable
         var kindLen = kinds ? U32(library, 32) : 0u;
         _base = (byte*)TrackAlloc((nuint)library.Length);
         _ownsView = true;
-        _byteCount = library.Length;
         fixed (byte* src = library) Buffer.MemoryCopy(src, _base, library.Length, library.Length);
         _view.Version = version;
         _view.TimelineCount = (int)count;

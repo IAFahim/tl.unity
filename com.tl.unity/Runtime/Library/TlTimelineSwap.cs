@@ -1,4 +1,3 @@
-using System;
 using System.Runtime.CompilerServices;
 using Unity.Burst;
 using Unity.Burst.Intrinsics;
@@ -27,13 +26,10 @@ namespace Tl.Unity
         public ushort DenseClock;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
         [ReadOnly] public NativeArray<ushort> Swapped;
-        [NativeDisableUnsafePtrRestriction] internal ulong* Changes;
-        internal int ChangeCount;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
             var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
-            var changes = new ReadOnlySpan<ulong>(Changes, ChangeCount);
             var clocks = chunk.Has(ref ClockHandle) ? (ushort*)chunk.GetNativeArray(ref ClockHandle).GetUnsafeReadOnlyPtr() : null;
             var kinds = Index.KindCount;
             var buffers = stackalloc UnsafeUntypedBufferAccessor[kinds > 0 ? kinds : 1];
@@ -46,28 +42,25 @@ namespace Tl.Unity
                 Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
             if (kinds > 0)
                 cursor.Bind(in chunk);
+            var tables = Index.Tables;
             for (var row = 0; row < chunk.Count; row++)
             {
                 var slots = playbacks[row];
-                if (Space != null && DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafePtr(), slots.Length))
-                    DenseSlots.Settle(Space, (global::Tl.Playback*)slots.GetUnsafePtr(), slots.Length, DenseClock);
                 var cells = (global::Tl.Playback*)slots.GetUnsafePtr();
+                var dense = Space != null && DenseSlots.IsDense(cells, slots.Length);
+                if (dense) DenseSlots.Settle(Space, cells, slots.Length, DenseClock);
+                var clock = clocks == null ? (ushort)0 : clocks[row];
                 var touched = false;
                 for (var i = 0; i < slots.Length; i++)
                 {
                     ref var s = ref cells[i];
                     if (s.Timeline == 0) continue;
-                    if ((s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0)
-                    {
-                        var history = cursor.HistoryOf(row, i);
-                        history.Rebind(changes, 0);
-                        cursor.SetHistory(row, i, history);
-                    }
-                    if (!IsSwapped(s.Timeline)) continue;
-                    var tables = Index.Tables;
-                    var clock = clocks == null ? (ushort)0 : clocks[row];
-                    TimelineTicks.Decode(cells + i, clock);
-                    touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i);
+                    var swapped = IsSwapped(s.Timeline);
+                    var side = (s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0;
+                    if (!dense && !swapped && !side) continue;
+                    if (!dense) TimelineTicks.Decode(cells + i, clock);
+                    if (swapped) touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i);
+                    else if (side) cursor.SetHistory(row, i, default);
                     TimelineTicks.Encode(cells + i, clock);
                 }
                 if (touched && chunk.Has(ref PlayingHandle))
