@@ -134,6 +134,8 @@ namespace Tl.Unity
                         lastValid = true;
                         cursor.Bind(in last);
                     }
+                    cursor.EnsureReach();
+                    if ((cursor.Reach & (1ul << kind)) != 0 && !cursor.IsEnabled(info.IndexInChunk, kind)) continue;
                     var entry = cursor.AppendEntry(info.IndexInChunk, kind);
                     if (entry == null)
                     {

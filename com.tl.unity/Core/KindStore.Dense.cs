@@ -364,7 +364,11 @@ public sealed unsafe partial class KindStore
     void Land(int entity, int slot, ulong record, int step, ushort clock, ushort* origin, ushort* due, KindPulseBuffer* buffers)
     {
         var cell = (ushort)(record >> 32) - 1;
-        for (var m = KindsOf(record); m != 0; m &= m - 1) buffers[Tz(m)].Push(entity, cell, slot);
+        for (var m = KindsOf(record); m != 0; m &= m - 1)
+        {
+            var k = Tz(m);
+            if (_tables[k]->IsEnabled(entity)) buffers[k].Push(entity, cell, slot);
+        }
         if ((ushort)(record >> 16) != 0) *origin += (ushort)(record >> 16);
         *due = (ushort)(clock + step * (ushort)record);
     }

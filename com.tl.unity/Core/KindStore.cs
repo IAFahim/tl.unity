@@ -327,17 +327,14 @@ public sealed unsafe partial class KindStore : IDisposable
     {
         if ((uint)kind >= (uint)_kindCount) return;
         var buf = _pulseHits + kind;
-        if (limit >= _players.EntityCapacity)
+        var kept = 0;
+        for (var i = 0; i < buf->Count; i++)
         {
-            if (buf->Capacity > Math.Max(4096, buf->Count * 8)) buf->Free();
-            buf->Count = 0;
-            return;
+            var hit = buf->Items[i];
+            if (hit.Entity >= limit || !_tables[kind]->IsEnabled(hit.Entity)) buf->Items[kept++] = hit;
         }
-        if (buf->Count == 0) return;
-        var lo = buf->LowerBound(limit);
-        var rem = buf->Count - lo;
-        if (rem > 0 && lo > 0) Buffer.MemoryCopy(buf->Items + lo, buf->Items, (long)rem * sizeof(KindPulseHit), (long)rem * sizeof(KindPulseHit));
-        buf->Count = rem;
+        if (kept == 0 && buf->Capacity > Math.Max(4096, buf->Count * 8)) buf->Free();
+        buf->Count = kept;
     }
 
     public long PulseValueBytes(int kind) => (uint)kind < (uint)_kindCount && (_tablePulses >> kind & 1) != 0 && _pulseValues[kind].Data != null ? _pulseValues[kind].Bytes : 0;
@@ -665,36 +662,32 @@ public sealed unsafe partial class KindStore : IDisposable
         var table = _tables[kind];
         var values = _pulseValues + kind;
         var bytes = _valueBytes[kind];
+        var items = hits->Items;
+        var starts = values->Start;
         for (var i = 0; i < hits->Count;)
         {
-            var row = hits->Items[i].Entity;
+            var row = items[i].Entity;
             var end = i + 1;
-            while (end < hits->Count && hits->Items[end].Entity == row) end++;
-            if (table->IsEnabled(row))
+            while (end < hits->Count && items[end].Entity == row) end++;
+            var added = 0;
+            for (var h = i; h < end; h++)
+                added += starts[items[h].Cell + 1] - starts[items[h].Cell];
+            var old = table->Length[row];
+            for (var n = 0; n < added; n++) table->Append(row);
+            for (var n = old - 1; n >= 0; n--) table->CopyEntry(row, n, n + added);
+            var index = 0;
+            for (var h = i; h < end; h++)
             {
-                var added = 0;
-                for (var h = i; h < end; h++)
+                var hit = items[h];
+                var cell = hit.Cell;
+                var timeline = TimelineOfPulse(cell >> 1);
+                var firing = new KindProvenance((ushort)((cell >> 1) - _pulseBase[timeline - 1]), (sbyte)(1 - 2 * (cell & 1)), 0) { Batch = 1 };
+                for (var n = starts[cell]; n < starts[cell + 1]; n++)
                 {
-                    var cell = hits->Items[h].Cell;
-                    added += values->Start[cell + 1] - values->Start[cell];
-                }
-                var old = table->Length[row];
-                for (var n = 0; n < added; n++) table->Append(row);
-                for (var n = old - 1; n >= 0; n--) table->CopyEntry(row, n, n + added);
-                var index = 0;
-                for (var h = i; h < end; h++)
-                {
-                    var hit = hits->Items[h];
-                    var cell = hit.Cell;
-                    var timeline = TimelineOfPulse(cell >> 1);
-                    for (var n = values->Start[cell]; n < values->Start[cell + 1]; n++)
-                    {
-                        var entry = table->At(row, index);
-                        *entry = new KindEntry { Timeline = timeline, Slot = hit.Slot, Flags = KindEntryFlags.Pulse | KindEntryFlags.Ready };
-                        table->SetProvenance(row, index, new KindProvenance((ushort)((cell >> 1) - _pulseBase[timeline - 1]), (sbyte)((cell & 1) == 0 ? 1 : -1), 0) { Batch = 1 });
-                        index++;
-                        CopyValue((byte*)entry + table->ValueAt, values->Data + (nuint)n * (nuint)bytes, bytes);
-                    }
+                    var entry = table->At(row, index);
+                    *entry = new KindEntry { Timeline = timeline, Slot = hit.Slot, Flags = KindEntryFlags.Pulse | KindEntryFlags.Ready };
+                    table->SetProvenance(row, index++, firing);
+                    CopyValue((byte*)entry + table->ValueAt, values->Data + (nuint)n * (nuint)bytes, bytes);
                 }
             }
             i = end;

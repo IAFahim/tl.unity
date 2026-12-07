@@ -124,6 +124,30 @@ namespace Tl.Unity.Library.Tests
         }
 
         [Test]
+        public unsafe void RewindClampsTheReturnPointAfterItsSourceTimelineIsShortened()
+        {
+            using var blobs = new KindGameBlobs();
+            using var shorter = new KindGameBlobs(vaultDuration: 2);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            Assert.AreEqual(0, game.Slots(0)[0].Tick);
+
+            var holder = game.Entities.CreateEntity(typeof(TlTimelineSet), typeof(TlUnregistered));
+            game.Entities.GetBuffer<TlTimelineSet>(holder).Add(new TlTimelineSet { Blob = shorter.Blobs[shorter.Names.IndexOf("vault")] });
+            game.World.GetExistingSystem<TlTimelineRegisterSystem>().Update(game.World.Unmanaged);
+            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            Assert.AreEqual(2u, published.GetSingleton<TimelineLibrary>().View.Timelines[KindWorld.Vault - 1].Duration);
+
+            game.Step(false);
+            Assert.AreEqual(KindWorld.Vault, game.Slots(0)[0].Timeline);
+            Assert.AreEqual(1, game.Slots(0)[0].Tick);
+            game.Step(false);
+            Assert.AreEqual(0, game.Slots(0)[0].Tick);
+        }
+
+        [Test]
         public void AWorldGetsItsLibraryFromTimelineSetsAndHashesLikeTheLegacyRoute()
         {
             using var blobs = new KindGameBlobs();

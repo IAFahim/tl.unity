@@ -507,14 +507,25 @@ namespace Tl.Unity
             var count = chunk.Count;
             var from = DenseFrom;
             var to = (ushort)(from + StepDir);
-            var fast = tables.FastPulseMask;
             var ready = DenseReady && Dense != null && Dense->Ready;
-            var settleAll = DenseForget || !ready || playbackChanged || (Dense->Lanes & ~fast) != 0;
-            var leave = ready ? Dense->Leave + (StepDir > 0 ? 0 : Dense->Rows) : null;
-            ulong pending0 = 0, pending1 = 0;
-            if (!settleAll)
+            var settleAll = DenseForget || !ready || playbackChanged;
+            var half = StepDir > 0 || !ready ? 0 : Dense->Rows;
+            var leave = ready ? Dense->Leave + half : null;
+            var cells = ready && Dense->Lanes != 0 ? Dense->Table + (long)half * Dense->Stride + Dense->CellLane : null;
+            ulong pending0 = 0, pending1 = 0, admitted0 = ulong.MaxValue, admitted1 = ulong.MaxValue;
+            if (ready)
             {
                 ctx.EnsureReach();
+                if ((Dense->Lanes & ~(tables.FastPulseMask & ctx.Reach)) != 0)
+                    admitted0 = admitted1 = 0;
+                else
+                    for (var kinds = Dense->Lanes; kinds != 0; kinds &= kinds - 1)
+                    {
+                        var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                        var enabled = chunk.GetEnableableBits(ref *KindHandleSet.Enabled(ctx.Handles, kind));
+                        admitted0 &= enabled.ULong0;
+                        admitted1 &= enabled.ULong1;
+                    }
                 for (var kinds = ctx.Reach & ~Dense->SpanKinds; kinds != 0; kinds &= kinds - 1)
                 {
                     var active = chunk.GetEnableableBits(ref *KindHandleSet.Active(ctx.Handles, (int)global::Unity.Mathematics.math.tzcnt(kinds)));
@@ -527,8 +538,8 @@ namespace Tl.Unity
             {
                 if (!settleAll && Walked && (info->State & 3) == 1 && info->WalkSequence == DenseSequence)
                 {
-                    skip0 = info->Dense0 & ~pending0 & ~requested0;
-                    skip1 = info->Dense1 & ~pending1 & ~requested1;
+                    skip0 = info->Dense0 & admitted0 & ~pending0 & ~requested0;
+                    skip1 = info->Dense1 & admitted1 & ~pending1 & ~requested1;
                 }
             }
             for (var kw = 0; kw < 2; kw++)
@@ -536,6 +547,7 @@ namespace Tl.Unity
                 if (kw == 1 && count <= 64) break;
                 var kb = (kw == 0 ? playing.ULong0 & ~skip0 : playing.ULong1 & ~skip1);
                 var pendingWord = kw == 0 ? pending0 : pending1;
+                var admittedWord = kw == 0 ? admitted0 : admitted1;
                 while (kb != 0)
                 {
                     var bit = (int)global::Unity.Mathematics.math.tzcnt(kb);
@@ -548,15 +560,16 @@ namespace Tl.Unity
                     var raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
                     var n = buffer.Length;
                     var pending = (pendingWord >> bit & 1) != 0;
+                    var checkCells = (admittedWord >> bit & 1) == 0 ? cells : null;
                     if (DenseSlots.IsDense(raw, n))
                     {
-                        if (!settleAll && !pending && StepDense(raw, n, leave, from, to)) continue;
+                        if (!settleAll && !pending && StepDense(raw, n, leave, from, to, checkCells)) continue;
                         if (DenseSlots.IsDense(raw, n)) DenseSlots.Settle(Space, raw, n, from);
                         if (horizons != null) horizons[row] = 0;
                     }
                     else if (!settleAll && !pending && (copiesRo == null || copiesRo[row].Copies == 0) && Densify(raw, n, leave, from))
                     {
-                        if (StepDense(raw, n, leave, from, to)) continue;
+                        if (StepDense(raw, n, leave, from, to, checkCells)) continue;
                         if (horizons != null) horizons[row] = 0;
                     }
                     if (horizons != null)
@@ -568,19 +581,27 @@ namespace Tl.Unity
                             global::Tl.GlideKernel.RunScalar((ulong*)raw, n, reverse);
                             continue;
                         }
-                        if (global::Tl.KindRules.TickEntity(in tables, raw, n, ref ctx, row, StepDir, ref sink))
-                            horizons[row] = global::Tl.Horizon.OfKindRun(raw, playbacks[row].Length, in tables, in Index.Calm, reverse, HorizonLimit);
-                        else
-                            ctx.SetPlaying(ref PlayingHandle, row, false);
-                        continue;
                     }
                     if (!global::Tl.KindRules.TickEntity(in tables, raw, n, ref ctx, row, StepDir, ref sink))
+                    {
                         ctx.SetPlaying(ref PlayingHandle, row, false);
+                        continue;
+                    }
+                    buffer = playbacks[row];
+                    raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
+                    n = buffer.Length;
+                    var sampled = ctx.Copies != null && ctx.Copies[row].Copies != 0;
+                    if (ready && !pending && !sampled && !ctx.HasEntries(row) && Densify(raw, n, leave, to, cells))
+                    {
+                        if (horizons != null) horizons[row] = 0;
+                    }
+                    else if (horizons != null)
+                        horizons[row] = global::Tl.Horizon.OfKindRun(raw, n, in tables, in Index.Calm, reverse, HorizonLimit);
                 }
             }
         }
 
-        bool Densify(global::Tl.Playback* raw, int n, uint* leave, ushort from)
+        bool Densify(global::Tl.Playback* raw, int n, uint* leave, ushort from, byte* cells = null)
         {
             if (n == 0 || n > KindDense.MaxSlots) return false;
             var space = Space;
@@ -596,6 +617,7 @@ namespace Tl.Unity
                 var t = s->Timeline - 1;
                 if ((uint)t >= (uint)space->Timelines || (s->Flags & ~(global::Tl.PlaybackFlags.Reverse | global::Tl.PlaybackFlags.HasSideState)) != 0 || (s->Rate | s->Phase) != 0) return false;
                 if (Dense->Eligible[t] == 0 || s->Tick >= space->Duration[t] || s->Channel != space->Channel[t]) return false;
+                if (cells != null && HasDensePulse(cells, space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick))) return false;
                 live = true;
             }
             if (!live) return false;
@@ -612,13 +634,23 @@ namespace Tl.Unity
             return true;
         }
 
-        bool StepDense(global::Tl.Playback* raw, int n, uint* leave, ushort from, ushort to)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool HasDensePulse(byte* cells, ushort at) => *(uint*)(cells + (long)at * Dense->Stride) != 0;
+
+        bool StepDense(global::Tl.Playback* raw, int n, uint* leave, ushort from, ushort to, byte* cells)
         {
             for (var i = 0; i < n; i++)
             {
                 var s = raw + i;
-                if (s->Timeline == 0 || DenseSlots.DueOf(s) != to) continue;
-                if ((s->Phase & DenseSlots.ExactAtDue) != 0)
+                if (s->Timeline == 0) continue;
+                var due = DenseSlots.DueOf(s) == to;
+                var exact = due && (s->Phase & DenseSlots.ExactAtDue) != 0;
+                if (!exact && cells != null)
+                {
+                    var shift = due ? leave[(ushort)(s->Tick + from)] >> 16 : 0u;
+                    exact = HasDensePulse(cells, (ushort)(s->Tick + to + shift));
+                }
+                if (exact)
                 {
                     DenseSlots.Settle(Space, raw, n, from);
                     return false;
@@ -904,8 +936,25 @@ namespace Tl.Unity
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool IsEnabled(int row, int kind)
+        {
+            var bits = Chunk.GetEnableableBits(ref *KindHandleSet.Enabled(Handles, kind));
+            return ((row < 64 ? bits.ULong0 : bits.ULong1) >> row & 1) != 0;
+        }
+
+        internal bool HasEntries(int row)
+        {
+            for (var kinds = Reach; kinds != 0; kinds &= kinds - 1)
+                if (Buffer((int)global::Unity.Mathematics.math.tzcnt(kinds))->GetBufferLength(row) != 0)
+                    return true;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public global::Tl.KindEntry* Append(int row, global::Tl.LibraryFeeder* feeder, global::Tl.KindProvenance provenance)
         {
+            EnsureReach();
+            if ((Reach & (1ul << feeder->Kind)) == 0 || !IsEnabled(row, feeder->Kind)) return null;
             var entry = AppendEntry(row, feeder->Kind);
             if (entry == null) return null;
             var route = Index->Routes[feeder - Index->Sec.Feeders];
@@ -1113,7 +1162,7 @@ namespace Tl.Unity
         public bool Push(in global::Tl.KindTables t, int kind, int row, int cell, int slot, global::Tl.KindProvenance provenance, bool checkEnabled)
         {
             Cursor->EnsureReach();
-            if ((Cursor->Reach & (1ul << kind)) == 0) return false;
+            if ((Cursor->Reach & (1ul << kind)) == 0 || !Cursor->IsEnabled(row, kind)) return false;
             if (Entities == null) Entities = (Entity*)Cursor->Chunk.GetNativeArray(EntityHandle).GetUnsafeReadOnlyPtr();
             var timeline = ((global::Tl.Playback*)Cursor->Playbacks[row].GetUnsafeReadOnlyPtr())[slot].Timeline;
             return Cursor->Index->PushPulse(kind, ThreadIndex, in Cursor->Chunk, Entities[row], row, cell, timeline, (byte)slot, provenance);

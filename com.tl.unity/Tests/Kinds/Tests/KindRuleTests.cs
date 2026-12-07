@@ -787,7 +787,7 @@ namespace KindGame
         }
 
         [Test]
-        public void FastPulsesSurviveStructuralChangeBetweenTickAndVitals()
+        public void FastPulsesPreserveEnabledRecipientsAcrossStructuralChangesWithoutHoldingDisabledHits()
         {
             _game.Step();
             _game.Step();
@@ -810,7 +810,8 @@ namespace KindGame
             _game.Step();
             Assert.AreEqual(975, _game.Health(0));
             Assert.AreEqual(975, _game.Health(1));
-            Assert.AreEqual(975, _game.Health(2));
+            Assert.AreEqual(1000, _game.Health(2));
+            Assert.AreEqual(0, _game.Entities.GetBuffer<DamageEntry>(_game.Rows[2]).Length);
         }
 
         [Test]
@@ -893,7 +894,102 @@ namespace KindGame
         }
 
         [Test]
-        public void DisabledHeldPulseSurvivesLibraryRepublish()
+        public void DisabledGamePulsesDoNotRetainEntriesOrReplayAfterEnable()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            var capacity = entities.GetBuffer<DamageEntry>(row).Capacity;
+            var dropped = _game.Tick.DroppedPulses;
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            for (var i = 0; i < 64; i++)
+            {
+                _game.Damage(0, 17);
+                _game.Step();
+            }
+
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1000, _game.Health(0));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row).Length);
+            Assert.AreEqual(capacity, entities.GetBuffer<DamageEntry>(row).Capacity);
+            Assert.IsFalse(entities.IsComponentEnabled<DamageActive>(row));
+            Assert.AreEqual(dropped, _game.Tick.DroppedPulses);
+
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            _game.Step();
+            Assert.AreEqual(1000, _game.Health(0));
+            _game.Damage(0, 23);
+            _game.Step();
+            Assert.AreEqual(977, _game.Health(0));
+            _game.Step();
+            Assert.AreEqual(977, _game.Health(0));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void DisabledFastPulsesDoNotSpillOrReplayAfterEnable(bool tickWithoutVitals)
+        {
+            Steps(2);
+            _game.Start(0, KindWorld.Stomp);
+            _game.Start(1, KindWorld.Stomp);
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[1];
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            using var library = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = library.GetSingleton<TimelineLibrary>().Kinds;
+            var damage = index.KindOf(DamageKind.Id);
+            Assert.GreaterOrEqual(damage, 0);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << damage));
+            var hits = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
+            Assert.GreaterOrEqual(hits, 1);
+
+            if (tickWithoutVitals) _game.TickHandle.Update(_game.World.Unmanaged);
+            _game.VitalsHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(975, _game.Health(0));
+            Assert.AreEqual(1000, _game.Health(1));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row).Length);
+            var provenance = entities.GetBuffer<KindEntryProvenance>(row);
+            for (var i = 0; i < provenance.Length; i++)
+                Assert.AreNotEqual(damage, provenance[i].Kind);
+
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            _game.Step();
+            Assert.AreEqual(975, _game.Health(0));
+            Assert.AreEqual(1000, _game.Health(1));
+        }
+
+        [Test]
+        public void AGamePulseAdmittedBeforeDisableRemainsBufferedUntilEnable()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row).Length);
+
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            _game.Step();
+            Assert.AreEqual(1000, _game.Health(0));
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row).Length);
+
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            _game.Step();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row).Length);
+            _game.Step();
+            Assert.AreEqual(983, _game.Health(0));
+        }
+
+        [Test]
+        public void DisabledGamePulseDoesNotReplayAfterLibraryRepublish()
         {
             _game.Step();
             _game.Step();
@@ -911,7 +1007,7 @@ namespace KindGame
             Assert.AreEqual(1000, _game.Health(0));
             _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[0], true);
             _game.Step();
-            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(1000, _game.Health(0));
         }
     }
 }

@@ -1,3 +1,4 @@
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
@@ -136,6 +137,7 @@ namespace Tl.Unity
         public DynamicComponentTypeHandle A62;
         public DynamicComponentTypeHandle A63;
         public ulong Mapped;
+        FixedList4096Bytes<DynamicComponentTypeHandle> _enabled;
 
         public static DynamicComponentTypeHandle* Entry(KindHandleSet* set, int kind)
         {
@@ -145,6 +147,11 @@ namespace Tl.Unity
         public static DynamicComponentTypeHandle* Active(KindHandleSet* set, int kind)
         {
             return (DynamicComponentTypeHandle*)set + Capacity + kind;
+        }
+
+        internal static DynamicComponentTypeHandle* Enabled(KindHandleSet* set, int kind)
+        {
+            return (DynamicComponentTypeHandle*)UnsafeUtility.AddressOf(ref set->_enabled.ElementAt(kind));
         }
 
         public static bool IsMapped(KindHandleSet* set, int kind)
@@ -160,6 +167,13 @@ namespace Tl.Unity
             pointer->Mapped |= 1ul << kind;
         }
 
+        internal static void Put(ref KindHandleSet set, int kind, DynamicComponentTypeHandle entry, DynamicComponentTypeHandle active, DynamicComponentTypeHandle enabled)
+        {
+            Put(ref set, kind, entry, active);
+            if (set._enabled.Length <= kind) set._enabled.Length = kind + 1;
+            set._enabled[kind] = enabled;
+        }
+
         public static void Update(ref KindHandleSet set, ref SystemState state, int kindCount)
         {
             var pointer = (KindHandleSet*)UnsafeUtility.AddressOf(ref set);
@@ -168,6 +182,7 @@ namespace Tl.Unity
                 if (!IsMapped(pointer, k)) continue;
                 Entry(pointer, k)->Update(ref state);
                 Active(pointer, k)->Update(ref state);
+                if (k < set._enabled.Length) Enabled(pointer, k)->Update(ref state);
             }
         }
     }

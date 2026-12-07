@@ -96,11 +96,14 @@ public struct MotionHistory
 
     internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick, Mask = _mask });
 
-    internal bool Return(ref Playback slot)
+    internal unsafe bool Return(ref Playback slot, LibraryTimeline* timelines, int count)
     {
-        if (_count == 0 || _first.Timeline == 0) return false;
+        var index = _first.Timeline - 1;
+        if (_count == 0 || (uint)index >= (uint)count || timelines[index].Duration == 0) return false;
+        var tick = Math.Min(_first.Tick, timelines[index].Duration - 1);
+        if (tick != _first.Tick) _first.Mask = 0;
         slot.Timeline = _first.Timeline;
-        slot.Tick = _first.Tick;
+        slot.Tick = (ushort)tick;
         Pop();
         return true;
     }

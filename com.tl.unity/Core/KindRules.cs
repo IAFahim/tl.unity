@@ -120,7 +120,7 @@ internal unsafe struct BufferPulseSink : IKindPulseSink
     public bool Active => true;
     public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance, bool checkEnabled)
     {
-        if (checkEnabled && !t.Tables[kind]->IsEnabled(row)) return false;
+        if (!t.Tables[kind]->IsEnabled(row)) return false;
         t.PulseHits[kind].Push(row, cell, slot);
         return true;
     }

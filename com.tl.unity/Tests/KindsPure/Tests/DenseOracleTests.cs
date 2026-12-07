@@ -100,6 +100,57 @@ namespace KindPure
             Assert.AreEqual(PureControls.CertifiedDigest, digest.Value);
         }
 
+        [TestCase(PureRows.Eager)]
+        [TestCase(PureRows.Glide)]
+        public void TheFirstOrdinaryStepAfterBeginCanCertifyTheRow(PureRows rows)
+        {
+            using var dense = new PureWorld(1, _first, null, false, rows, true);
+            using var plain = new PureWorld(1, _first, null, false, rows, false);
+            var both = new SameRequestsToBothWorlds { Dense = dense, Explicit = plain };
+            for (var step = 0; step < 4; step++)
+            {
+                dense.Step(true);
+                plain.Step(true);
+            }
+            both.Request(0, global::Tl.RequestOp.Start, PureControls.Loop, 1);
+            dense.Step(true);
+            plain.Step(true);
+            Assert.AreEqual("", FirstDifference(dense, plain, 0));
+            Assert.AreEqual(0, dense.DenseRows());
+
+            dense.Step(true);
+            plain.Step(true);
+            Assert.AreEqual("", FirstDifference(dense, plain, 1));
+            Assert.AreEqual(1, dense.DenseRows());
+        }
+
+        [Test]
+        public void DisabledDenseLoopPulsesNeverAccumulate()
+        {
+            using var world = new PureWorld(1, _first, null, false, PureRows.Eager, true);
+            var entities = world.Entities;
+            var row = world.Rows[0];
+            for (var i = 0; i < 4; i++) world.Step(true);
+            world.Request(0, global::Tl.RequestOp.Start, PureControls.Loop, 1);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            var health = entities.GetComponentData<Vitals_HealthData>(row).Value.Value;
+            var capacity = entities.GetBuffer<DamageEntry>(row).Capacity;
+
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            for (var i = 0; i < 24 * 64; i++) world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(health, entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row).Length);
+            Assert.AreEqual(capacity, entities.GetBuffer<DamageEntry>(row).Capacity);
+            Assert.IsFalse(entities.IsComponentEnabled<DamageActive>(row));
+
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(health, entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
+        }
+
         [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
@@ -158,7 +209,7 @@ namespace KindPure
                 case PureControl.Loop: return 3656;
                 case PureControl.Stop: return 3006;
                 case PureControl.Republish: return 2588;
-                default: return 856;
+                default: return PureControls.MixedDenseRowSteps;
             }
         }
 
