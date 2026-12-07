@@ -371,12 +371,6 @@ public sealed unsafe partial class KindStore : IDisposable
         return (uint)s < (uint)w.StageCount ? arr[s] : null;
     }
 
-    public bool Current(TimelineWorld world) => world == _world && _generation == world.PlaybackEpoch;
-
-    public bool CanUndo(KindTable* table, KindEntry* entry, int entity)
-        => HasWindow(entry->Timeline - 1, entry->Step) &&
-            *(uint*)((byte*)entry + table->ValueAt) == _players.Params.Revision(entity);
-
     bool HasWindow(int t, int w) => (uint)t < (uint)_timelineCount && (uint)w < (uint)(_windowBase[t + 1] - _windowBase[t]);
 
     public uint MarkerOf(ushort timeline, int window) => HasWindow(timeline - 1, window)
@@ -535,8 +529,6 @@ public sealed unsafe partial class KindStore : IDisposable
     internal struct Rows : IKindRows
     {
         public KindStore Store;
-        [MethodImpl(Inline)]
-        public bool HasMarker(ushort timeline, int window) => Store._world.TryResolveMarker(timeline, Store.MarkerOf(timeline, window), 1, out _);
 
         public KindEntry* Append(int entity, LibraryFeeder* feeder, KindProvenance provenance)
         {
@@ -548,8 +540,6 @@ public sealed unsafe partial class KindStore : IDisposable
             var entry = table->Append(row);
             entry->Feeder = feeder->Ordinal;
             entry->Owner = 0;
-            if (provenance.Tick == 0 && provenance.Direction < 0)
-                *(uint*)((byte*)entry + table->ValueAt) = Store._players.Params.Revision(entity);
             table->SetProvenance(row, table->Length[row] - 1, provenance);
             if (table->Grouped) *(ushort*)((byte*)entry + KindEntry.Bytes) = (ushort)kind;
             return entry;
@@ -619,7 +609,7 @@ public sealed unsafe partial class KindStore : IDisposable
         for (var k = 0; k < _kindCount; k++)
         {
             var t = _tables[k];
-            if (t != null && _owner[k] == k) t->Image(m, m.StoreEpoch == _epoch);
+            if (t != null && _owner[k] == k) t->Image(m);
             m.Io(_listed[k], t == null ? 8 : t->Words * 8L);
             var q = _queues + k;
             var n = m.Of(q->Count);
@@ -643,9 +633,14 @@ public sealed unsafe partial class KindStore : IDisposable
         }
     }
 
-    internal void Sync(TimelineWorld? world = null)
+    public void Sync(TimelineWorld world)
     {
-        if (world != null && world != _world) throw new InvalidOperationException("Attach a KindStore for this world before Tick.");
+        if (world != _world) throw new InvalidOperationException("Attach a KindStore for this world before running playback.");
+        Sync();
+    }
+
+    internal void Sync()
+    {
         if (_generation != _world.PlaybackEpoch) Rebuild();
     }
 
@@ -671,6 +666,7 @@ public sealed unsafe partial class KindStore : IDisposable
             var row = items[i].Entity;
             var end = i + 1;
             while (end < hits->Count && items[end].Entity == row) end++;
+            if (!table->IsEnabled(row)) { i = end; continue; }
             var added = 0;
             for (var h = i; h < end; h++)
                 added += starts[items[h].Cell + 1] - starts[items[h].Cell];

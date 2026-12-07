@@ -59,8 +59,18 @@ namespace Tl.Unity
 
     public static partial class TimelineJobs
     {
-        public static JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn)
-            => ScheduleAdvance(ref state, query, view, forward, dependsOn, 0);
+        public static unsafe JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn)
+        {
+            var published = state.GetEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
+            uint generation = 0;
+            if (published.TryGetSingleton<TimelineLibrary>(out var library) &&
+                library.View.Timelines == view.Timelines && library.View.TimelineCount == view.TimelineCount)
+            {
+                library.Validate();
+                generation = library.Generation;
+            }
+            return ScheduleAdvance(ref state, query, view, forward, dependsOn, generation);
+        }
 
         internal static JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn, uint generation)
         {

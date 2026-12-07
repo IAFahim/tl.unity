@@ -308,8 +308,8 @@ public sealed unsafe class PlaybackTable : IDisposable
     internal MotionHistory HistoryOf(int entity, int slot)
     {
         var history = _history.Get(SparseRows.Key(entity, slot));
-        if (!history.Empty && (history.Generation != HistoryGeneration || history.Binding != Params.Revision(entity))) return default;
-        return IsDense(entity) ? _kinds!.DenseHistory(entity, in SlotsOf(entity)[slot], history) : history;
+        if (!history.Empty && history.Generation != HistoryGeneration) return default;
+        return history;
     }
 
     uint HistoryGeneration => (uint)(_kinds?.Epoch ?? LibraryEpoch);
@@ -321,7 +321,6 @@ public sealed unsafe class PlaybackTable : IDisposable
         if (!history.Empty)
         {
             history.Generation = HistoryGeneration;
-            history.Binding = Params.Revision(entity);
             _history.Set(key, history);
             flags |= HasSideState;
         }
@@ -620,7 +619,6 @@ public sealed unsafe class PlaybackTable : IDisposable
         _keys.Image(m);
         _history.Image(m);
         _kinds?.Image(m);
-        if (saving) m.StoreEpoch = _kinds?.Epoch ?? 0;
         m.End();
     }
 

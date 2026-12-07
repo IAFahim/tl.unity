@@ -97,7 +97,6 @@ public sealed unsafe partial class TimelineWorld : IDisposable
             _markersCapacity = capacity;
         }
         _markers[timeline] = new MarkerTable { Values = values, Stride = stride, Count = count };
-        PlaybackEpoch = NextPlaybackEpoch();
     }
 
     internal bool TryResolveMarker(ushort timeline, uint marker, int size, out byte* value)

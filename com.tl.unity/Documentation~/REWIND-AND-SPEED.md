@@ -8,17 +8,11 @@ Three controls, all in the **Tl Panel** (`GameObject > Tl > Panel`) and in code 
 
 Tl runs the timeline backward for you. Whether *your game state* comes back depends on how you change it. This page is the rule, with what was measured.
 
-## The rule in one line
+## 1. Pulses follow crossed ticks
 
-**Tl takes back only what you add and subtract. It cannot take back what you overwrite.**
+A clip or marker feeder runs when playback crosses its authored tick. The feeder can use the frame direction to emit a compensating pulse when going backward. A backward exit from tick zero leaves the earlier effects in place. A game pulse sent through `KindPulses` applies once.
 
-## 1. Pulses come back exactly
-
-A pulse is a one-time change: a `[Pulse]` on clip start, clip end or a marker, or a game pulse (`KindPulses`). Every pulse knows which way time runs, so going backward undoes it.
-
-Measured: the Inventory demo plays 450 steps, rewinds 450 steps and the bag is empty. The Stats demo plays 300 steps forward and 300 back: Health 100 and Attack 10 again, and Health at step 400 equals Health at step 200.
-
-Write give/take, damage/heal, add/remove as pulses and you get rewind for free.
+The Inventory demo uses signed pulses. It plays 450 steps, rewinds 450 steps and returns the bag to empty.
 
 ## 2. A value summed every tick goes back only if you sign it
 
@@ -32,13 +26,13 @@ public static float3 Evaluate(in TlFrame<PushClip> frame)
 
 Without `* frame.Direction` the value has the same sign both ways, so a rewind keeps adding. The Force demo track has that one factor; without it the cube kept walking forward when you pressed Reverse.
 
-Measured (.NET host, a push clip, six steps forward then backward): the running sum walks back step by step, but after a full rewind to tick 0 it is **not zero**. What is left is the contribution of the tick where time turned around (X 0.5714 left of 7.714). So a per-tick sum comes back **one tick short**. Pulses do not have this.
+Measured (.NET host, a push clip, six steps forward then backward): the running sum walks back step by step, but after a full rewind to tick 0 it is **not zero**. What is left is the contribution of the tick where time turned around (X 0.5714 left of 7.714). So a per-tick sum comes back **one tick short**.
 
 ## 3. Things you integrate yourself do not come back exactly
 
-`position += force * deltaTime` in your own system runs once per frame, and frame times differ, so going back does not retrace the same steps. The Force cube comes back close, not exact. If a value must come back exactly, change it with a pulse (a fixed amount per tick or per event) instead of per frame.
+`position += force * deltaTime` in your own system runs once per frame, and frame times differ, so going back does not retrace the same steps. The Force cube comes back close, not exact. Use a crossed-tick pulse for fixed effects and save state when you need exact rollback.
 
-## 4. Do not clamp where Tl can undo
+## 4. Clamping loses the amount needed to reverse a change
 
 `Health = min(Health + heal, 100)` cannot be undone: after the clamp you no longer know how much was lost. Keep the raw sum in state and clamp when you draw (the Stats pack does this).
 
@@ -57,7 +51,8 @@ Speed is stored in sixteenths: 16 is 1x, 32 is 2x, 8 is half. A step crosses `(p
 
 | Your change | Comes back on rewind? |
 |---|---|
-| Pulse (start, end, marker, game pulse) | yes, exactly |
+| Clip or marker pulse | A backward crossing applies the value the feeder returns |
+| Game pulse | Applies once when sent |
 | Per-tick sum signed with `frame.Direction` | yes, one tick short |
 | Per-tick sum without `frame.Direction` | no, it keeps adding |
 | Your own per-frame integration | close, not exact |

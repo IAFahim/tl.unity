@@ -1006,7 +1006,7 @@ Measured: a per-tick sum walks back step by step, but after a full rewind to tic
 Other facts you need:
 
 - A reversed timeline that reaches tick 0 **parks** and stays parked while it faces backward.
-- World rewind can step back through a **Next** handover into the previous timeline. Each slot remembers four motion records to bound storage even in cyclic chains. Wraps with the same tick-zero kind mask share a record. A fifth record drops the oldest, and rewinding past the retained history parks at tick zero. Seek, reset and every successful start clear the slot’s history and deferred pulses.
+- World rewind can step back through a **Next** handover into the previous timeline. Each slot remembers four motion records to bound storage even in cyclic chains. Consecutive wraps share a count. A fifth record drops the oldest, and rewinding past the retained history parks at tick zero. Seek, reset and every successful start clear the slot’s history and deferred pulses. Publishing, reloading or swapping the library clears its return points. Markers and parameter bindings leave return points intact. Backward exit from tick zero leaves applied pulses in place.
 - Pass a nonzero instance key with `requests.Start(timeline, atTick, instanceKey)` and stop that slot with `requests.StopInstance(instanceKey)`, including after a handover.
 - Snapshot format 5 captures instance keys, motion history, typed crossings and deferred pulse provenance. The reader also accepts format 4. Each state hash row includes the slot data, a counted sequence of slot and key pairs, and the fixed history for every slot.
 - World rewind (`TimelineStep.Forward = false`) also moves playbacks of a library without kinds backward.
@@ -1271,6 +1271,7 @@ curl -sSL https://raw.githubusercontent.com/IAFahim/tl/main/install/unity.sh | b
 
 - `com.tl.unity/`: the package (runtime, Timeline authoring, editor baker and preview, tests, samples).
 - `external/tl-kinds`: the pinned IAFahim/tl commit the package's `Core/` and in-process packer are synced from (`eng/sync-tl-core.sh`, `eng/sync-tl-bake.sh`, `eng/build-generators.sh`, each with `--check`).
+- `eng/sync-unity-fixtures.sh` regenerates the checked-in KindGame consumer sources. Its `--check` mode runs in the generator CI job. Unity registers the fixture components from the checked-in declarations.
 - `eng/test-com-tl-unity.sh`: runs the package's EditMode and PlayMode tests in a scratch project with the newest Unity 7 editor.
 - Agents: read [AGENTS.md](AGENTS.md) first.
 

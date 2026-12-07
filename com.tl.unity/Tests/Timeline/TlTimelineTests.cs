@@ -817,7 +817,8 @@ namespace Tl.Unity.Tracks.Tests
             live.Step(1);
 
             Assert.AreEqual(id, entities.GetBuffer<TlTimelineSet>(entity)[0].Id, "the edited timeline keeps its id");
-            Assert.AreEqual(generation + 1, live.Generation, "the library reloaded once");
+            var swappedGeneration = live.Generation;
+            Assert.AreNotEqual(generation, swappedGeneration, "the edit was published");
             var after = entities.GetBuffer<Playback>(entity)[0];
             Assert.AreEqual(id, after.Timeline);
             Assert.AreEqual(before.Tick, after.Tick, "the playback keeps its tick across the swap");
@@ -825,6 +826,7 @@ namespace Tl.Unity.Tracks.Tests
             Assert.AreEqual(1, ListedSpans(entities, after), "one Force span");
             live.Step(1);
             Assert.AreEqual(before.Tick + 1, entities.GetBuffer<Playback>(entity)[0].Tick, "and keeps playing");
+            Assert.AreEqual(swappedGeneration, live.Generation, "the published generation stays current");
         }
 
         static int ListedSpans(EntityManager entities, Playback slot)

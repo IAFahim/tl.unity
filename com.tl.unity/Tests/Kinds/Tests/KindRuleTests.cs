@@ -294,7 +294,6 @@ namespace KindGame
 
         unsafe struct PulseRows : global::Tl.IKindRows
         {
-            public bool HasMarker(ushort timeline, int window) => true;
             internal bool Enabled;
             internal int Fired;
             internal global::Tl.KindEntry* Entry;
@@ -319,7 +318,7 @@ namespace KindGame
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
-        public unsafe void SixAlternatingWrapsAndBakedFallback(bool omitBits, bool omitMasks)
+        public unsafe void OnlyEnabledForwardWrapsFireWithOrWithoutPulseLookup(bool omitBits, bool omitMasks)
         {
             var loop = new global::Tl.LibraryTimeline { Duration = 2, Loop = 1 };
             var kindTimeline = new global::Tl.LibraryKindTimeline { KindMask = 1, EventBits = 0, EventIndex = 4, Events = 24 };
@@ -331,7 +330,7 @@ namespace KindGame
             var tables = new global::Tl.KindTables
             {
                 Timelines = &loop, TimelineCount = 1, KindCount = 1,
-                Sec = new global::Tl.KindSectionView { Base = (byte*)data, Feeders = &feeder, Timelines = &kindTimeline },
+                Sec = new global::Tl.KindSectionView { Base = (byte*)data, TimelineCount = 1, Feeders = &feeder, Timelines = &kindTimeline },
                 PulseBase = &pulseBase, PulseBits = omitBits ? null : (byte*)data, PulseMasks = omitMasks ? null : masks,
             };
             var slot = new global::Tl.Playback { Timeline = 1 };
@@ -344,15 +343,13 @@ namespace KindGame
                 global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, 1);
             }
             Assert.AreEqual(3, rows.Fired);
-            for (var i = 0; i < 8; i++)
+            for (var i = 0; i < 14; i++)
             {
                 global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, -1);
                 Assert.AreEqual((i + 1) % 2, slot.Tick);
-                Assert.IsFalse(global::Tl.PlaybackRules.IsParked(slot.Flags));
+                Assert.AreEqual(3, rows.Fired);
             }
-            global::Tl.KindRules.TickEntity(in tables, &slot, 1, ref rows, 0, -1);
-            Assert.AreEqual(0, slot.Tick);
-            Assert.IsTrue(global::Tl.PlaybackRules.IsParked(slot.Flags));
+            Assert.IsTrue(rows.HistoryOf(0, 0).Empty);
         }
 
         [Test]
@@ -450,19 +447,18 @@ namespace KindGame
         }
 
         [Test]
-        public void RepublishClearsTheKeyAndTheInverseOnASurvivingPlayback()
+        public void RepublishClearsTheKeyAndKeepsTheAppliedPulse()
         {
             Steps(1);
             var entities = _game.Entities;
             var row = _game.Rows[0];
             entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 42));
-            Steps(2);
+            Steps(1);
             Assert.AreEqual(42u, entities.GetBuffer<PlaybackSideState>(row)[0].InstanceKey);
-            Assert.AreEqual(1, _game.Slots(0)[0].Tick);
+            Assert.AreEqual(0, _game.Slots(0)[0].Tick);
             Assert.AreEqual(-1, _game.Stamina(0));
             Swap(KindWorld.Jump);
             Assert.AreEqual(0, entities.GetBuffer<PlaybackSideState>(row, true).Length);
-            _game.Step(false);
             _game.Step(false);
             Assert.IsTrue(Plays(0, KindWorld.Jump));
             Assert.AreEqual(0, _game.Slots(0)[0].Tick);

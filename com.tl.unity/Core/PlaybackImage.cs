@@ -6,7 +6,6 @@ public sealed unsafe class PlaybackImage : IDisposable
 {
     byte* _data;
     long _capacity, _at;
-    internal ulong StoreEpoch;
     internal bool Saving;
 
     public long Length { get; private set; }
@@ -76,34 +75,30 @@ public sealed unsafe class PlaybackImage : IDisposable
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
-[StructLayout(LayoutKind.Explicit, Size = 112)]
+[StructLayout(LayoutKind.Explicit, Size = 72)]
 public struct MotionHistory
 {
     internal const int Depth = 4;
-    [FieldOffset(0)] ulong _mask;
-    [FieldOffset(8)] uint _count;
-    [FieldOffset(12)] uint _truncated;
-    [FieldOffset(36)] public uint Generation;
-    [FieldOffset(16)] Record _first;
-    [FieldOffset(40)] Record _second;
-    [FieldOffset(64)] Record _third;
-    [FieldOffset(88)] Record _fourth;
-    [FieldOffset(84)] public uint Binding;
-    [FieldOffset(108)] public int ParamRow;
+    [FieldOffset(0)] byte _count;
+    [FieldOffset(1)] byte _truncated;
+    [FieldOffset(4)] public uint Generation;
+    [FieldOffset(8)] Record _first;
+    [FieldOffset(24)] Record _second;
+    [FieldOffset(40)] Record _third;
+    [FieldOffset(56)] Record _fourth;
 
     [StructLayout(LayoutKind.Sequential)]
     struct Record
     {
-        internal ulong Mask, Wraps;
+        internal ulong Wraps;
         internal ushort Timeline, Tick;
     }
 
-    public bool Empty => (_count | _mask | _truncated) == 0;
+    public bool Empty => (_count | _truncated) == 0;
     internal bool AtLimit => _count == 0 && _truncated != 0;
     public ushort Predecessor => _first.Timeline;
-    internal ulong Mask { readonly get => _mask; set => _mask = value; }
 
-    internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick, Mask = _mask });
+    internal void Hand(in Playback slot) => Push(new Record { Timeline = slot.Timeline, Tick = slot.Tick });
 
     internal unsafe bool Return(ref Playback slot, LibraryTimeline* timelines, int count)
     {
@@ -119,21 +114,14 @@ public struct MotionHistory
         return true;
     }
 
-    internal void Wrap(bool forward, ulong count = 1)
+    internal void Wrap(bool forward)
     {
         if (!forward)
         {
-            if (_first.Wraps == 0) _mask = 0;
-            else if (--_first.Wraps == 0) Pop();
-            else _mask = _first.Mask;
+            if (_first.Wraps != 0 && --_first.Wraps == 0) Pop();
         }
-        else if (_first.Wraps == 0 || _first.Mask != _mask)
-            Push(new Record { Mask = _mask, Wraps = count });
-        else
-        {
-            _first.Wraps += Math.Min(count, ulong.MaxValue - _first.Wraps);
-            _mask = 0;
-        }
+        else if (_first.Wraps == 0) Push(new Record { Wraps = 1 });
+        else if (_first.Wraps < ulong.MaxValue) _first.Wraps++;
     }
 
     void Push(Record record)
@@ -144,12 +132,10 @@ public struct MotionHistory
         _first = record;
         if (_count == Depth) _truncated = 1;
         else _count++;
-        _mask = 0;
     }
 
     void Pop()
     {
-        _mask = _first.Mask;
         _first = _second;
         _second = _third;
         _third = _fourth;
@@ -159,8 +145,7 @@ public struct MotionHistory
 
     internal readonly void Hash(ref TlStateHash hash)
     {
-        hash.Lane(_mask);
-        hash.Word(_count | _truncated << 8);
+        hash.Word(_count | (uint)_truncated << 8);
         Hash(ref hash, _first);
         Hash(ref hash, _second);
         Hash(ref hash, _third);
@@ -171,6 +156,5 @@ public struct MotionHistory
     {
         hash.Word((uint)record.Tick << 16 | record.Timeline);
         hash.Lane(record.Wraps);
-        hash.Lane(record.Mask);
     }
 }

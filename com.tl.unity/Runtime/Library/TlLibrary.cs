@@ -94,6 +94,7 @@ namespace Tl.Unity
         {
             manager.CompleteAllTrackedJobs();
             TlTimelineSwapJob.Run(manager, _kinds, swapped);
+            _kinds.ClearPulseLanes();
             Generation = KindStamps.Next();
             var component = Component;
             component.Kinds.Publication = Generation;

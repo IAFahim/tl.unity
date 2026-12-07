@@ -78,6 +78,7 @@ namespace Tl.Unity
             var tables = Index.Tables;
             for (var row = 0; row < chunk.Count; row++)
             {
+                if (cursor.Deferred.Length != 0) cursor.Deferred[row].Clear();
                 var slots = playbacks[row];
                 var cells = (global::Tl.Playback*)slots.GetUnsafePtr();
                 var dense = Space != null && DenseSlots.IsDense(cells, slots.Length);

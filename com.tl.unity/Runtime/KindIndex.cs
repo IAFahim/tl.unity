@@ -198,6 +198,11 @@ namespace Tl.Unity
             return true;
         }
 
+        internal void ClearPulseLanes()
+        {
+            for (var i = 0; i < KindCount * ThreadCount; i++) PulseLanes[i].Count = 0;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RewindPulse(int kind, int threadIndex, Entity entity)
         {
@@ -264,13 +269,6 @@ namespace Tl.Unity
         {
             var cell = Score.CellOf(timeline, tick, kind);
             return cell < 0 ? 0 : Score.Start[cell + 1] - Score.Start[cell];
-        }
-
-        public bool CanUndo(global::Tl.KindEntry* entry, int valueAt)
-        {
-            var timeline = Sec.TimelineOf(entry->Timeline);
-            return Timelines != null && timeline != null && entry->Step < timeline->WindowCount &&
-                *(uint*)((byte*)entry + valueAt) == Publication;
         }
 
         public byte* MarkerOf(ushort timeline, int window)

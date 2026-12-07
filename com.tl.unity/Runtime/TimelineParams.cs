@@ -22,8 +22,6 @@ namespace Tl.Unity
     {
         public int Value;
 
-        public static ulong Binding(global::Tl.ParamRows rows, int row) => (ulong)rows.Revision(row) << 32 | (uint)(row + 1);
-
         public static unsafe int Of(in ArchetypeChunk chunk, ref ComponentTypeHandle<TimelineParamRow> handle, int row)
         {
             var rows = (TimelineParamRow*)chunk.GetComponentDataPtrRO(ref handle);

@@ -28,7 +28,7 @@
 
 **Speed**: how many ticks a playback crosses per step, in sixteenths: 16 is normal, 32 is twice as fast, 8 is half as fast. Kinds and pulses stay exact at every speed.
 
-**Rewind**: running the whole world backward one tick per step. Sums and pulses undo exactly. A value that is simply set, such as a position, comes back only if something sets it again.
+**Rewind**: running the whole world backward one tick per step. Clip and marker feeders run for crossed ticks in the playback direction. Backward exit from tick zero leaves applied pulses in place. A value that is simply set, such as a position, comes back only if something sets it again.
 
 **Baking**: turning authored data (Timeline assets in Unity, or JSON) into the compact bytes the game plays. In Unity it happens when the SubScene bakes.
 

@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: {global-json-file: external/tl-kinds/global.json}
       - run: bash eng/build-generators.sh --check
+      - run: bash eng/sync-unity-fixtures.sh --check
       - run: dotnet test tests/Tl.Gen.Plain.Tests -c Release
   unity:
     name: com.tl.unity EditMode + PlayMode

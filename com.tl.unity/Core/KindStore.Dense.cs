@@ -9,7 +9,7 @@ namespace Tl;
 public sealed unsafe partial class KindStore
 {
     internal const MethodImplOptions Optimized = (MethodImplOptions)512, Inline = MethodImplOptions.AggressiveInlining;
-    const ulong BackwardBoundary = 1ul << 63, ForwardWrap = 1ul << 62;
+    const ulong WrapBoundary = 1ul << 63;
     const int WordSlots = 8192;
     byte* _eligible;
     int* _rowBase;
@@ -21,9 +21,8 @@ public sealed unsafe partial class KindStore
     int _denseEpoch;
     int _eligibleEpoch = -1;
     int _denseDir;
-    ushort* _denseSince;
-    ulong _zeroKinds, _pulseKinds;
-    bool _deferWraps, _denseReady, _denseValues;
+    ulong _pulseKinds;
+    bool _directWraps, _denseReady, _denseValues;
     internal bool DenseEnabled = true;
     internal bool PulseHitsEnabled = true;
     internal bool SpanValuesEnabled = true;
@@ -62,13 +61,12 @@ public sealed unsafe partial class KindStore
                     var wraps = (uint)next >= (uint)duration;
                     if (wraps && !loops) { gap[tick] = 1; continue; }
                     if (wraps) next = dir > 0 ? 0 : duration - 1;
-                    var cell = dir > 0 || next != 0 ? 1 + _t.PulseCell(t, next, d) : 0;
-                    gap[tick] = wraps || cell != 0 || next == 0 && dir < 0 ? (ushort)1 : (ushort)(1 + gap[next]);
+                    var cell = 1 + _t.PulseCell(t, next, d);
+                    gap[tick] = wraps || cell != 0 ? (ushort)1 : (ushort)(1 + gap[next]);
                     var kinds = cell == 0 ? 0 : _pulseMasks[cell - 1];
                     _pulseKinds |= kinds;
-                    if (wraps && dir > 0) _zeroKinds |= kinds;
                     var shift = next - tick - dir;
-                    var boundary = dir > 0 ? (wraps ? ForwardWrap : 0) : (wraps || next == 0 ? BackwardBoundary : 0);
+                    var boundary = wraps ? WrapBoundary : 0;
                     var record = Math.Min(kinds, 0x3FFFul) << 48 | (ulong)cell << 32 | boundary | (wraps ? 0ul : gap[next]);
                     front[tick] = record | (ulong)(ushort)shift << 16;
                     back[-tick] = record | (ulong)(ushort)-shift << 16;
@@ -86,13 +84,13 @@ public sealed unsafe partial class KindStore
     {
         Free4(_rowBase, _gap, _leave, _eligible);
         for (var i = 0; i < _laneCount; i++) _lanes[i].Free();
-        Free4(_lanes, _denseSince, null, null);
-        _zeroKinds = _pulseKinds = 0;
-        _deferWraps = false;
+        NativeMemory.AlignedFree(_lanes);
+        _pulseKinds = 0;
+        _directWraps = false;
         _lanes = null;
         _laneCount = 0;
         _rowBase = null;
-        _gap = _denseSince = null;
+        _gap = null;
         _leave = null;
         _eligible = null;
         _rowHalf = -1;
@@ -120,11 +118,9 @@ public sealed unsafe partial class KindStore
         }
         _denseReady &= _denseValues;
         if (_denseReady && _leave == null) BuildLeave();
-        var defer = _denseReady && step > 0 && _zeroKinds != 0 && _pulseKinds != ulong.MaxValue &&
-            (_pulseKinds & ~_t.FastPulseMask) == 0 && (_zeroKinds & _t.DisabledPulses) == 0;
-        if (!_denseReady || step != _denseDir || defer != _deferWraps || defer && _players.DenseClock == ushort.MaxValue) UndenseAll();
-        _deferWraps = defer;
-        if (defer && _denseSince == null) _denseSince = Zeroed<ushort>(_players.EntityCapacity);
+        var direct = _denseReady && step > 0 && _pulseKinds != ulong.MaxValue && (_pulseKinds & ~_t.FastPulseMask) == 0 && (_pulseKinds & _t.DisabledPulses) == 0;
+        if (!_denseReady || step != _denseDir || direct != _directWraps) UndenseAll();
+        _directWraps = direct;
         if (_denseReady) _players.EnsureDense();
     }
 
@@ -142,7 +138,6 @@ public sealed unsafe partial class KindStore
         var origins = _players.OriginsOf(entity);
         var n = Math.Min(_players.CountOf(entity), _players.SlotsPerEntity);
         var clock = _players.DenseClock;
-        var elapsed = _deferWraps ? (clock - _denseSince[entity]) : 0;
         for (var i = 0; i < n; i++)
         {
             ref var slot = ref slots[i];
@@ -150,39 +145,13 @@ public sealed unsafe partial class KindStore
             var t = slot.Timeline - 1;
             var row = (ushort)(origins[i] + clock) - _rowBase[t];
             slot.Tick = (ushort)((slot.Flags & Reverse) != 0 ? _rowHalf + Duration(t) - 1 - row : row);
-            if (elapsed > slot.Tick && ZeroPulseMask(t) != 0) slot.Flags |= HasSideState;
         }
-    }
-
-    ulong ZeroPulseMask(int t) => _pulseBase[t] < 0 ? 0 : _pulseMasks[_pulseBase[t] << 1];
-
-    internal MotionHistory DenseHistory(int entity, in Playback slot, MotionHistory history)
-    {
-        if (!_deferWraps || (slot.Flags & HasSideState) == 0) return history;
-        var distance = _players.DenseClock - _denseSince[entity] - slot.Tick;
-        if (distance <= 0) return history;
-        var t = slot.Timeline - 1;
-        var wraps = 1 + (distance - 1) / Duration(t);
-        var mask = ZeroPulseMask(t);
-        history.Wrap(true);
-        history.Mask = mask;
-        if (wraps > 1) history.Wrap(true, (ulong)(wraps - 1));
-        history.Mask = mask;
-        return history;
     }
 
     internal void Undense(int entity)
     {
         Settle(entity);
         _players.SetDense(entity, false);
-        if (!_deferWraps) return;
-        var slots = _players.SlotsOf(entity);
-        for (var i = 0; i < _players.CountOf(entity); i++)
-        {
-            ref var slot = ref slots[i];
-            if ((slot.Flags & HasSideState) == 0) continue;
-            _players.SetHistory(entity, i, DenseHistory(entity, in slot, _players.HistoryOf(entity, i)));
-        }
     }
 
     internal void UndenseAll()
@@ -203,7 +172,7 @@ public sealed unsafe partial class KindStore
         for (var i = n; i < count; i++) if (slots[i].Timeline != 0) return;
         var origins = _players.OriginsOf(entity);
         var dues = _players.InlineDues + (nuint)entity * (nuint)_players.SlotsPerEntity;
-        var allowed = _deferWraps ? HasSideState : Reverse | HasSideState;
+        var allowed = _directWraps ? 0 : Reverse | HasSideState;
         var live = false;
         for (var i = 0; i < n; i++)
         {
@@ -228,11 +197,8 @@ public sealed unsafe partial class KindStore
             var table = _tables[kind];
             if (table != null && table->IsActive(RowOf(entity, kind))) return;
         }
-        if (_deferWraps)
-        {
-            _denseSince[entity] = clock;
+        if (_directWraps)
             new Span<ushort>(dues + n, _players.RawView.SlotsPerEntity - n).Fill(clock);
-        }
         _players.SetDense(entity, true);
     }
 
@@ -245,7 +211,7 @@ public sealed unsafe partial class KindStore
 
     void DenseRange(int step, int first, int end, KindPulseBuffer* buffers)
     {
-        if (_deferWraps && _t.EntryPulse == null && _t.DisabledPulses == 0)
+        if (_directWraps && _t.EntryPulse == null && _t.DisabledPulses == 0)
         {
             var remaining = _players.EntityCapacity - (first << 6);
             for (var w = first; w < end; w++, remaining -= 64)
@@ -344,9 +310,8 @@ public sealed unsafe partial class KindStore
     bool CanLand(ulong record, ulong available, int entity, int slot)
     {
         var kinds = KindsOf(record);
-        return (ushort)record != 0 && (kinds & ~available) == 0 && (_deferWraps ||
-            ((record & (BackwardBoundary | ForwardWrap)) == 0 ||
-             ((record & ForwardWrap) == 0 || kinds == 0) && (_players.SlotsOf(entity)[slot].Flags & HasSideState) == 0));
+        return (ushort)record != 0 && (kinds & ~available) == 0 &&
+            ((record & WrapBoundary) == 0 || (_players.SlotsOf(entity)[slot].Flags & HasSideState) == 0);
     }
 
     [MethodImpl(Inline)]

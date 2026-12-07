@@ -400,7 +400,7 @@ namespace KindPure
         }
 
         [Test]
-        public unsafe void DenseRewindConsumesTheTickZeroInverseOnArrivalOnly()
+        public unsafe void DenseRewindAppliesTheAuthoredPulseOnArrivalAtTickZero()
         {
             using var dense = new PureWorld(1, PureControls.TickZeroLibrary(), true);
             var entity = dense.Rows[0];

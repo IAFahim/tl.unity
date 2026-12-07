@@ -17,10 +17,10 @@ namespace KindPure
             _library = PureShapeBench.Library(PureShapeBench.LiveTracks);
         }
 
-        [TestCase(64, 4, 0xF7306F1846768EA9UL)]
-        [TestCase(64, 12, 0xB4BCCD534BDA4FA2UL)]
-        [TestCase(300, 4, 0x97E5D3F266C4F40BUL)]
-        [TestCase(300, 12, 0x6941190B38D7CECFUL)]
+        [TestCase(64, 4, 0x6A8FB244B3B8D901UL)]
+        [TestCase(64, 12, 0x0FD6ED2A84680DBAUL)]
+        [TestCase(300, 4, 0xFD0ACA1DAEA7C6CAUL)]
+        [TestCase(300, 12, 0xA5094E80A1587797UL)]
         public void PrecombinedKindsHashLikeTheDotNetKindShapePureDomain(int rows, int active, ulong dotNetHash)
         {
             var hash = PureShapeBench.Play(_library, rows, active, StepsLikeDotNetKindShape, out var precombined);

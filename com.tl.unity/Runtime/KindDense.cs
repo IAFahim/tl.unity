@@ -256,8 +256,7 @@ namespace Tl.Unity
                             else
                             {
                                 exact = Stops(in index, pulseBase, next, dir, lanes);
-                                if (next == 0 && dir < 0) boundary = side;
-                                arrives = exact || boundary != 0;
+                                arrives = exact;
                             }
                             if (arrives) leave[row] = 1u | boundary | (exact ? 0u : (uint)(ushort)shift << 16);
                             else
@@ -273,10 +272,9 @@ namespace Tl.Unity
 
         static bool Stops(in KindIndex index, int pulseBase, int tick, int dir, ulong lanes)
         {
-            if (pulseBase < 0 || tick == 0 && dir < 0) return false;
+            if (pulseBase < 0) return false;
             var d = dir > 0 ? 0 : 1;
             if ((index.PulseBits[pulseBase + tick] & (1 << d)) == 0) return false;
-            if (tick == 0) return true;
             return (index.PulseMasks[((pulseBase + tick) << 1) + d] & ~lanes) != 0;
         }
 
@@ -420,7 +418,7 @@ namespace Tl.Unity
                 var duration = (int)Timelines[t].Duration;
                 for (var tick = 0; tick < duration; tick++)
                 {
-                    var bits = PulseBits[pb + tick] & (tick == 0 ? 1 : 3);
+                    var bits = PulseBits[pb + tick];
                     if (bits == 0) continue;
                     for (var h = 0; h < 2; h++)
                     {

@@ -101,7 +101,6 @@ public unsafe struct KindTables
 public unsafe interface IKindRows
 {
     KindEntry* Append(int row, LibraryFeeder* feeder, KindProvenance provenance);
-    bool HasMarker(ushort timeline, int window) => false;
     void Purge(int row, byte slot);
     MotionHistory HistoryOf(int row, int slot);
     void SetHistory(int row, int slot, in MotionHistory history);
@@ -113,21 +112,21 @@ public unsafe interface IKindRows
 public unsafe interface IKindPulseSink
 {
     bool Active { get; }
-    bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance, bool checkEnabled);
+    bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance);
     void Rewind(in KindTables t, int kind, int row);
 }
 
 internal unsafe struct NoPulseSink : IKindPulseSink
 {
     public bool Active => false;
-    public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance, bool checkEnabled) => false;
+    public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance) => false;
     public void Rewind(in KindTables t, int kind, int row) { }
 }
 
 internal unsafe struct BufferPulseSink : IKindPulseSink
 {
     public bool Active => true;
-    public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance, bool checkEnabled)
+    public bool Push(in KindTables t, int kind, int row, int cell, int slot, KindProvenance provenance)
     {
         if ((t.DisabledPulses >> kind & 1) != 0 && !t.Tables[kind]->IsEnabled(row)) return false;
         t.PulseHits[kind].Push(row, cell, slot);
@@ -194,11 +193,9 @@ public static unsafe class KindRules
                 var tick = s->Tick + dir;
                 if ((uint)tick >= tl->Duration)
                 {
-                    if ((flags & HasSideState) != 0 || tl->Loop == 0 || dir > 0 && HasZeroPulse(in t, id)) goto slow;
+                    if ((flags & HasSideState) != 0 || tl->Loop == 0 || tl->Duration == 0) goto slow;
                     tick = tick < 0 ? (int)tl->Duration - 1 : 0;
                 }
-                if (fastMask != 0 && tick == 0 && dir < 0 && (flags & HasSideState) != 0)
-                    Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
                 s->Tick = (ushort)tick;
                 QueueCrossing(in t, ref rows, row, i, s, dir, 0, fastMask, ref hitFast, ref pulse);
                 live = true;
@@ -300,22 +297,14 @@ public static unsafe class KindRules
         }
         if ((s->Flags & Paused) != 0) return false;
         if ((s->Flags & Ended) != 0) return false;
-        PlaybackMotion motion;
-        if (PlaybackRules.NeedsHistory(in *s, t.Timelines, t.TimelineCount) ||
-            dir > 0 && (uint)(s->Timeline - 1) < (uint)t.TimelineCount &&
-            s->Tick + 1u == t.Timelines[s->Timeline - 1].Duration && HasZeroPulse(in t, s->Timeline))
-        {
-            if (fastMask != 0 && dir < 0 && s->Tick == 0)
-                Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
-            motion = MoveWithHistory(in t, ref rows, row, i, s, dir, stepDir, substep);
-        }
-        else motion = PlaybackRules.Move(ref *s, t.Timelines, t.TimelineCount, stepDir > 0);
+        var motion = PlaybackRules.NeedsHistory(in *s, t.Timelines, t.TimelineCount)
+            ? MoveWithHistory(in t, ref rows, row, i, s, stepDir)
+            : PlaybackRules.Move(ref *s, t.Timelines, t.TimelineCount, stepDir > 0);
         switch (motion)
         {
             case Stepped:
             case Wrapped:
-                if (dir > 0 || motion != Wrapped || s->Tick != 0)
-                    QueueCrossing(in t, ref rows, row, i, s, dir, substep, fastMask, ref hitFast, ref pulse);
+                QueueCrossing(in t, ref rows, row, i, s, dir, substep, fastMask, ref hitFast, ref pulse);
                 return true;
             case Handed:
                 if (fastMask != 0) Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
@@ -335,32 +324,13 @@ public static unsafe class KindRules
     }
 
     [MethodImpl(NoInlining)]
-    static PlaybackMotion MoveWithHistory<TRows>(in KindTables t, ref TRows rows, int row, int slot, Playback* s, int dir, int stepDir, byte substep) where TRows : struct, IKindRows
+    static PlaybackMotion MoveWithHistory<TRows>(in KindTables t, ref TRows rows, int row, int slot, Playback* s, int stepDir) where TRows : struct, IKindRows
     {
         var history = rows.HistoryOf(row, slot);
-        var id = s->Timeline;
-        var undo = dir < 0 && s->Tick == 0 ? history.Mask : 0;
-        var predecessor = history.Predecessor;
         var motion = PlaybackRules.Move(ref *s, t.Timelines, t.TimelineCount, stepDir > 0, &history);
-        if (undo != 0 && (predecessor == 0 || motion == Returned))
-        {
-            ApplyEventsFiltered(in t, ref rows, row, slot, id, 0, -1, substep, undo);
-            if (motion is not (Returned or Wrapped)) history.Mask = 0;
-        }
-        SaveHistory(ref rows, row, slot, ref *s, in history);
+        if (!history.Empty) s->Flags |= HasSideState;
+        rows.SetHistory(row, slot, history);
         return motion;
-    }
-
-    [MethodImpl(Inline)]
-    static bool HasZeroPulse(in KindTables t, ushort id)
-    {
-        if (t.HasPulseLookup) return t.PulseCell(id - 1, 0, 0) >= 0;
-        var timeline = t.Sec.TimelineOf(id);
-        if (timeline == null || timeline->KindMask == 0) return false;
-        var events = t.Sec.Events(timeline);
-        for (var i = t.Sec.EventStart(timeline, 0, 0); i < t.Sec.EventEnd(timeline, 0, 0); i++)
-            if (events[i].Op >= (byte)KindEventOp.PulseStart) return true;
-        return false;
     }
 
     [MethodImpl(Inline)]
@@ -368,51 +338,21 @@ public static unsafe class KindRules
     {
         var id = s->Timeline;
         var tick = s->Tick;
-        if (tick == 0 && dir < 0)
-        {
-            if ((s->Flags & HasSideState) != 0) UndoZero(in t, ref rows, row, slot, ref *s, substep);
-            return;
-        }
         var d = dir > 0 ? 0 : 1;
-        var fired = 0ul;
         if (t.HasPulseLookup)
         {
             var cell = t.PulseCell(id - 1, tick, d);
             if (cell < 0) return;
             var mask = t.PulseMasks[cell];
-            for (var bits = pulse.Active ? mask & fastMask : 0ul; bits != 0; bits &= bits - 1)
-                if (pulse.Push(in t, Tz(bits), row, cell, slot, new KindProvenance(tick, (sbyte)dir, substep), tick == 0)) fired |= bits & (0ul - bits);
-            hitFast |= fired;
+            var fast = pulse.Active ? mask & fastMask : 0ul;
+            for (; fast != 0; fast &= fast - 1)
+                if (pulse.Push(in t, Tz(fast), row, cell, slot, new KindProvenance(tick, (sbyte)dir, substep))) hitFast |= fast & (0ul - fast);
             var slow = mask & ~fastMask;
-            if (slow != 0) fired |= ApplyEventsFiltered(in t, ref rows, row, slot, id, tick, dir, substep, slow);
+            if (slow != 0) ApplyEventsFiltered(in t, ref rows, row, slot, id, tick, dir, substep, slow);
         }
         else if (t.KindCount != 0 && t.Sec.Timelines[id - 1].KindMask != 0 &&
             (t.Sec.EventBitsAt(t.Sec.Timelines + (id - 1), tick) & (1 << d)) != 0)
-            fired = ApplyEventsFiltered(in t, ref rows, row, slot, id, tick, dir, substep, ~0ul);
-        if (fired != 0 && tick == 0) SetZeroMask(ref rows, row, slot, ref *s, fired);
-    }
-
-    [MethodImpl(NoInlining)]
-    static void UndoZero<TRows>(in KindTables t, ref TRows rows, int row, int slot, ref Playback s, byte substep) where TRows : struct, IKindRows
-    {
-        var history = rows.HistoryOf(row, slot);
-        if (history.Mask != 0) ApplyEventsFiltered(in t, ref rows, row, slot, s.Timeline, 0, -1, substep, history.Mask);
-        history.Mask = 0;
-        SaveHistory(ref rows, row, slot, ref s, in history);
-    }
-
-    [MethodImpl(NoInlining)]
-    static void SetZeroMask<TRows>(ref TRows rows, int row, int slot, ref Playback s, ulong mask) where TRows : struct, IKindRows
-    {
-        var history = rows.HistoryOf(row, slot);
-        history.Mask = mask;
-        SaveHistory(ref rows, row, slot, ref s, in history);
-    }
-
-    static void SaveHistory<TRows>(ref TRows rows, int row, int slot, ref Playback s, in MotionHistory history) where TRows : struct, IKindRows
-    {
-        if (!history.Empty) s.Flags |= HasSideState;
-        rows.SetHistory(row, slot, history);
+            ApplyEventsFiltered(in t, ref rows, row, slot, id, tick, dir, substep, ~0ul);
     }
 
     [MethodImpl(NoInlining)]
@@ -429,7 +369,6 @@ public static unsafe class KindRules
                 if (pid == 0 || (p->Flags & ~(Reverse | HasSideState)) != 0 || p->Rate != 0) continue;
                 var dir = Direction(p->Flags, stepDir);
                 var tick = p->Tick;
-                if (tick == 0 && dir < 0) continue;
                 var cell = t.PulseCell(pid - 1, tick, dir > 0 ? 0 : 1);
                 if (cell < 0) continue;
                 var km = t.PulseMasks[cell] & hitFast;
@@ -450,7 +389,6 @@ public static unsafe class KindRules
         if (t.KindCount == 0 || t.Sec.Timelines[id - 1].KindMask == 0) return;
         var windows = t.Sec.Windows(t.Sec.Timelines + (id - 1));
         int tick = s.Tick;
-        ulong fired = 0;
         for (var k = t.PairStart[id - 1]; k < t.PairStart[id]; k++)
         {
             var w = (int)(t.Pairs[k] >> 16);
@@ -470,41 +408,35 @@ public static unsafe class KindRules
                 _ => tick == window.Start,
             })) continue;
             else if (feeder->Trigger == 1 && tick != window.Start) flags |= Synthetic;
-            if (Append(ref rows, row, feeder, i, id, w, flags, tick, dir, substep)) fired |= 1ul << feeder->Kind;
+            Append(ref rows, row, feeder, i, id, w, flags, tick, dir, substep);
         }
-        if (!closing && fired != 0 && tick == 0 && dir > 0) SetZeroMask(ref rows, row, i, ref s, fired);
     }
 
-    static ulong ApplyEventsFiltered<TRows>(in KindTables t, ref TRows rows, int row, int i, ushort id, int tick, int dir, byte substep, ulong kindMask) where TRows : struct, IKindRows
+    static void ApplyEventsFiltered<TRows>(in KindTables t, ref TRows rows, int row, int i, ushort id, int tick, int dir, byte substep, ulong kindMask) where TRows : struct, IKindRows
     {
         var tk = t.Sec.TimelineOf(id);
-        if (tk == null || id > t.TimelineCount) return 0;
-        var inverse = tick == 0 && dir < 0;
+        if (tk == null || id > t.TimelineCount) return;
         var events = t.Sec.Events(tk);
         var d = dir > 0 ? 0 : 1;
         var to = t.Sec.EventEnd(tk, tick, d);
-        ulong fired = 0;
         for (var n = t.Sec.EventStart(tk, tick, d); n < to; n++)
         {
             var ev = events[n];
             var feeder = t.Sec.Feeders + ev.Feeder;
-            if (ev.Op >= (byte)KindEventOp.PulseStart && (kindMask >> feeder->Kind & 1) != 0 &&
-                (!inverse || ev.Op != (byte)KindEventOp.PulseMarker || rows.HasMarker(id, ev.Window)) &&
-                Append(ref rows, row, feeder, i, id, ev.Window, inverse ? Pulse | Inverse : Pulse, tick, dir, substep)) fired |= 1ul << feeder->Kind;
+            if (ev.Op >= (byte)KindEventOp.PulseStart && (kindMask >> feeder->Kind & 1) != 0)
+                Append(ref rows, row, feeder, i, id, ev.Window, Pulse, tick, dir, substep);
         }
-        return fired;
     }
 
     [MethodImpl(Inline)]
-    static bool Append<TRows>(ref TRows rows, int row, LibraryFeeder* feeder, int slot, ushort timeline, int window, KindEntryFlags flags, int tick, int dir, byte substep) where TRows : struct, IKindRows
+    static void Append<TRows>(ref TRows rows, int row, LibraryFeeder* feeder, int slot, ushort timeline, int window, KindEntryFlags flags, int tick, int dir, byte substep) where TRows : struct, IKindRows
     {
         var entry = rows.Append(row, feeder, new KindProvenance((ushort)tick, (sbyte)dir, substep));
-        if (entry == null) return false;
+        if (entry == null) return;
         entry->Timeline = timeline;
         entry->Step = (ushort)window;
         entry->Slot = (byte)slot;
         entry->Flags |= flags;
-        return true;
     }
 }
 

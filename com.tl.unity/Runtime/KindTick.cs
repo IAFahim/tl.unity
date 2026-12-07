@@ -321,8 +321,6 @@ namespace Tl.Unity
                 Provenance = chunk.GetBufferAccessor(ref ProvenanceHandle),
                 StepDir = StepDir,
                 Generation = Generation,
-                Params = Params,
-                ParamHandle = paramChunk ? (ComponentTypeHandle<TimelineParamRow>*)UnsafeUtility.AddressOf(ref ParamRowHandle) : null,
             };
             ctx.Bind(in chunk);
             if (cache != null)
@@ -854,20 +852,12 @@ namespace Tl.Unity
         internal PlaybackSideRows Side(int row) => new PlaybackSideRows { Buffer = Sides.Length == 0 ? default : Sides[row] };
 
         public uint Generation;
-        public global::Tl.ParamRows Params;
-        public ComponentTypeHandle<TimelineParamRow>* ParamHandle;
-
-        int ParamRowOf(int row) => ParamHandle == null ? -1 : TimelineParamRow.Of(in Chunk, ref *ParamHandle, row);
-
         void global::Tl.IKindRows.SetHistory(int row, int slot, in global::Tl.MotionHistory history) => SetHistory(row, slot, history);
-
-        public bool HasMarker(ushort timeline, int window) => Index->MarkerOf(timeline, window) != null;
 
         public global::Tl.MotionHistory HistoryOf(int row, int slot)
         {
             var history = Side(row).Read(slot).History;
-            var binding = ParamRowOf(row);
-            if (history.Generation != Generation || history.ParamRow != binding || history.Binding != Params.Revision(binding)) return default;
+            if (history.Generation != Generation) return default;
             var id = history.Predecessor;
             if (id == 0) return history;
             EnsureReach();
@@ -877,8 +867,6 @@ namespace Tl.Unity
         {
             var cells = (global::Tl.Playback*)Playbacks[row].GetUnsafePtr();
             history.Generation = Generation;
-            history.ParamRow = ParamRowOf(row);
-            history.Binding = Params.Revision(history.ParamRow);
             Side(row).SetHistory(slot, ref cells[slot], history);
         }
         public void ClearSlot(int row, int slot) => Side(row).Clear(slot);
@@ -1018,24 +1006,7 @@ namespace Tl.Unity
             entry->Feeder = (byte)route;
             entry->Owner = (byte)(route >> 8);
             KindEntrySides.SetFiring(entry, Index->FiringOffset(feeder->Kind), provenance);
-            if (provenance.Tick == 0 && provenance.Direction < 0)
-                StampUndo(row, feeder->Kind, entry);
             return entry;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        void StampUndo(int row, int kind, global::Tl.KindEntry* entry)
-        {
-            var valueAt = Index->ValueOffset(kind);
-            if (SidesOf(row, kind).BindUndo(TimelineParamRow.Binding(Params, ParamRowOf(row))))
-            {
-                var stride = Index->EntryStride[kind];
-                var start = (byte*)Buffer(kind)->GetUnsafePtr(row);
-                for (var item = start; item < (byte*)entry; item += stride)
-                    if ((((global::Tl.KindEntry*)item)->Flags & global::Tl.KindEntryFlags.Inverse) != 0)
-                        *(uint*)(item + valueAt) = 0;
-            }
-            *(uint*)((byte*)entry + valueAt) = Generation;
         }
 
         public global::Tl.KindEntry* AppendEntry(int row, int kind)
@@ -1239,7 +1210,7 @@ namespace Tl.Unity
         public bool Active => IsActive;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool Push(in global::Tl.KindTables t, int kind, int row, int cell, int slot, global::Tl.KindProvenance provenance, bool checkEnabled)
+        public bool Push(in global::Tl.KindTables t, int kind, int row, int cell, int slot, global::Tl.KindProvenance provenance)
         {
             Cursor->EnsureReach();
             if ((Cursor->Reach & (1ul << kind)) == 0 || !Cursor->IsEnabled(row, kind)) return false;

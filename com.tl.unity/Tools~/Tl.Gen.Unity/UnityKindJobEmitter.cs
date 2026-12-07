@@ -1234,12 +1234,6 @@ namespace Tl.Gen.Unity
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * " + strideVar + ");");
             var firingAt = kind.Group.Length == 0 ? strideVar + " - 4" : "8";
             EmitBatchFilter(writer, "__sampled", firingAt);
-            W(writer, "if ((__en->Flags & global::Tl.KindEntryFlags.Inverse) != 0)");
-            W(writer, "{");
-            W(writer, "if (!Index.CanUndo(__en, " + (kind.Group.Length == 0 ? 8 : 12) + ")) continue;");
-            W(writer, "var __paramRow = Params.Header != null && Index.ChainedKinds != 0 ? global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row) : -1;");
-            W(writer, "if (!__side.MatchesUndo(global::Tl.Unity.TimelineParamRow.Binding(Params, __paramRow))) continue;");
-            W(writer, "}");
             W(writer, value + " __v = default;");
             W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)");
             W(writer, "__v = *(" + value + "*)((byte*)__en + " + (kind.Group.Length == 0 ? 8 : 12) + ");");

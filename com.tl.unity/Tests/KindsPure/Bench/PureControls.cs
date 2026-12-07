@@ -329,7 +329,7 @@ namespace KindPure
         public static byte[] TickZeroLibrary() => BakeLibrary(false, true);
 
         public const int CertifiedSteps = 240;
-        public const ulong CertifiedDigest = 0x4B7D9B2AE9F5EB2DUL;
+        public const ulong CertifiedDigest = 0x014CC1CEA0544D7BUL;
 
         public static bool CertifiedForward(int step) => step < 109 || step >= 207;
 
