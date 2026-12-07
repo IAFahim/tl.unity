@@ -10,7 +10,7 @@ Tl runs the timeline backward for you. Whether *your game state* comes back depe
 
 ## 1. Pulses follow crossed ticks
 
-A clip or marker feeder runs when playback crosses its authored tick. The feeder can use the frame direction to emit a compensating pulse when going backward. A backward exit from tick zero leaves the earlier effects in place. A game pulse sent through `KindPulses` applies once.
+A clip or marker feeder runs when playback crosses its authored tick. The feeder can use the frame direction to emit a compensating pulse when going backward. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. A game pulse sent through `KindPulses` applies once.
 
 The Inventory demo uses signed pulses. It plays 450 steps, rewinds 450 steps and returns the bag to empty.
 

@@ -175,10 +175,24 @@ public static unsafe class KindRules
         return TickEntity(in t, slots, count, ref rows, row, stepDir, ref none);
     }
 
+    struct FastHit
+    {
+        internal ulong Kinds;
+        internal ushort Timeline, Tick;
+        internal byte Slot, Substep;
+        internal sbyte Direction;
+    }
+
+    struct FastHits
+    {
+        internal FastHit* First, Next;
+    }
+
     public static bool TickEntity<TRows, TPulse>(in KindTables t, Playback* slots, int count, ref TRows rows, int row, int stepDir, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
     {
         var fastMask = pulse.Active && (t.EntryPulse == null || (t.EntryPulse[row >> 6] >> row & 1) == 0) ? t.FastPulseMask : 0ul;
-        ulong hitFast = 0;
+        var records = stackalloc FastHit[fastMask == 0 ? 0 : count];
+        var hits = new FastHits { First = records, Next = records };
         var live = false;
         for (var i = 0; i < count; i++)
         {
@@ -197,17 +211,17 @@ public static unsafe class KindRules
                     tick = tick < 0 ? (int)tl->Duration - 1 : 0;
                 }
                 s->Tick = (ushort)tick;
-                QueueCrossing(in t, ref rows, row, i, s, dir, 0, fastMask, ref hitFast, ref pulse);
+                QueueCrossing(in t, ref rows, row, i, s, dir, 0, fastMask, ref hits, ref pulse);
                 live = true;
                 continue;
             }
             else if (s->Rate != 0)
             {
-                if (fastMask != 0) Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
+                if (fastMask != 0) Promote(in t, ref rows, row, ref fastMask, in hits, ref pulse);
                 return TickRatedFrom(in t, slots, count, ref rows, row, i, stepDir, live);
             }
         slow:
-            live |= TickSlotCore(in t, slots, i, ref rows, row, s, stepDir, ref fastMask, ref hitFast, ref pulse);
+            live |= TickSlotCore(in t, i, ref rows, row, s, stepDir, ref fastMask, ref hits, ref pulse);
         }
         return live;
     }
@@ -265,10 +279,11 @@ public static unsafe class KindRules
     {
         ulong zero = 0;
         NoPulseSink none = default;
-        return TickSlotCore(in t, null, i, ref rows, row, s, stepDir, ref zero, ref zero, ref none, substep);
+        FastHits hits = default;
+        return TickSlotCore(in t, i, ref rows, row, s, stepDir, ref zero, ref hits, ref none, substep);
     }
 
-    static bool TickSlotCore<TRows, TPulse>(in KindTables t, Playback* slots, int i, ref TRows rows, int row, Playback* s, int stepDir, ref ulong fastMask, ref ulong hitFast, ref TPulse pulse, byte substep = 0) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
+    static bool TickSlotCore<TRows, TPulse>(in KindTables t, int i, ref TRows rows, int row, Playback* s, int stepDir, ref ulong fastMask, ref FastHits hits, ref TPulse pulse, byte substep = 0) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
     {
         if ((s->Flags & Stopping) != 0)
         {
@@ -286,7 +301,7 @@ public static unsafe class KindRules
         var dir = Direction(s->Flags, stepDir);
         if ((s->Flags & StartPending) != 0)
         {
-            if (fastMask != 0) Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
+            if (fastMask != 0) Promote(in t, ref rows, row, ref fastMask, in hits, ref pulse);
             Begin(in t, ref rows, row, i, s, dir, substep);
             return true;
         }
@@ -304,10 +319,10 @@ public static unsafe class KindRules
         {
             case Stepped:
             case Wrapped:
-                QueueCrossing(in t, ref rows, row, i, s, dir, substep, fastMask, ref hitFast, ref pulse);
+                QueueCrossing(in t, ref rows, row, i, s, dir, substep, fastMask, ref hits, ref pulse);
                 return true;
             case Handed:
-                if (fastMask != 0) Promote(in t, slots, i, ref rows, row, stepDir, ref fastMask, ref hitFast, ref pulse);
+                if (fastMask != 0) Promote(in t, ref rows, row, ref fastMask, in hits, ref pulse);
                 Begin(in t, ref rows, row, i, s, dir, substep);
                 return true;
             case Returned:
@@ -334,7 +349,7 @@ public static unsafe class KindRules
     }
 
     [MethodImpl(Inline)]
-    static void QueueCrossing<TRows, TPulse>(in KindTables t, ref TRows rows, int row, int slot, Playback* s, int dir, byte substep, ulong fastMask, ref ulong hitFast, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
+    static void QueueCrossing<TRows, TPulse>(in KindTables t, ref TRows rows, int row, int slot, Playback* s, int dir, byte substep, ulong fastMask, ref FastHits hits, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
     {
         var id = s->Timeline;
         var tick = s->Tick;
@@ -345,8 +360,11 @@ public static unsafe class KindRules
             if (cell < 0) return;
             var mask = t.PulseMasks[cell];
             var fast = pulse.Active ? mask & fastMask : 0ul;
+            ulong pushed = 0;
             for (; fast != 0; fast &= fast - 1)
-                if (pulse.Push(in t, Tz(fast), row, cell, slot, new KindProvenance(tick, (sbyte)dir, substep))) hitFast |= fast & (0ul - fast);
+                if (pulse.Push(in t, Tz(fast), row, cell, slot, new KindProvenance(tick, (sbyte)dir, substep))) pushed |= fast & (0ul - fast);
+            if (pushed != 0)
+                *hits.Next++ = new FastHit { Kinds = pushed, Timeline = id, Tick = tick, Slot = (byte)slot, Direction = (sbyte)dir, Substep = substep };
             var slow = mask & ~fastMask;
             if (slow != 0) ApplyEventsFiltered(in t, ref rows, row, slot, id, tick, dir, substep, slow);
         }
@@ -356,25 +374,14 @@ public static unsafe class KindRules
     }
 
     [MethodImpl(NoInlining)]
-    static void Promote<TRows, TPulse>(in KindTables t, Playback* slots, int upto, ref TRows rows, int row, int stepDir, ref ulong fastMask, ref ulong hitFast, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
+    static void Promote<TRows, TPulse>(in KindTables t, ref TRows rows, int row, ref ulong fastMask, in FastHits hits, ref TPulse pulse) where TRows : struct, IKindRows where TPulse : struct, IKindPulseSink
     {
         fastMask = 0;
-        if (!pulse.Active || hitFast == 0) return;
-        for (var m = hitFast; m != 0; m &= m - 1) pulse.Rewind(in t, Tz(m), row);
-        if (slots != null)
-            for (var j = 0; j < upto; j++)
-            {
-                var p = slots + j;
-                var pid = p->Timeline;
-                if (pid == 0 || (p->Flags & ~(Reverse | HasSideState)) != 0 || p->Rate != 0) continue;
-                var dir = Direction(p->Flags, stepDir);
-                var tick = p->Tick;
-                var cell = t.PulseCell(pid - 1, tick, dir > 0 ? 0 : 1);
-                if (cell < 0) continue;
-                var km = t.PulseMasks[cell] & hitFast;
-                if (km != 0) ApplyEventsFiltered(in t, ref rows, row, j, pid, tick, dir, 0, km);
-            }
-        hitFast = 0;
+        ulong kinds = 0;
+        for (var hit = hits.First; hit != hits.Next; hit++) kinds |= hit->Kinds;
+        for (; kinds != 0; kinds &= kinds - 1) pulse.Rewind(in t, Tz(kinds), row);
+        for (var hit = hits.First; hit != hits.Next; hit++)
+            ApplyEventsFiltered(in t, ref rows, row, hit->Slot, hit->Timeline, hit->Tick, hit->Direction, hit->Substep, hit->Kinds);
     }
 
     static void Begin<TRows>(in KindTables t, ref TRows rows, int row, int i, Playback* s, int dir, byte substep) where TRows : struct, IKindRows

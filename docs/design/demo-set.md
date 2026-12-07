@@ -61,7 +61,7 @@ Short names used below:
 | Start at a tick (seek) | B, H | seek is Stop + Start(at) today; a real `Seek` op is missing |
 | When it ends: Stop, Loop, Hold, Play next | B (one timeline of each), C (Loop) | |
 | Channels: replace on the same channel, stack without one | B, E (buff refresh) | |
-| Exact rewind (whole world backward) | B, D, E, F | |
+| World rewind | B, D, E, F | Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. |
 | Rewind one timeline while others play forward | none | **gap**: `PlaybackFlags.Reverse` exists but no request sets it |
 | Speed | B (whole world, `Time.timeScale`) | **gap**: no speed per playback |
 | Presentation events `Events<T>` -> `TimelineEvent<T>` | G | |
@@ -188,7 +188,7 @@ Direction   [Forward] [Rewind]
 ```
 
 Starting Jump replaces Patrol (same channel Body) and Jump hands back to Patrol when it ends (Play next). Wave (Overlay) and Spin (no
-channel) play on top of either. Rewind plays every timeline backward, exactly, until Forward is pressed. Keys: 1-4 start, P pause all.
+channel) play on top of either. Rewind plays the live timelines backward until Forward is pressed. Keys: 1-4 start, P pause all.
 
 **Designer authors** (with C's Motion tracks, section C):
 - `Patrol.playable`: Move track A->B->A, 4 s, Channel Body, When it ends Loop.
@@ -782,8 +782,7 @@ public ref partial struct InventorySystem
 
 `TlJson.BakeDirectory` and `world.IdOf` are EA names (today: `tlb library` writes `game.tlib` and id constants).
 
-**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) why rewind is exact
-(every pulse is signed by `Direction`).
+**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) how signed pulses on crossed ticks restore the bag.
 
 **First 10 minutes:** clone tl, `dotnet run --project tools/Tl.Cli -- run demos/inventory`. Edit `loot_run.json`, give 3 Keys at tick 500,
 run again. Add a `Take` of 2 Stone and watch the hash change.

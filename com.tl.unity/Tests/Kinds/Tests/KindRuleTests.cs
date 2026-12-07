@@ -474,7 +474,8 @@ namespace KindGame
             requests.Add(TimelineRequest.Start(0, KindWorld.Jump, instanceKey: 7));
             Steps(2);
             Assert.IsTrue(Plays(0, KindWorld.RunLegacy));
-            Assert.IsTrue(Plays(0, KindWorld.Jump));
+            Assert.AreEqual(1, System.Array.Find(_game.Slots(0), slot => slot.Timeline == KindWorld.Jump).Tick);
+            Assert.AreEqual(-1, _game.Stamina(0));
             var before = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
             Assert.AreEqual(2, before.Length);
             CollectionAssert.AreEquivalent(new[] { 42u, 7u }, new[] { before[0].InstanceKey, before[1].InstanceKey });
@@ -490,7 +491,7 @@ namespace KindGame
             Assert.IsFalse(Plays(0, KindWorld.RunLegacy));
             Assert.IsTrue(Plays(0, KindWorld.Jump));
             Assert.AreEqual(0, System.Array.Find(_game.Slots(0), slot => slot.Timeline == KindWorld.Jump).Tick);
-            Assert.AreEqual(-1, _game.Stamina(0));
+            Assert.AreEqual(0, _game.Stamina(0));
         }
 
         [Test]

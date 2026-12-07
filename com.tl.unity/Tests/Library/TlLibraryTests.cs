@@ -471,6 +471,7 @@ namespace Tl.Unity.Library.Tests
             game.Entities.AddComponentData(row, new TimelineParamRow { Value = 0 });
             game.Entities.SetEnabled(row, true);
             game.Step();
+            Assert.AreEqual(0, game.Entities.GetBuffer<TimelineRequest>(row, true).Length);
             Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
             Assert.AreEqual(975, game.Health(0));
 

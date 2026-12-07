@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Tl.Gen.Tlb;
+using Tl;
 
 namespace KindPure
 {
@@ -16,6 +17,13 @@ namespace KindPure
         Stop,
         Republish,
         Mixed,
+    }
+
+    public enum PromotionMotion
+    {
+        Returned,
+        Parked,
+        Handed,
     }
 
     public interface IPureRequests
@@ -349,6 +357,90 @@ namespace KindPure
 
         public static byte[] LoopingLibrary() => BakeLibrary(false, true, true);
 
+        public static byte[] PromotionLibrary() => Bake(new List<TypedTimeline>
+        {
+            Timeline("a", 3, false, false, "b", Stats(0, 2, 3, 11)),
+            Timeline("b", 3, false, false, null, Stats(0, 0, 1, 17)),
+            Timeline("c", 5, true, false, null, Stats(0, 3, 4, 3)),
+            ClockTimeline("d"),
+        });
+
+        public static byte[] ClockLibrary() => Bake(new List<TypedTimeline> { ClockTimeline("clock") });
+
+        static TypedTimeline ClockTimeline(string name) => Timeline(name, 3, true, false, null, Arcs(0, (0, 3, 1)));
+
+        public static void PromotionCase(Action<int, RequestOp, ushort, ushort> request, PromotionMotion motion, Action<bool> step)
+        {
+            const ushort predecessor = 1, successor = 2, crossing = 3, rated = 4;
+            if (motion == PromotionMotion.Handed) request(0, RequestOp.Start, crossing, 2);
+            if (motion == PromotionMotion.Parked) request(0, RequestOp.Start, successor, 0);
+            else request(0, RequestOp.Start, predecessor, 2);
+            if (motion != PromotionMotion.Handed)
+                request(0, RequestOp.Start, crossing, motion == PromotionMotion.Returned ? (ushort)3 : (ushort)2);
+            request(0, RequestOp.Start, rated, 0);
+            step(true);
+            if (motion == PromotionMotion.Returned) step(true);
+            if (motion == PromotionMotion.Parked) request(0, RequestOp.Reverse, successor, 1);
+            request(0, RequestOp.Speed, rated, 8);
+            step(motion != PromotionMotion.Returned);
+        }
+
+        struct FilteredSink : IKindPulseSink
+        {
+            public bool Active => true;
+            public int Attempts, Rewinds;
+
+            public bool Push(in KindTables tables, int kind, int row, int cell, int slot, KindProvenance provenance)
+            {
+                Attempts++;
+                return slot == PlaybackTable.MaxSlots - 2;
+            }
+
+            public void Rewind(in KindTables tables, int kind, int row) => Rewinds++;
+        }
+
+        struct PromotionRows : IKindRows
+        {
+            public KindEntry* Entries;
+            public KindProvenance* Provenance;
+            public int Count;
+
+            public KindEntry* Append(int row, LibraryFeeder* feeder, KindProvenance provenance)
+            {
+                Provenance[Count] = provenance;
+                Entries[Count] = default;
+                return Entries + Count++;
+            }
+
+            public void Purge(int row, byte slot) { }
+            public MotionHistory HistoryOf(int row, int slot) => default;
+            public void SetHistory(int row, int slot, in MotionHistory history) { }
+            public KindCrossing* ReserveCrossings(int row, ushort length) => throw new InvalidOperationException();
+            public void Sampled(int row, ushort samples) { }
+            public void ClearSlot(int row, int slot) { }
+        }
+
+        public static int[] FilteredPromotion()
+        {
+            using var world = new TimelineWorld(PromotionLibrary());
+            using var players = new PlaybackTable(1);
+            using var store = new KindStore(world, players);
+            var tables = (KindTables)(typeof(KindStore).GetField("_t", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                ?.GetValue(store) ?? throw new InvalidOperationException());
+            tables.FastPulseMask = 1ul << store.IndexOf("KindPure.StatChange");
+            var slots = stackalloc Playback[PlaybackTable.MaxSlots];
+            new Span<Playback>(slots, PlaybackTable.MaxSlots).Clear();
+            slots[0] = slots[PlaybackTable.MaxSlots - 2] = new Playback { Timeline = 3, Tick = 2 };
+            slots[PlaybackTable.MaxSlots - 1] = new Playback { Timeline = 4, Rate = 8 };
+            var entries = stackalloc KindEntry[2] { default, default };
+            var provenance = stackalloc KindProvenance[2] { default, default };
+            var rows = new PromotionRows { Entries = entries, Provenance = provenance };
+            var sink = new FilteredSink();
+            KindRules.TickEntity(in tables, slots, PlaybackTable.MaxSlots, ref rows, 0, 1, ref sink);
+            return new[] { sink.Attempts, sink.Rewinds, rows.Count, entries[0].Slot, entries[0].Timeline,
+                provenance[0].Tick, provenance[0].Direction, provenance[0].Substep };
+        }
+
         static byte[] BakeLibrary(bool second, bool zeroStat, bool allLooping = false)
         {
             var lift = second ? 1 : 0;
@@ -360,6 +452,18 @@ namespace KindPure
                 Timeline("loop", 24, true, false, null, Arcs(lift, (0, 10, 1), (6, 16, 2)), Walks(lift, (4, 20, 2)), Walks(lift, (0, 24, 0)), Hits(lift, 0, 3, 2), Stats(lift, zeroStat ? 0u : 12u, 20, 3)),
                 Timeline("walk", 30, true, false, null, Walks(lift, (0, 10, 1), (6, 16, 2)), Walks(lift, (4, 20, 0)), Arcs(lift, (2, 28, 3)), Hits(lift, 15, 25, 1), Stats(lift, 1, 29, 1)),
             };
+            if (allLooping)
+                foreach (var timeline in timelines)
+                {
+                    timeline.Loops = true;
+                    timeline.Hold = false;
+                    timeline.Next = null;
+                }
+            return Bake(timelines);
+        }
+
+        static byte[] Bake(List<TypedTimeline> timelines)
+        {
             var names = new List<string>();
             foreach (var timeline in timelines) names.Add(timeline.Name);
             var manifest = LibraryBake.Manifest(names, new List<string>(), 60);
@@ -367,12 +471,6 @@ namespace KindPure
             var parts = new List<global::Tl.LibraryPart>();
             foreach (var timeline in timelines)
             {
-                if (allLooping)
-                {
-                    timeline.Loops = true;
-                    timeline.Hold = false;
-                    timeline.Next = null;
-                }
                 var tlb = LibraryBake.BakeTyped(timeline, manifest);
                 parts.Add(new global::Tl.LibraryPart { Name = timeline.Name, Tlb = tlb, Kinds = LibraryBake.KindPayload(timeline.Name, tlb, kinds), Next = (ushort)global::Tl.LibraryAssembler.NextOf(tlb) });
             }

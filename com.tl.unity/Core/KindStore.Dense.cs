@@ -197,8 +197,6 @@ public sealed unsafe partial class KindStore
             var table = _tables[kind];
             if (table != null && table->IsActive(RowOf(entity, kind))) return;
         }
-        if (_directWraps)
-            new Span<ushort>(dues + n, _players.RawView.SlotsPerEntity - n).Fill(clock);
         _players.SetDense(entity, true);
     }
 
@@ -259,7 +257,7 @@ public sealed unsafe partial class KindStore
                         var at = (m << 6) + Tz(hits);
                         var row = (int)((ulong)(uint)at * magic >> 32);
                         var slot = at - row * stride;
-                        if (!direct && ((fast >> row & 1) == 0 || slot >= view.Counts[entity + row])) continue;
+                        if (slot >= view.Counts[entity + row] || !direct && (fast >> row & 1) == 0) continue;
                         var record = leave[(ushort)(origins[at] + from)];
                         if (direct)
                         {

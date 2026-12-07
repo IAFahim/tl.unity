@@ -22,7 +22,7 @@
 
 **Tick**: one step of Tl's clock. The default is 60 ticks per second (Project Settings > Tl). Clips are rounded to whole ticks when they bake.
 
-**Pulse**: a one-time effect at an instant: when a clip starts, when it ends, at a marker, or sent by game code. A pulse is applied exactly once. Because it knows which way time is running, rewinding takes it back.
+**Pulse**: a one-time effect at an instant: when a clip starts, when it ends, at a marker, or sent by game code. A feeder can use the crossing direction to produce a compensating pulse on rewind. Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit.
 
 **Marker**: a point on a timeline (not a stretch of time) that fires a pulse, for example "pick up the coin at tick 420".
 

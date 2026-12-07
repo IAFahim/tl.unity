@@ -79,6 +79,41 @@ namespace KindPure
             return "";
         }
 
+        [TestCase(PromotionMotion.Returned, 28)]
+        [TestCase(PromotionMotion.Parked, 20)]
+        [TestCase(PromotionMotion.Handed, 31)]
+        public void PromotionCreditsOnlyCrossingsAndTheForwardBegin(PromotionMotion motion, int expected)
+        {
+            using var world = new PureWorld(1, PureControls.PromotionLibrary(), false);
+            world.Step(true);
+            world.Step(true);
+            PureControls.PromotionCase(world.Request, motion, world.Step);
+            Assert.AreEqual(expected, world.Entities.GetComponentData<Movement_StaminaData>(world.Rows[0]).Value.Value);
+        }
+
+        [Test]
+        public void PromotionKeepsTheLastAcceptedHitAndDropsTheRejectedHit()
+        {
+            CollectionAssert.AreEqual(new[] { 2, 1, 1, 254, 3, 3, 1, 0 }, PureControls.FilteredPromotion());
+        }
+
+        [Test]
+        public unsafe void DenseClockRolloverKeepsOneLiveSlot()
+        {
+            using var world = new PureWorld(1, PureControls.ClockLibrary(), true);
+            world.Step(true);
+            world.Step(true);
+            world.Request(0, global::Tl.RequestOp.Start, 1, 0);
+            world.Step(true);
+            world.Step(true);
+            Assert.AreEqual(1, world.DenseRows());
+            for (var i = 0; i < 65536; i++) world.Step(true);
+            var slot = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Rows[0], &slot, 1));
+            Assert.AreEqual(2, slot.Tick);
+            Assert.AreEqual(1, world.DenseRows());
+        }
+
         [Test]
         public void AllLoopingRowsMatchAcrossSeekAndRewind([Values] PureRows rows)
         {

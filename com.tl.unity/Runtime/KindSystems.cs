@@ -101,6 +101,7 @@ namespace Tl.Unity
         TimelineKindTick _tick;
         uint _bound;
         bool _isBound;
+        int _requestOrderVersion;
         uint _glideGeneration;
         ulong _glideIndex;
         DenseSpace* _space;
@@ -288,6 +289,8 @@ namespace Tl.Unity
             _provenance.Update(ref state);
             _storage.Update(ref state);
             var orderVer = state.EntityManager.GetComponentOrderVersion<Playback>();
+            var sweep = (now & 63) == 0 || orderVer != _requestOrderVersion;
+            _requestOrderVersion = orderVer;
             dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
                 Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation }.Schedule(dependency);
             var tick = new KindTickJob
@@ -305,7 +308,7 @@ namespace Tl.Unity
                 ClockHandle = _clockHandle,
                 DueHandle = _dueHandle,
                 Now = now,
-                Sweep = (now & 63) == 0,
+                Sweep = sweep,
                 Handles = handles,
                 EnableHandles = _enableHandles,
                 PulseKinds = _pulseKinds,

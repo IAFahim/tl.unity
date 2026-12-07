@@ -344,7 +344,7 @@ namespace Tl.Unity
                     var queue = requests[row];
                     if (queue.Length == 0)
                     {
-                        if (Sweep && queue.Capacity != 0) queue.TrimExcess();
+                        if ((Now & 63) == 0 && queue.Capacity != 0) queue.TrimExcess();
                         continue;
                     }
                     if (row < 64) requested0 |= 1ul << row;

@@ -55,11 +55,19 @@ var generated = result.Results.Single().GeneratedSources
 var ok = true;
 foreach (var file in Directory.EnumerateFiles(Path.Combine(repository, "com.tl.unity"), "TlUnity.*.g.cs", SearchOption.AllDirectories))
 {
-    if (Path.GetDirectoryName(file) == destination && generated.ContainsKey(Path.GetFileName(file))) continue;
-    Console.Error.WriteLine($"Unexpected fixture {Path.GetRelativePath(repository, file)}");
-    ok = false;
+    if (Path.GetDirectoryName(file) != destination)
+    {
+        Console.Error.WriteLine($"Unexpected fixture {Path.GetRelativePath(repository, file)}");
+        return 1;
+    }
+    if (generated.ContainsKey(Path.GetFileName(file))) continue;
+    if (!check) File.Delete(file);
+    else
+    {
+        Console.Error.WriteLine($"{Path.GetRelativePath(repository, file)} is stale. Run bash eng/sync-unity-fixtures.sh.");
+        ok = false;
+    }
 }
-if (!ok) return 1;
 
 foreach (var (file, source) in generated.OrderBy(entry => entry.Key, StringComparer.Ordinal))
 {
