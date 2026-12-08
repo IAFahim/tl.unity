@@ -61,7 +61,7 @@ Short names used below:
 | Start at a tick (seek) | B, H | seek is Stop + Start(at) today; a real `Seek` op is missing |
 | When it ends: Stop, Loop, Hold, Play next | B (one timeline of each), C (Loop) | |
 | Channels: replace on the same channel, stack without one | B, E (buff refresh) | |
-| World rewind | B, D, E, F | Tick-zero pulses stay applied on backward exit. [tl#707](https://github.com/IAFahim/tl/issues/707) tracks undo for that exit. |
+| World rewind | B, D, E, F | A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state. |
 | Rewind one timeline while others play forward | none | **gap**: `PlaybackFlags.Reverse` exists but no request sets it |
 | Speed | B (whole world, `Time.timeScale`) | **gap**: no speed per playback |
 | Presentation events `Events<T>` -> `TimelineEvent<T>` | G | |
@@ -571,7 +571,7 @@ namespace Tl.Pack.Motion
 }
 ```
 
-Values are a pure function of the tick, so rewind and seek are exact and the CLI gives the same numbers. `Has` bits keep the object's own
+Within these authored spans, rewind and seek compute the same value for a given tick, and the CLI gives the same numbers. The tick-zero pulse limit still applies to gameplay effects. `Has` bits keep the object's own
 transform until a track first writes it (no "scale 0 before the first clip").
 
 Unity adapter for the pack (in `com.tl.unity`, the only Unity-specific code; one `partial` per pack type makes it a component):
@@ -782,7 +782,7 @@ public ref partial struct InventorySystem
 
 `TlJson.BakeDirectory` and `world.IdOf` are EA names (today: `tlb library` writes `game.tlib` and id constants).
 
-**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) how signed pulses on crossed ticks restore the bag.
+**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) how signed pulses on crossed ticks empty the bag in this scripted sequence, and why a backward exit leaves a delivered tick-zero pulse applied.
 
 **First 10 minutes:** clone tl, `dotnet run --project tools/Tl.Cli -- run demos/inventory`. Edit `loot_run.json`, give 3 Keys at tick 500,
 run again. Add a `Take` of 2 Stone and watch the hash change.

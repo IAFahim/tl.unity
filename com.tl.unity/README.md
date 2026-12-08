@@ -1,6 +1,6 @@
 # Tl for Unity (`com.tl.unity`)
 
-Timelines that run your game code: a designer places clips on a Unity Timeline, you write a few small structs and functions, and Tl plays them every tick (Burst, deterministic, rewindable, any speed).
+Timelines that run your game code: a designer places clips on a Unity Timeline, you write a few small structs and functions, and Tl plays them every tick (Burst, deterministic, with direction and speed controls). A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 
 **The full course, from first timeline to mastery, is the main README:** https://github.com/IAFahim/tl.unity#readme
 

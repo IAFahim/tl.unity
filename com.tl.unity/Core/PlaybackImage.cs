@@ -40,6 +40,18 @@ public sealed unsafe class PlaybackImage : IDisposable
         return value;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ushort RowLength(ushort value)
+    {
+        if (Saving && _at + 2 > _capacity) return Of(value);
+        var data = _data + _at;
+        _at += 2;
+        var bytes = (byte*)&value;
+        if (Saving) { data[0] = bytes[0]; data[1] = bytes[1]; }
+        else { bytes[0] = data[0]; bytes[1] = data[1]; }
+        return value;
+    }
+
     internal void Same(long value, bool valid = true)
     {
         if (Of(value) != value || !valid) Mismatch();

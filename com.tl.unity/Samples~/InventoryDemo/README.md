@@ -25,8 +25,7 @@ Needs the Inventory pack next to `com.tl.unity`: Package Manager > **+** > **Add
 
 The **Tl Panel** under the readout (Game view) controls the Backpack: **Pause**, **Resume**, **Reverse**, **-1 s / +1 s**, and **Speed** 0.25x to 4x
 (try **4x**: the bag fills four times as fast and ends the same). Click **World: forward**: it turns into **World: rewinding** and the bag
-empties item by item, all the way back to an empty bag; click it again and the bag refills. This is exact because every give, take and craft is
-a pulse that knows which way time runs.
+changes item by item. Click it again to play forward. A pulse delivered at tick zero stays applied when playback exits tick zero backward. Coupled snapshot restore is the way to recover earlier gameplay state.
 
 ## What the designer builds
 
@@ -37,9 +36,8 @@ a pulse that knows which way time runs.
 
 ## How it works
 
-Every pulse is signed by the play direction (`frame.Direction`, `marker.Direction`), so a step backwards undoes exactly what the step
-forwards did. A clip's start pulse (Give, Craft's consume) lands on its first tick, Craft's produce on its last tick (299), a marker on
-its own tick.
+The pulse value uses the play direction (`frame.Direction`, `marker.Direction`). Give and Craft’s consume pulses are authored at clip start,
+Craft’s produce pulse at the last tick (299), and markers at their own ticks.
 
 ## Checked headless
 
