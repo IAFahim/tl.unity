@@ -159,6 +159,37 @@ namespace Tl.Unity.Tests
             for (var tick = 0; tick < expected.Count; tick++) CollectionAssert.AreEqual(expected[tick], actual[tick]);
         }
 
+        [Test]
+        public void AFormatFiveRestoreOfACloneBindsTheCopiedReturnPointToTheCloneRow()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 4;
+            timelines[1].Next = Loop;
+            var library = _entities.GetComponentData<TimelineLibrary>(_library);
+            library.Generation = 7;
+            _entities.SetComponentData(_library, library);
+            _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
+            RunTicks(4);
+            var clone = _entities.Instantiate(_row);
+            _entities.DestroyEntity(_row);
+            _row = clone;
+            Assert.AreEqual(Stomp, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].History.Predecessor);
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            WriteFormatFiveSideState();
+
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            StepOnce();
+            Assert.AreEqual(Loop, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.AreEqual(39, _entities.GetBuffer<Playback>(_row)[0].Tick);
+
+            Assert.IsTrue(_snapshotter.Restore(_entities, in _snapshot));
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            StepOnce();
+            Assert.AreEqual(Stomp, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.AreEqual(3, _entities.GetBuffer<Playback>(_row)[0].Tick);
+            Assert.AreEqual(512u, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].InstanceKey);
+        }
+
         void WriteFormatFiveSideState()
         {
             const int headerBytes = 48, sideImageBytes = 59;

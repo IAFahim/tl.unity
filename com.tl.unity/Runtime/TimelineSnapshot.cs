@@ -402,7 +402,6 @@ namespace Tl.Unity
                 currentDense.Clock = header.DenseClock;
                 currentDense.Direction = header.DenseDirection;
                 currentDense.Sequence = header.DenseSequence;
-                currentDense.Ticking = false;
                 _dense.SetSingleton(currentDense);
             }
 

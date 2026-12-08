@@ -1,4 +1,5 @@
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace Tl.Unity
@@ -129,29 +130,32 @@ namespace Tl.Unity
             using var rows = query.ToEntityArray(Allocator.Temp);
             SettleForTransfer(source, rows);
             destination.MoveEntitiesFrom(out moved, source, query);
+            DenseTransfer.ForgetReturnPoints(destination, moved);
         }
 
         public static void CopyEntitiesFrom(EntityManager destination, EntityManager source, NativeArray<Entity> rows, NativeArray<Entity> copies = default)
         {
-            SettleForTransfer(source, rows);
-            destination.CopyEntitiesFrom(source, rows, copies);
+            source.CompleteAllTrackedJobs();
+            destination.CompleteAllTrackedJobs();
+            var made = copies.IsCreated ? copies : new NativeArray<Entity>(rows.Length, Allocator.Temp);
+            try
+            {
+                destination.CopyEntitiesFrom(source, rows, made);
+                var context = DenseTransfer.Context.Of(source);
+                DenseTransfer.Settle(destination, made, in context);
+                DenseTransfer.ForgetReturnPoints(destination, made);
+            }
+            finally
+            {
+                if (!copies.IsCreated) made.Dispose();
+            }
         }
 
         public static void SettleForTransfer(EntityManager source, NativeArray<Entity> rows)
         {
             source.CompleteAllTrackedJobs();
-            var dense = Dense(source);
-            for (var i = 0; i < rows.Length; i++)
-            {
-                var row = rows[i];
-                if (!source.HasBuffer<Playback>(row)) continue;
-                var playback = source.GetBuffer<Playback>(row, true);
-                if (!DenseSlots.IsDense((global::Tl.Playback*)playback.GetUnsafeReadOnlyPtr(), playback.Length)) continue;
-                if (dense.Space == null) throw new global::System.InvalidOperationException("Tl: settling dense playback for transfer requires its source world's dense mapping.");
-                playback = source.GetBuffer<Playback>(row);
-                DenseSlots.Settle(dense.Space, (global::Tl.Playback*)playback.GetUnsafePtr(), playback.Length, dense.Clock);
-                if (source.HasComponent<TimelineHorizon>(row)) source.SetComponentData(row, new TimelineHorizon());
-            }
+            var context = DenseTransfer.Context.Of(source);
+            DenseTransfer.Settle(source, rows, in context);
         }
 
         public static int Read(EntityManager manager, Entity entity, global::Tl.Playback* into, int capacity)
@@ -175,6 +179,143 @@ namespace Tl.Unity
                 Decode(into + i, clock);
             }
             return count;
+        }
+    }
+
+    internal static unsafe class DenseTransfer
+    {
+        internal struct Context
+        {
+            public TimelineDense Dense;
+            public KindIndex Index;
+            public uint Generation;
+            public bool Owed;
+
+            public static Context Of(EntityManager source)
+            {
+                var context = new Context { Dense = TimelineTicks.Dense(source) };
+                using var query = source.CreateEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
+                if (query.IsEmptyIgnoreFilter) return context;
+                var library = query.GetSingleton<TimelineLibrary>();
+                context.Index = library.Kinds;
+                context.Generation = library.Generation;
+                context.Owed = context.Dense.Space != null && context.Index.Dense != null && context.Index.Dense->Ready &&
+                    context.Index.Dense->WalkSequence != context.Dense.Sequence;
+                return context;
+            }
+        }
+
+        public static void Settle(EntityManager manager, NativeArray<Entity> rows, in Context context)
+        {
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                if (!manager.HasBuffer<Playback>(row)) continue;
+                var playback = manager.GetBuffer<Playback>(row, true);
+                if (!DenseSlots.IsDense((global::Tl.Playback*)playback.GetUnsafeReadOnlyPtr(), playback.Length)) continue;
+                if (context.Dense.Space == null) throw new global::System.InvalidOperationException("Tl: settling dense playback for transfer requires its source world's dense mapping.");
+                if (context.Owed && !manager.HasBuffer<KindEntryProvenance>(row)) manager.AddComponent<KindEntryProvenance>(row);
+                playback = manager.GetBuffer<Playback>(row);
+                var slots = (global::Tl.Playback*)playback.GetUnsafePtr();
+                if (context.Owed) AppendOwed(manager, row, slots, playback.Length, in context);
+                DenseSlots.Settle(context.Dense.Space, slots, playback.Length, context.Dense.Clock);
+                if (manager.HasComponent<TimelineHorizon>(row)) manager.SetComponentData(row, new TimelineHorizon());
+            }
+        }
+
+        static void AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, in Context context)
+        {
+            var dense = context.Index.Dense;
+            if (dense->Lanes == 0) return;
+            var clock = context.Dense.Clock;
+            var step = (int)context.Dense.Direction;
+            DenseSlots.Recovery(dense, step, out var leave, out var table);
+            var cells = stackalloc uint[count];
+            var from = (ushort)(clock - step);
+            for (var i = 0; i < count; i++)
+                cells[i] = slots[i].Timeline == 0 ? 0u : DenseSlots.OwedCell(dense, slots + i, leave, table, from, clock, step);
+            for (var kinds = dense->Lanes; kinds != 0; kinds &= kinds - 1)
+            {
+                var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                var insertAt = 0;
+                for (var i = 0; i < count; i++)
+                    if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, out var added))
+                        insertAt += added;
+            }
+        }
+
+        static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, out int added)
+        {
+            added = 0;
+            var index = context.Index;
+            var pv = index.PulseValuesTable + kind;
+            if ((index.Bound >> kind & 1) == 0 || pv->Data == null || pv->Start == null || (uint)cell >= (uint)pv->Cells || timeline == 0 || timeline > index.TimelineCount) return false;
+            var entryType = index.EntryTypes[kind];
+            var activeType = index.ActiveTypes[kind];
+            var enabledType = index.EnabledTypes[kind];
+            if (!manager.HasComponent(row, entryType) || !manager.HasComponent(row, activeType) || !manager.HasComponent(row, enabledType) || !manager.IsComponentEnabled(row, enabledType)) return false;
+            var provenance = index.PulseProvenance(cell, timeline);
+            provenance.Batch = 1;
+            if (manager.HasBuffer<TimelineRequest>(row) && manager.GetBuffer<TimelineRequest>(row, true).Length != 0 && manager.HasBuffer<DeferredKindPulse>(row))
+            {
+                provenance.Batch = (int)context.Generation;
+                manager.GetBuffer<DeferredKindPulse>(row).Add(new DeferredKindPulse { Kind = (byte)kind, Slot = slot, Cell = cell, Timeline = timeline, Provenance = provenance });
+                return false;
+            }
+            var first = pv->Start[cell];
+            var count = pv->Start[cell + 1] - first;
+            if (count <= 0) return false;
+            var chunk = manager.GetChunk(row);
+            var rowInChunk = RowOf(chunk, manager.GetEntityTypeHandle(), row);
+            var entryHandle = manager.GetDynamicComponentTypeHandle(ComponentType.ReadWrite(entryType.TypeIndex));
+            var buffer = chunk.GetUntypedBufferAccessor(ref entryHandle);
+            var stride = index.EntryStride[kind];
+            var length = buffer.GetBufferLength(rowInChunk);
+            buffer.ResizeUninitialized(rowInChunk, length + count);
+            var origin = (byte*)buffer.GetUnsafePtr(rowInChunk);
+            UnsafeUtility.MemMove(origin + (long)(insertAt + count) * stride, origin + (long)insertAt * stride, (long)(length - insertAt) * stride);
+            var sides = new KindEntrySides(manager.GetBuffer<KindEntryProvenance>(row), kind);
+            sides.Insert(insertAt, count);
+            var values = pv->Data + (long)first * pv->Stride;
+            for (var p = 0; p < count; p++)
+            {
+                var destination = origin + (long)(insertAt + p) * stride;
+                UnsafeUtility.MemClear(destination, stride);
+                *(global::Tl.KindEntry*)destination = new global::Tl.KindEntry { Slot = slot, Timeline = timeline,
+                    Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
+                sides.Set(insertAt + p, (global::Tl.KindEntry*)destination, index.FiringOffset(kind), provenance);
+                UnsafeUtility.MemCpy(destination + index.ValueOffset(kind), values + (long)p * pv->Stride, pv->Stride);
+            }
+            if (length == 0) manager.SetComponentEnabled(row, activeType, true);
+            added = count;
+            return true;
+        }
+
+        static int RowOf(ArchetypeChunk chunk, EntityTypeHandle handle, Entity row)
+        {
+            var entities = chunk.GetNativeArray(handle);
+            for (var i = 0; i < entities.Length; i++)
+                if (entities[i] == row) return i;
+            return -1;
+        }
+
+        public static void ForgetReturnPoints(EntityManager manager, NativeArray<Entity> rows)
+        {
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                if (!manager.HasBuffer<PlaybackSideState>(row) || !manager.HasBuffer<Playback>(row)) continue;
+                var side = manager.GetBuffer<PlaybackSideState>(row);
+                var playback = manager.GetBuffer<Playback>(row);
+                var rowsOfSide = new PlaybackSideRows { Buffer = side };
+                var slots = (global::Tl.Playback*)playback.GetUnsafePtr();
+                var held = stackalloc byte[side.Length];
+                var heldCount = 0;
+                for (var s = 0; s < side.Length; s++)
+                    if (!side[s].History.Empty && side[s].Slot < playback.Length) held[heldCount++] = side[s].Slot;
+                for (var h = 0; h < heldCount; h++)
+                    rowsOfSide.SetHistory(held[h], ref slots[held[h]], default);
+            }
         }
     }
 }

@@ -10,17 +10,8 @@ namespace Tl.Unity
     {
         public ushort Clock;
         public sbyte Direction;
-        internal bool Ticking;
         public uint Sequence;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
-        internal uint DispatchSequence;
-
-        public bool TryConsumeTick(ref uint sequence)
-        {
-            if (!Ticking || sequence == DispatchSequence) return false;
-            sequence = DispatchSequence;
-            return true;
-        }
     }
 
     public struct TimelineDenseChunk : IComponentData
@@ -81,7 +72,9 @@ namespace Tl.Unity
             var duration = Duration[t];
             var tick = reverse ? duration - 1 - j : j;
             if (tick == duration) return 0;
-            return (ushort)(tick == -1 ? duration - 1 : tick);
+            if (tick == -1) return (ushort)(duration - 1);
+            if (tick < 0) return 0;
+            return (ushort)(tick >= duration ? Math.Max(0, duration - 1) : tick);
         }
     }
 
@@ -117,6 +110,19 @@ namespace Tl.Unity
             slot->Tick = origin;
             var record = leave[(ushort)(origin + to)];
             SetDue(slot, (ushort)(to + step * (int)(record & GapMask)), ExactEnd(record, slot->Flags));
+        }
+
+        internal static void Recovery(KindDense* dense, int step, out uint* leave, out byte* table)
+        {
+            var reverseOffset = step > 0 ? 0 : dense->Rows;
+            leave = dense->Leave + reverseOffset;
+            table = dense->Table + (long)reverseOffset * dense->Stride + dense->CellLane;
+        }
+
+        internal static uint OwedCell(KindDense* dense, global::Tl.Playback* slot, uint* leave, byte* table, ushort from, ushort clock, int step)
+        {
+            if (DueOf(slot) == clock) Wrap(slot, leave, from, clock, step);
+            return dense->Lanes == 0 ? 0u : *(uint*)(table + (long)(ushort)(slot->Tick + clock) * dense->Stride);
         }
 
         public static void Settle(DenseSpace* space, global::Tl.Playback* slots, int count, ushort clock)
@@ -165,7 +171,6 @@ namespace Tl.Unity
             state.EntityManager.CompleteAllTrackedJobs();
             var dense = state.EntityManager.GetComponentData<TimelineDense>(state.SystemHandle);
             dense.Space = null;
-            dense.Ticking = false;
             state.EntityManager.SetComponentData(state.SystemHandle, dense);
             DenseSpace.Release(Space);
             Space = null;

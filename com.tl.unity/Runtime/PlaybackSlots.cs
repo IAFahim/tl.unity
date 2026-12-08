@@ -157,6 +157,19 @@ namespace Tl.Unity
     public static class TimelineSlots
     {
         public static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count)
+            => Hash(ref hash, manager, entity, slots, count, 0u, true);
+
+        internal static uint PublishedGeneration(EntityManager manager)
+        {
+            using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>();
+            using var libraries = builder.Build(manager);
+            return libraries.TryGetSingleton<TimelineLibrary>(out var library) ? library.Generation : 0u;
+        }
+
+        internal static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count, uint generation)
+            => Hash(ref hash, manager, entity, slots, count, generation, false);
+
+        static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count, uint generation, bool lookUpGeneration)
         {
             var side = manager.HasBuffer<PlaybackSideState>(entity) ? manager.GetBuffer<PlaybackSideState>(entity, true) : default;
             var state = new PlaybackSideRows { Buffer = side };
@@ -172,17 +185,13 @@ namespace Tl.Unity
                 hash.Int(slot);
                 hash.Word(key);
             }
-            uint generation = 0;
-            var foundGeneration = false;
             for (var slot = 0; slot < count; slot++)
             {
                 var history = state.Read(slot).HistoryFor(entity);
-                if (!history.Empty && !foundGeneration)
+                if (!history.Empty && lookUpGeneration)
                 {
-                    using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>();
-                    using var libraries = builder.Build(manager);
-                    if (libraries.TryGetSingleton<TimelineLibrary>(out var library)) generation = library.Generation;
-                    foundGeneration = true;
+                    generation = PublishedGeneration(manager);
+                    lookUpGeneration = false;
                 }
                 hash.History(history.Generation == generation ? history : default);
             }

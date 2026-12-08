@@ -403,6 +403,7 @@ namespace Tl.Unity.Library.Tests
             var prefab = game.Rows[0];
             Assert.AreEqual(KindWorld.Vault, game.Entities.GetBuffer<PlaybackSideState>(prefab, true)[0].History.Predecessor);
             game.Entities.SetComponentData(game.Rows[1], new Movement_StaminaData { Value = new Stamina { Value = 3 } });
+            game.Entities.SetComponentData(game.Rows[1], new Movement_MotionData { Value = game.Motion(0) });
             game.Entities.AddComponent<Prefab>(prefab);
             if (publish)
             {
@@ -463,13 +464,15 @@ namespace Tl.Unity.Library.Tests
                 game.Rows[0] = row;
                 game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
                 game.Step();
+                game.Step();
             }
-            CollectionAssert.IsEmpty(control.Slots(0));
+            CollectionAssert.IsEmpty(System.Array.FindAll(control.Slots(0), slot => slot.Timeline != 0));
             CollectionAssert.AreEqual(control.Slots(0), republished.Slots(0));
             Assert.AreEqual(control.Stamina(0), republished.Stamina(0));
         }
 
         [TestCase(false, false)]
+        [TestCase(false, true)]
         [TestCase(true, false)]
         [TestCase(true, true)]
         public void AKindFreeEntityRewindsLikeAFreshPlaybackAfterAMoveOrClone(bool clone, bool standalone)
@@ -512,13 +515,19 @@ namespace Tl.Unity.Library.Tests
             }
             else
             {
-                into.MoveEntitiesFrom(out var moved, from, movers);
+                TimelineTicks.MoveEntitiesFrom(into, out var moved, from, movers);
                 using var movedRows = moved;
                 Assert.AreEqual(1, movedRows.Length);
                 transferred = movedRows[0];
+                if (standalone) Assert.AreEqual(row, transferred);
             }
             if (standalone)
-                TimelineJobs.ScheduleAdvance(ref state, movers, activeView, false, default).Complete();
+            {
+                var rewinding = destination.GetOrCreateSystem<TimelineAdvanceSystem>();
+                ref var rewindState = ref destination.Unmanaged.ResolveSystemStateRef(rewinding);
+                using var rewinders = into.CreateEntityQuery(typeof(Playback));
+                TimelineJobs.ScheduleAdvance(ref rewindState, rewinders, activeView, false, default).Complete();
+            }
             else
             {
                 into.SetComponentData(holder, new TimelineStep { Forward = false });

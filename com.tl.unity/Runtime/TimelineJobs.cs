@@ -15,7 +15,7 @@ namespace Tl.Unity
         public bool Backward;
         internal bool OwnsHistory;
         public uint Generation;
-        [NativeDisableContainerSafetyRestriction] public EntityTypeHandle EntityHandle;
+        [NativeDisableContainerSafetyRestriction] internal EntityTypeHandle EntityHandle;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
         {

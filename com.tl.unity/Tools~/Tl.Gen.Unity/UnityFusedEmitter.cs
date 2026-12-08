@@ -748,7 +748,9 @@ namespace Tl.Gen.Unity
             W(writer, "if (dense == null || !dense->Fits || (!DenseEnabled && !dense->Ready) || _dense.IsEmptyIgnoreFilter)");
             W(writer, "return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
-            W(writer, "if (!__dense.TryConsumeTick(ref _dispatchSequence)) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
+            W(writer, "var __fresh = __dense.Sequence != _dispatchSequence;");
+            W(writer, "_dispatchSequence = __dense.Sequence;");
+            W(writer, "if (!__fresh || dense->WalkSequence == __dense.Sequence) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             for (var g = 0; g < kinds.Count; g++)
                 W(writer, "var __kid" + g + " = index.KindOf(" + KindId(kinds[g].Info.Key) + ");");
             var spans = kinds.FindAll(k => k.Span);

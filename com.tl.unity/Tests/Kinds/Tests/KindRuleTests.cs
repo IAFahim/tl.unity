@@ -447,7 +447,7 @@ namespace KindGame
         }
 
         [Test]
-        public void RepublishClearsTheKeyAndKeepsTheAppliedPulse()
+        public void RepublishKeepsTheKeyClearsTheHistoryAndKeepsTheAppliedPulse()
         {
             Steps(1);
             var entities = _game.Entities;
@@ -458,7 +458,10 @@ namespace KindGame
             Assert.AreEqual(0, _game.Slots(0)[0].Tick);
             Assert.AreEqual(-1, _game.Stamina(0));
             Swap(KindWorld.Jump);
-            Assert.AreEqual(0, entities.GetBuffer<PlaybackSideState>(row, true).Length);
+            var kept = entities.GetBuffer<PlaybackSideState>(row, true);
+            Assert.AreEqual(1, kept.Length);
+            Assert.AreEqual(42u, kept[0].InstanceKey);
+            Assert.IsTrue(kept[0].History.Empty);
             _game.Step(false);
             Assert.IsTrue(Plays(0, KindWorld.Jump));
             Assert.AreEqual(0, _game.Slots(0)[0].Tick);
@@ -483,8 +486,8 @@ namespace KindGame
             Swap(KindWorld.Jump);
 
             var side = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
-            Assert.AreEqual(1, side.Length);
-            Assert.AreEqual(42u, side[0].InstanceKey);
+            Assert.AreEqual(2, side.Length);
+            CollectionAssert.AreEquivalent(new[] { 42u, 7u }, new[] { side[0].InstanceKey, side[1].InstanceKey });
             _game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
             _game.Step(false);
             _game.Step(false);
