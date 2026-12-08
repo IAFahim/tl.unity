@@ -1510,7 +1510,11 @@ namespace Tl.Unity
             _columns.Clear();
             _events.Clear();
 
-            var registry = KindRegistry.Discover();
+            var discovered = KindRegistry.Discover();
+            var registry = new KindRegistry();
+            for (var kind = 0; kind < discovered.Count; kind++)
+                if (discovered[kind].Name.StartsWith("KindPureDispatch.", StringComparison.Ordinal))
+                    registry.Add(discovered[kind]);
             for (var k = 0; k < registry.Count; k++)
             {
                 var d = registry[k];
@@ -2364,7 +2368,11 @@ namespace Tl.Unity
             _columns.Clear();
             _events.Clear();
 
-            var registry = KindRegistry.Discover();
+            var discovered = KindRegistry.Discover();
+            var registry = new KindRegistry();
+            for (var kind = 0; kind < discovered.Count; kind++)
+                if (discovered[kind].Name.StartsWith("KindPureDispatch.", StringComparison.Ordinal))
+                    registry.Add(discovered[kind]);
             for (var k = 0; k < registry.Count; k++)
             {
                 var d = registry[k];
