@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using KindGame;
 using NUnit.Framework;
+using Unity.Collections;
 using Unity.Entities;
 
 namespace Tl.Unity.Library.Tests
@@ -540,6 +541,66 @@ namespace Tl.Unity.Library.Tests
             var side = into.GetBuffer<PlaybackSideState>(transferred, true)[0];
             Assert.IsTrue(side.History.Empty);
             Assert.AreEqual(42u, side.InstanceKey);
+        }
+
+        [Test]
+        public void ForgetReturnPointsDropsOrphansAndHandlesLargeBatchTransfers()
+        {
+            using var blobs = new KindGameBlobs(omitAllKinds: true);
+            using var sourceLibrary = TlLibrary.FromBytes(blobs.GameTlib);
+            using var source = new World("source");
+            using var destination = new World("destination");
+            var from = source.EntityManager;
+            var into = destination.EntityManager;
+            var scheduling = source.CreateSystem<TimelineAdvanceSystem>();
+            ref var state = ref source.Unmanaged.ResolveSystemStateRef(scheduling);
+
+            var template = from.CreateEntity(typeof(Playback), typeof(PlaybackSideState));
+            from.GetBuffer<Playback>(template).Add(new Playback { Timeline = KindWorld.Vault, Tick = 3, Flags = global::Tl.PlaybackFlags.HasSideState });
+            from.GetBuffer<PlaybackSideState>(template).Add(new PlaybackSideState { InstanceKey = 42 });
+            using var movers = from.CreateEntityQuery(typeof(Playback));
+            TimelineJobs.ScheduleAdvance(ref state, movers, sourceLibrary.Component.View, true, default).Complete();
+            var templateHistory = from.GetBuffer<PlaybackSideState>(template, true)[0].History;
+            Assert.IsFalse(templateHistory.Empty);
+
+            var orphanRow = from.Instantiate(template);
+            from.GetBuffer<PlaybackSideState>(orphanRow).Add(new PlaybackSideState { Slot = 5, InstanceKey = 99, History = templateHistory });
+            using var orphanRows = new NativeArray<Entity>(new[] { orphanRow }, Allocator.Temp);
+            using var orphanCopies = new NativeArray<Entity>(1, Allocator.Temp);
+            TimelineTicks.CopyEntitiesFrom(into, from, orphanRows, orphanCopies);
+            var orphanSide = into.GetBuffer<PlaybackSideState>(orphanCopies[0], true);
+            Assert.AreEqual(1, orphanSide.Length);
+            Assert.AreEqual(0, orphanSide[0].Slot);
+            Assert.AreEqual(42u, orphanSide[0].InstanceKey);
+            Assert.IsTrue(orphanSide[0].History.Empty);
+            Assert.AreNotEqual(global::Tl.PlaybackFlags.None, into.GetBuffer<Playback>(orphanCopies[0], true)[0].Flags & global::Tl.PlaybackFlags.HasSideState);
+            from.DestroyEntity(orphanRow);
+
+            const int batchCount = 70_000;
+            using var batch = new NativeArray<Entity>(batchCount, Allocator.Temp);
+            batch[0] = template;
+            using var clones = batch.GetSubArray(1, batchCount - 1);
+            from.Instantiate(template, clones);
+            using var copies = new NativeArray<Entity>(batchCount, Allocator.Temp);
+            TimelineTicks.CopyEntitiesFrom(into, from, batch, copies);
+            for (var i = 0; i < batchCount; i++)
+            {
+                var side = into.GetBuffer<PlaybackSideState>(copies[i], true);
+                Assert.AreEqual(1, side.Length);
+                Assert.AreEqual(42u, side[0].InstanceKey);
+                Assert.IsTrue(side[0].History.Empty);
+            }
+
+            TimelineTicks.MoveEntitiesFrom(into, out var moved, from, movers);
+            using var movedRows = moved;
+            Assert.AreEqual(batchCount, movedRows.Length);
+            for (var i = 0; i < movedRows.Length; i++)
+            {
+                var side = into.GetBuffer<PlaybackSideState>(movedRows[i], true);
+                Assert.AreEqual(1, side.Length);
+                Assert.AreEqual(42u, side[0].InstanceKey);
+                Assert.IsTrue(side[0].History.Empty);
+            }
         }
 
         [Test]

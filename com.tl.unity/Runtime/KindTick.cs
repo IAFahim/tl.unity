@@ -62,6 +62,37 @@ namespace Tl.Unity
     [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]
     internal unsafe struct KindDenseLeaveJob : IJobChunk
     {
+        [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
+        public BufferTypeHandle<Playback> PlaybackHandle;
+        public ComponentTypeHandle<TimelineHorizon> HorizonHandle;
+        public ushort Clock;
+
+        public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
+        {
+            var readOnly = chunk.GetBufferAccessorRO(ref PlaybackHandle);
+            var any = false;
+            for (var row = 0; row < chunk.Count && !any; row++)
+            {
+                var buffer = readOnly[row];
+                any = DenseSlots.IsDense((global::Tl.Playback*)buffer.GetUnsafeReadOnlyPtr(), buffer.Length);
+            }
+            if (!any) return;
+            var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
+            var horizons = chunk.Has(ref HorizonHandle) ? (byte*)chunk.GetComponentDataPtrRW(ref HorizonHandle) : null;
+            for (var row = 0; row < chunk.Count; row++)
+            {
+                var buffer = playbacks[row];
+                var slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
+                if (!DenseSlots.IsDense(slots, buffer.Length)) continue;
+                DenseSlots.Settle(Space, slots, buffer.Length, Clock);
+                if (horizons != null) horizons[row] = 0;
+            }
+        }
+    }
+
+    [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]
+    internal unsafe struct KindDenseLeaveRecoverJob : IJobChunk
+    {
         [NativeDisableUnsafePtrRestriction] public KindIndex Index;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
         public BufferTypeHandle<Playback> PlaybackHandle;
@@ -70,13 +101,18 @@ namespace Tl.Unity
         [NativeSetThreadIndex] internal int ThreadIndex;
         public ushort Clock;
         public int Step;
-        public bool Recover;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
-            uint* leave = null;
-            byte* table = null;
-            if (Recover) DenseSlots.Recovery(Index.Dense, Step, out leave, out table);
+            var readOnly = chunk.GetBufferAccessorRO(ref PlaybackHandle);
+            var any = false;
+            for (var row = 0; row < chunk.Count && !any; row++)
+            {
+                var buffer = readOnly[row];
+                any = DenseSlots.IsDense((global::Tl.Playback*)buffer.GetUnsafeReadOnlyPtr(), buffer.Length);
+            }
+            if (!any) return;
+            DenseSlots.Recovery(Index.Dense, Step, out var leave, out var table);
             var from = (ushort)(Clock - Step);
             var entities = chunk.GetNativeArray(EntityHandle);
             var playbacks = chunk.GetBufferAccessor(ref PlaybackHandle);
@@ -87,7 +123,7 @@ namespace Tl.Unity
                 var buffer = playbacks[row];
                 var slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
                 if (!DenseSlots.IsDense(slots, buffer.Length)) continue;
-                if (Recover) KindRecoverDensePulsesJob.PushOwed(index, in chunk, ThreadIndex, entities[row], row, slots, buffer.Length, Clock, Step, from, leave, table);
+                KindRecoverDensePulsesJob.PushOwed(index, in chunk, ThreadIndex, entities[row], row, slots, buffer.Length, Clock, Step, from, leave, table);
                 DenseSlots.Settle(Space, slots, buffer.Length, Clock);
                 if (horizons != null) horizons[row] = 0;
             }

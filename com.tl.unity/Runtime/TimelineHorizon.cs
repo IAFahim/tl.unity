@@ -127,9 +127,13 @@ namespace Tl.Unity
 
         public static void MoveEntitiesFrom(EntityManager destination, out NativeArray<Entity> moved, EntityManager source, EntityQuery query)
         {
+            source.CompleteAllTrackedJobs();
+            destination.CompleteAllTrackedJobs();
             using var rows = query.ToEntityArray(Allocator.Temp);
-            SettleForTransfer(source, rows);
+            var context = DenseTransfer.Context.Of(source);
+            var appended = DenseTransfer.Settle(source, rows, in context);
             destination.MoveEntitiesFrom(out moved, source, query);
+            DenseTransfer.MarkHeld(destination, in context.Index, appended);
             DenseTransfer.ForgetReturnPoints(destination, moved);
         }
 
@@ -142,7 +146,8 @@ namespace Tl.Unity
             {
                 destination.CopyEntitiesFrom(source, rows, made);
                 var context = DenseTransfer.Context.Of(source);
-                DenseTransfer.Settle(destination, made, in context);
+                var appended = DenseTransfer.Settle(destination, made, in context);
+                DenseTransfer.MarkHeld(destination, in context.Index, appended);
                 DenseTransfer.ForgetReturnPoints(destination, made);
             }
             finally
@@ -155,7 +160,8 @@ namespace Tl.Unity
         {
             source.CompleteAllTrackedJobs();
             var context = DenseTransfer.Context.Of(source);
-            DenseTransfer.Settle(source, rows, in context);
+            var appended = DenseTransfer.Settle(source, rows, in context);
+            DenseTransfer.MarkHeld(source, in context.Index, appended);
         }
 
         public static int Read(EntityManager manager, Entity entity, global::Tl.Playback* into, int capacity)
@@ -188,7 +194,6 @@ namespace Tl.Unity
         {
             public TimelineDense Dense;
             public KindIndex Index;
-            public uint Generation;
             public bool Owed;
 
             public static Context Of(EntityManager source)
@@ -198,15 +203,16 @@ namespace Tl.Unity
                 if (query.IsEmptyIgnoreFilter) return context;
                 var library = query.GetSingleton<TimelineLibrary>();
                 context.Index = library.Kinds;
-                context.Generation = library.Generation;
                 context.Owed = context.Dense.Space != null && context.Index.Dense != null && context.Index.Dense->Ready &&
                     context.Index.Dense->WalkSequence != context.Dense.Sequence;
                 return context;
             }
         }
 
-        public static void Settle(EntityManager manager, NativeArray<Entity> rows, in Context context)
+        public static ulong Settle(EntityManager manager, NativeArray<Entity> rows, in Context context)
         {
+            ulong appended = 0;
+            var cells = stackalloc uint[KindDense.MaxSlots];
             for (var i = 0; i < rows.Length; i++)
             {
                 var row = rows[i];
@@ -214,34 +220,45 @@ namespace Tl.Unity
                 var playback = manager.GetBuffer<Playback>(row, true);
                 if (!DenseSlots.IsDense((global::Tl.Playback*)playback.GetUnsafeReadOnlyPtr(), playback.Length)) continue;
                 if (context.Dense.Space == null) throw new global::System.InvalidOperationException("Tl: settling dense playback for transfer requires its source world's dense mapping.");
-                if (context.Owed && !manager.HasBuffer<KindEntryProvenance>(row)) manager.AddComponent<KindEntryProvenance>(row);
                 playback = manager.GetBuffer<Playback>(row);
                 var slots = (global::Tl.Playback*)playback.GetUnsafePtr();
-                if (context.Owed) AppendOwed(manager, row, slots, playback.Length, in context);
+                if (context.Owed) appended |= AppendOwed(manager, row, slots, playback.Length, cells, in context);
                 DenseSlots.Settle(context.Dense.Space, slots, playback.Length, context.Dense.Clock);
                 if (manager.HasComponent<TimelineHorizon>(row)) manager.SetComponentData(row, new TimelineHorizon());
+                if (manager.HasChunkComponent<TimelineDenseChunk>(row))
+                {
+                    var chunk = manager.GetChunk(row);
+                    var info = manager.GetChunkComponentData<TimelineDenseChunk>(chunk);
+                    info.Dense0 = 0;
+                    info.Dense1 = 0;
+                    manager.SetChunkComponentData(chunk, info);
+                }
             }
+            return appended;
         }
 
-        static void AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, in Context context)
+        static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context)
         {
             var dense = context.Index.Dense;
-            if (dense->Lanes == 0) return;
+            if (dense->Lanes == 0) return 0;
+            var n = global::System.Math.Min(count, KindDense.MaxSlots);
             var clock = context.Dense.Clock;
             var step = (int)context.Dense.Direction;
             DenseSlots.Recovery(dense, step, out var leave, out var table);
-            var cells = stackalloc uint[count];
             var from = (ushort)(clock - step);
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < n; i++)
                 cells[i] = slots[i].Timeline == 0 ? 0u : DenseSlots.OwedCell(dense, slots + i, leave, table, from, clock, step);
+            ulong appended = 0;
             for (var kinds = dense->Lanes; kinds != 0; kinds &= kinds - 1)
             {
                 var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
                 var insertAt = 0;
-                for (var i = 0; i < count; i++)
+                for (var i = 0; i < n; i++)
                     if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, out var added))
                         insertAt += added;
+                if (insertAt != 0) appended |= 1ul << kind;
             }
+            return appended;
         }
 
         static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, out int added)
@@ -254,17 +271,10 @@ namespace Tl.Unity
             var activeType = index.ActiveTypes[kind];
             var enabledType = index.EnabledTypes[kind];
             if (!manager.HasComponent(row, entryType) || !manager.HasComponent(row, activeType) || !manager.HasComponent(row, enabledType) || !manager.IsComponentEnabled(row, enabledType)) return false;
-            var provenance = index.PulseProvenance(cell, timeline);
-            provenance.Batch = 1;
-            if (manager.HasBuffer<TimelineRequest>(row) && manager.GetBuffer<TimelineRequest>(row, true).Length != 0 && manager.HasBuffer<DeferredKindPulse>(row))
-            {
-                provenance.Batch = (int)context.Generation;
-                manager.GetBuffer<DeferredKindPulse>(row).Add(new DeferredKindPulse { Kind = (byte)kind, Slot = slot, Cell = cell, Timeline = timeline, Provenance = provenance });
-                return false;
-            }
             var first = pv->Start[cell];
             var count = pv->Start[cell + 1] - first;
             if (count <= 0) return false;
+            var provenance = index.PulseProvenance(cell, timeline);
             var chunk = manager.GetChunk(row);
             var rowInChunk = RowOf(chunk, manager.GetEntityTypeHandle(), row);
             var entryHandle = manager.GetDynamicComponentTypeHandle(ComponentType.ReadWrite(entryType.TypeIndex));
@@ -274,8 +284,10 @@ namespace Tl.Unity
             buffer.ResizeUninitialized(rowInChunk, length + count);
             var origin = (byte*)buffer.GetUnsafePtr(rowInChunk);
             UnsafeUtility.MemMove(origin + (long)(insertAt + count) * stride, origin + (long)insertAt * stride, (long)(length - insertAt) * stride);
-            var sides = new KindEntrySides(manager.GetBuffer<KindEntryProvenance>(row), kind);
-            sides.Insert(insertAt, count);
+            if (length != 0 && manager.HasBuffer<KindEntryProvenance>(row))
+                new KindEntrySides(manager.GetBuffer<KindEntryProvenance>(row), kind).Insert(insertAt, count);
+            var firingOffset = index.FiringOffset(kind);
+            var valueOffset = index.ValueOffset(kind);
             var values = pv->Data + (long)first * pv->Stride;
             for (var p = 0; p < count; p++)
             {
@@ -283,12 +295,27 @@ namespace Tl.Unity
                 UnsafeUtility.MemClear(destination, stride);
                 *(global::Tl.KindEntry*)destination = new global::Tl.KindEntry { Slot = slot, Timeline = timeline,
                     Flags = global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready };
-                sides.Set(insertAt + p, (global::Tl.KindEntry*)destination, index.FiringOffset(kind), provenance);
-                UnsafeUtility.MemCpy(destination + index.ValueOffset(kind), values + (long)p * pv->Stride, pv->Stride);
+                KindEntrySides.SetFiring((global::Tl.KindEntry*)destination, firingOffset, provenance);
+                UnsafeUtility.MemCpy(destination + valueOffset, values + (long)p * pv->Stride, pv->Stride);
             }
             if (length == 0) manager.SetComponentEnabled(row, activeType, true);
             added = count;
             return true;
+        }
+
+        public static void MarkHeld(EntityManager manager, in KindIndex source, ulong mask)
+        {
+            if (mask == 0) return;
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
+            if (query.IsEmptyIgnoreFilter) return;
+            var target = query.GetSingleton<TimelineLibrary>().Kinds;
+            if (target.HeldBufferKinds == null) return;
+            for (var kinds = mask; kinds != 0; kinds &= kinds - 1)
+            {
+                var srcKind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                var dstKind = target.KindOf(KindIndex.IdOf(source.Sec.NameOf(srcKind)));
+                if ((uint)dstKind < (uint)target.KindCount) target.HeldBufferKinds[dstKind] = 1;
+            }
         }
 
         static int RowOf(ArchetypeChunk chunk, EntityTypeHandle handle, Entity row)
@@ -305,16 +332,33 @@ namespace Tl.Unity
             {
                 var row = rows[i];
                 if (!manager.HasBuffer<PlaybackSideState>(row) || !manager.HasBuffer<Playback>(row)) continue;
+                if (manager.GetBuffer<PlaybackSideState>(row, true).Length == 0) continue;
                 var side = manager.GetBuffer<PlaybackSideState>(row);
                 var playback = manager.GetBuffer<Playback>(row);
-                var rowsOfSide = new PlaybackSideRows { Buffer = side };
                 var slots = (global::Tl.Playback*)playback.GetUnsafePtr();
-                var held = stackalloc byte[side.Length];
-                var heldCount = 0;
-                for (var s = 0; s < side.Length; s++)
-                    if (!side[s].History.Empty && side[s].Slot < playback.Length) held[heldCount++] = side[s].Slot;
-                for (var h = 0; h < heldCount; h++)
-                    rowsOfSide.SetHistory(held[h], ref slots[held[h]], default);
+                var length = playback.Length;
+                for (var s = side.Length - 1; s >= 0; s--)
+                {
+                    var entry = side[s];
+                    if (entry.Slot >= length)
+                    {
+                        side.RemoveAtSwapBack(s);
+                        continue;
+                    }
+                    if (entry.History.Empty) continue;
+                    if (entry.InstanceKey == 0)
+                    {
+                        side.RemoveAtSwapBack(s);
+                        slots[entry.Slot].Flags &= ~global::Tl.PlaybackFlags.HasSideState;
+                    }
+                    else
+                    {
+                        entry.History = default;
+                        entry.Stamp(default);
+                        side[s] = entry;
+                        slots[entry.Slot].Flags |= global::Tl.PlaybackFlags.HasSideState;
+                    }
+                }
             }
         }
     }

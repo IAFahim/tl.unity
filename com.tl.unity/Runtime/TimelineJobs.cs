@@ -50,17 +50,10 @@ namespace Tl.Unity
         {
             if ((slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && (View.NoNext || (uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
                 return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
-            var hasOwner = OwnsHistory || HasEntityHandle(EntityHandle);
-            var history = side.HistoryOf(index, Generation, in chunk, EntityHandle, row, hasOwner);
+            var history = side.HistoryOf(index, Generation, in chunk, EntityHandle, row, OwnsHistory);
             var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);
-            if (result == global::Tl.AdvanceResult.Kept) side.SetOwnedHistory(index, ref slot, history, Generation, in chunk, EntityHandle, row, hasOwner);
+            if (result == global::Tl.AdvanceResult.Kept) side.SetOwnedHistory(index, ref slot, history, Generation, in chunk, EntityHandle, row, OwnsHistory);
             return result;
-        }
-
-        static bool HasEntityHandle(EntityTypeHandle handle)
-        {
-            var absent = default(EntityTypeHandle);
-            return UnsafeUtility.MemCmp(&handle, &absent, sizeof(EntityTypeHandle)) != 0;
         }
     }
 

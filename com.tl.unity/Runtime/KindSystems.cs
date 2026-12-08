@@ -133,7 +133,16 @@ namespace Tl.Unity
                 .WithAllRW<Playback>()
                 .WithAny<Disabled, Prefab>()
                 .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IncludePrefab | EntityQueryOptions.IgnoreComponentEnabledState)
+                .AddAdditionalQuery()
+                .WithAllRW<Playback>()
+                .WithAbsent<TimelinePlaying>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
+                .AddAdditionalQuery()
+                .WithAllRW<Playback>()
+                .WithAbsent<TimelineRequest>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(ref state);
+            _leaving.SetChangedVersionFilter(ComponentType.ReadOnly<Playback>());
             _bare = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<Playback, TimelineRequest, TimelinePlaying>()
                 .WithNoneChunkComponent<TimelineDenseChunk>()
@@ -245,17 +254,27 @@ namespace Tl.Unity
                     Step = dense.Direction,
                 }.ScheduleParallel(_query, state.Dependency);
             if (dense.Space != null && !_leaving.IsEmptyIgnoreFilter)
-                state.Dependency = new KindDenseLeaveJob
-                {
-                    Index = index,
-                    Space = dense.Space,
-                    PlaybackHandle = _playbackHandle,
-                    HorizonHandle = _horizonHandle,
-                    EntityHandle = _entityHandle,
-                    Clock = dense.Clock,
-                    Step = dense.Direction,
-                    Recover = recover,
-                }.ScheduleParallel(_leaving, state.Dependency);
+            {
+                if (recover)
+                    state.Dependency = new KindDenseLeaveRecoverJob
+                    {
+                        Index = index,
+                        Space = dense.Space,
+                        PlaybackHandle = _playbackHandle,
+                        HorizonHandle = _horizonHandle,
+                        EntityHandle = _entityHandle,
+                        Clock = dense.Clock,
+                        Step = dense.Direction,
+                    }.ScheduleParallel(_leaving, state.Dependency);
+                else
+                    state.Dependency = new KindDenseLeaveJob
+                    {
+                        Space = dense.Space,
+                        PlaybackHandle = _playbackHandle,
+                        HorizonHandle = _horizonHandle,
+                        Clock = dense.Clock,
+                    }.ScheduleParallel(_leaving, state.Dependency);
+            }
             if (_denseState->Stale)
             {
                 state.CompleteDependency();

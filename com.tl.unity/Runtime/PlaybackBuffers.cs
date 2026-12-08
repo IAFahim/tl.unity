@@ -152,6 +152,7 @@ namespace Tl.Unity
 
         public void Insert(int index, int length)
         {
+            if (!_items.IsCreated) return;
             for (var i = 0; i < _items.Length; i++)
             {
                 var item = _items[i];
