@@ -209,15 +209,19 @@ namespace Tl.Unity
 
             public static Context Of(EntityManager source)
             {
-                var context = new Context { Dense = TimelineTicks.Dense(source) };
+                var clock = TimelineTicks.Dense(source);
                 using var query = source.CreateEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
-                if (query.IsEmptyIgnoreFilter) return context;
-                var library = query.GetSingleton<TimelineLibrary>();
-                context.Index = library.Kinds;
-                var dense = context.Index.Dense;
-                if (context.Dense.Space != null && dense != null && dense->Ready && !dense->DispatchingCarriedPulses)
+                var index = query.IsEmptyIgnoreFilter ? default : query.GetSingleton<TimelineLibrary>().Kinds;
+                return Of(in clock, in index);
+            }
+
+            internal static Context Of(in TimelineDense clock, in KindIndex index)
+            {
+                var context = new Context { Dense = clock, Index = index };
+                var dense = index.Dense;
+                if (clock.Space != null && dense != null && dense->Ready && !dense->DispatchingCarriedPulses)
                 {
-                    context.Wrap = dense->WalkSequence != context.Dense.Sequence;
+                    context.Wrap = dense->WalkSequence != clock.Sequence;
                     context.Lanes = context.Wrap ? dense->Lanes : dense->Lanes & ~dense->Dispatch.WalkedLanes;
                 }
                 return context;
@@ -253,7 +257,34 @@ namespace Tl.Unity
             return appended;
         }
 
-        static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context)
+        internal static void CaptureForPublication(EntityManager manager, EntityQuery rows, in TimelineDense clock, in KindIndex source, in KindIndex target)
+        {
+            if (source.Publication == 0 || clock.Space == null) return;
+            var context = Context.Of(in clock, in source);
+            if (!context.Wrap && context.Lanes == 0) return;
+            var cells = stackalloc uint[KindDense.MaxSlots];
+            var handle = manager.GetBufferTypeHandle<Playback>(false);
+            var entities = manager.GetEntityTypeHandle();
+            using var chunks = rows.ToArchetypeChunkArray(Allocator.Temp);
+            ulong appended = 0;
+            foreach (var chunk in chunks)
+            {
+                var buffers = chunk.GetBufferAccessorRO(ref handle);
+                var ids = chunk.GetNativeArray(entities);
+                for (var row = 0; row < chunk.Count; row++)
+                {
+                    var buffer = buffers[row];
+                    var slots = (global::Tl.Playback*)buffer.GetUnsafeReadOnlyPtr();
+                    if (!DenseSlots.IsDense(slots, buffer.Length) || DenseSlots.HasExactPulses(slots)) continue;
+                    buffer = chunk.GetBufferAccessor(ref handle)[row];
+                    slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
+                    appended |= AppendOwed(manager, ids[row], slots, buffer.Length, cells, in context, row);
+                }
+            }
+            MarkHeld(in source, in target, appended);
+        }
+
+        static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context, int rowInChunk = -1)
         {
             var dense = context.Index.Dense;
             var n = global::System.Math.Min(count, KindDense.MaxSlots);
@@ -269,14 +300,14 @@ namespace Tl.Unity
                 var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
                 var insertAt = 0;
                 for (var i = 0; i < n; i++)
-                    if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, out var added))
+                    if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, rowInChunk, out var added))
                         insertAt += added;
                 if (insertAt != 0) appended |= 1ul << kind;
             }
             return appended;
         }
 
-        static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, out int added)
+        static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, int rowInChunk, out int added)
         {
             added = 0;
             var index = context.Index;
@@ -291,7 +322,7 @@ namespace Tl.Unity
             if (count <= 0) return false;
             var provenance = index.PulseProvenance(cell, timeline);
             var chunk = manager.GetChunk(row);
-            var rowInChunk = RowOf(chunk, manager.GetEntityTypeHandle(), row);
+            if (rowInChunk < 0) rowInChunk = RowOf(chunk, manager.GetEntityTypeHandle(), row);
             var entryHandle = manager.GetDynamicComponentTypeHandle(ComponentType.ReadWrite(entryType.TypeIndex));
             var buffer = chunk.GetUntypedBufferAccessor(ref entryHandle);
             var stride = index.EntryStride[kind];
@@ -324,6 +355,11 @@ namespace Tl.Unity
             using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TimelineLibrary>());
             if (query.IsEmptyIgnoreFilter) return;
             var target = query.GetSingleton<TimelineLibrary>().Kinds;
+            MarkHeld(in source, in target, mask);
+        }
+
+        static void MarkHeld(in KindIndex source, in KindIndex target, ulong mask)
+        {
             if (target.HeldBufferKinds == null) return;
             for (var kinds = mask; kinds != 0; kinds &= kinds - 1)
             {

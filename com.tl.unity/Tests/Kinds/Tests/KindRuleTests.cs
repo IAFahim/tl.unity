@@ -1036,6 +1036,98 @@ namespace KindGame
             Assert.AreEqual(983, _game.Health(0));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void AdmittedGamePulseSurvivesTwoOmittedFramesWithoutRepublishing(bool omitEntity)
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            using var library = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            CheckEntry();
+            var before = library.GetSingleton<TimelineLibrary>();
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            if (omitEntity) entities.AddComponent<Disabled>(row);
+            Steps(2);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1000, _game.Health(0));
+            CheckEntry();
+            var current = library.GetSingleton<TimelineLibrary>();
+            Assert.AreEqual(before.Generation, current.Generation);
+            var index = current.Kinds;
+            var damage = index.KindOf(DamageKind.Id);
+            Assert.That(damage, Is.InRange(0, index.KindCount - 1));
+            UnityEngine.Debug.Log("TL80 omitted=" + omitEntity + " scanBeforeEnable=" + index.NeedsBufferScan(damage));
+            if (omitEntity) entities.RemoveComponent<Disabled>(row);
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            _game.VitalsHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row, true).Length);
+            _game.Step();
+            Assert.AreEqual(983, _game.Health(0));
+
+            void CheckEntry()
+            {
+                var entries = entities.GetBuffer<DamageEntry>(row, true);
+                Assert.AreEqual(1, entries.Length);
+                var entry = entries[0];
+                Assert.AreEqual(0, entry.Timeline);
+                Assert.IsTrue((entry.Flags & global::Tl.KindEntryFlags.Pulse) != 0);
+                var kinds = library.GetSingleton<TimelineLibrary>().Kinds;
+                var slot = kinds.KindOf(DamageKind.Id);
+                Assert.That(slot, Is.InRange(0, kinds.KindCount - 1));
+                var offset = kinds.ValueOffset(slot);
+                Assert.That((int)offset, Is.InRange(0, sizeof(DamageEntry) - sizeof(int)));
+                Assert.AreEqual(17, *(int*)((byte*)entries.GetUnsafeReadOnlyPtr() + offset));
+            }
+        }
+
+        [Test]
+        public void ReturningWhileKindDisabledKeepsTheAdmittedPulseUntilFirstEligibleRead()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            entities.AddComponent<Disabled>(row);
+            Steps(2);
+            entities.CompleteAllTrackedJobs();
+            entities.RemoveComponent<Disabled>(row);
+            var before = EntryVersion();
+            Observe();
+            Assert.AreEqual(before, EntryVersion());
+            Assert.AreEqual(1000, _game.Health(0));
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row, true).Length);
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            Observe();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row, true).Length);
+            var quiet = EntryVersion();
+            Observe();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(quiet, EntryVersion());
+            Assert.AreEqual(1000, _game.Health(1));
+
+            void Observe()
+            {
+                _game.VitalsHandle.Update(_game.World.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+            }
+
+            uint EntryVersion()
+            {
+                var handle = entities.GetBufferTypeHandle<DamageEntry>(true);
+                return entities.GetChunk(row).GetChangeVersion(ref handle);
+            }
+        }
+
         [Test]
         public void DisabledGamePulseDoesNotReplayAfterLibraryRepublish()
         {
