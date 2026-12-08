@@ -551,8 +551,8 @@ namespace KindPure
             offset += sizeof(Entity) + 1;
             if (hasDenseChunk)
             {
-                var currentChunk = *(TimelineDenseChunk*)(src + offset);
-                offset += sizeof(TimelineDenseChunk);
+                var currentChunk = *(V5DenseChunk*)(src + offset);
+                offset += sizeof(V5DenseChunk);
                 var legacyChunk = new V5DenseChunk
                 {
                     Dense0 = currentChunk.Dense0,

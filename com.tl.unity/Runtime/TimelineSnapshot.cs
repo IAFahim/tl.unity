@@ -38,7 +38,7 @@ namespace Tl.Unity
         private const byte FlagEnableable = 2;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct LegacyDenseChunk
+        private struct DenseChunkSnapshot
         {
             public ulong Dense0;
             public ulong Dense1;
@@ -202,7 +202,16 @@ namespace Tl.Unity
 
                     WriteByte(ref data, hasDenseChunk ? (byte)1 : (byte)0);
                     if (hasDenseChunk)
-                        WriteStruct(ref data, in denseChunk);
+                    {
+                        var chunkSnapshot = new DenseChunkSnapshot
+                        {
+                            Dense0 = denseChunk.Dense0,
+                            Dense1 = denseChunk.Dense1,
+                            WalkSequence = denseChunk.WalkSequence,
+                            State = (byte)(denseChunk.State & unchecked((byte)~TimelineDenseChunk.OrderValid)),
+                        };
+                        WriteStruct(ref data, in chunkSnapshot);
+                    }
 
                     var pb = playbacks[row];
                     WriteValue(ref data, pb.Length);
@@ -432,25 +441,16 @@ namespace Tl.Unity
                     return false;
                 if (hasDenseChunk)
                 {
-                    TimelineDenseChunk denseChunk;
-                    if (version < FormatVersion)
+                    if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out DenseChunkSnapshot chunkSnapshot))
+                        return false;
+                    var denseChunk = new TimelineDenseChunk
                     {
-                        if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out LegacyDenseChunk legacyChunk))
-                            return false;
-                        denseChunk = new TimelineDenseChunk
-                        {
-                            Dense0 = legacyChunk.Dense0,
-                            Dense1 = legacyChunk.Dense1,
-                            WalkSequence = legacyChunk.WalkSequence,
-                            OrderVersion = 0,
-                            State = (byte)(legacyChunk.State & unchecked((byte)~TimelineDenseChunk.OrderValid)),
-                        };
-                    }
-                    else
-                    {
-                        if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out denseChunk))
-                            return false;
-                    }
+                        Dense0 = chunkSnapshot.Dense0,
+                        Dense1 = chunkSnapshot.Dense1,
+                        WalkSequence = chunkSnapshot.WalkSequence,
+                        OrderVersion = 0,
+                        State = (byte)(chunkSnapshot.State & unchecked((byte)~TimelineDenseChunk.OrderValid)),
+                    };
                     if (denseSpace == null && (denseChunk.Dense0 != 0 || denseChunk.Dense1 != 0))
                         return false;
                     if (apply)

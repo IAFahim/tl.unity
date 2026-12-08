@@ -706,7 +706,7 @@ namespace Tl.Unity
                     raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
                     n = buffer.Length;
                     var sampled = ctx.Copies != null && ctx.Copies[row].Copies != 0;
-                    if (ready && sink.QueuedKinds == 0 && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells, ref exactPulses))
+                    if (ready && (sink.QueuedKinds & Dense->OrderedLanes) == 0 && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells, ref exactPulses))
                     {
                         if (horizons != null) horizons[row] = 0;
                     }

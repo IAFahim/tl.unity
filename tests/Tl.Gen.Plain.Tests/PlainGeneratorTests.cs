@@ -188,6 +188,7 @@ public sealed class PlainGeneratorTests
         var sources = RunUnity(source);
         var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
         Assert.DoesNotContain("HandledLanes", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("__orderedLanes", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("HasExactPulses", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("__chunkExact", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("__cell", fused, StringComparison.Ordinal);
@@ -272,6 +273,7 @@ public sealed class PlainGeneratorTests
         Assert.Contains("HandledLanes", fused, StringComparison.Ordinal);
         Assert.Contains("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
         Assert.Contains("(HandledLanes >> Kid0 & 1) == 0", fused, StringComparison.Ordinal);
+        Assert.Contains("__orderedLanes |= 1ul << __kid0;", fused, StringComparison.Ordinal);
         var chunkMeta = fused.IndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal);
         Assert.True(chunkMeta >= 0);
         Assert.Equal(chunkMeta, fused.LastIndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal));
@@ -377,6 +379,137 @@ public sealed class PlainGeneratorTests
         Assert.Contains("public struct KindedSystem_StatsData : IComponentData", reverted["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
         Assert.Contains("KindlessSystem_StatsData", reverted["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
         Assert.Contains("KindedSystem_StatsData", reverted["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FusedOrderedLanesTracksCrossSystemColumnHazardsOnly()
+    {
+        const string disjoint = """
+            using System;
+            using Tl;
+
+            namespace DisjointFused
+            {
+                [TlState]
+                public partial struct Health { public int Value; }
+
+                [TlState]
+                public partial struct Stamina { public int Value; }
+
+                [TimelineKind(Accepts = KindEntries.Pulses)]
+                public struct HitKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, ref Health health) => health.Value -= total;
+                }
+
+                [TimelineKind(Accepts = KindEntries.Pulses)]
+                public struct TireKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, ref Stamina stamina) => stamina.Value -= total;
+                }
+
+                [TlClip("DisjointFused/Hit")]
+                public struct HitClip { public int Amount; }
+
+                [TlClip("DisjointFused/Tire")]
+                public struct TireClip { public int Amount; }
+
+                [TimelineSystemMember(typeof(HitSystem))]
+                public struct HitTrack : ITlTrack<HitClip>
+                {
+                    [Pulse(typeof(HitKind), On = ClipEvent.Start)]
+                    public static int Start(in TlFrame<HitClip> frame) => frame.Clip.Amount;
+                }
+
+                [TimelineSystemMember(typeof(TireSystem))]
+                public struct TireTrack : ITlTrack<TireClip>
+                {
+                    [Pulse(typeof(TireKind), On = ClipEvent.Start)]
+                    public static int Start(in TlFrame<TireClip> frame) => frame.Clip.Amount;
+                }
+
+                [TimelineSystem]
+                public ref partial struct HitSystem
+                {
+                    public Span<Health> Health;
+                }
+
+                [TimelineSystem]
+                public ref partial struct TireSystem
+                {
+                    public Span<Stamina> Stamina;
+                }
+            }
+            """;
+        var disjointFused = Assert.Single(RunUnity(disjoint), s => s.Name == "TlUnity.Fused.g.cs").Text;
+        Assert.DoesNotContain("__orderedLanes", disjointFused, StringComparison.Ordinal);
+        Assert.Contains("KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, 0ul);", disjointFused, StringComparison.Ordinal);
+
+        const string warHazard = """
+            using System;
+            using Tl;
+
+            namespace WarFused
+            {
+                [TlState]
+                public partial struct Health { public int Value; }
+
+                [TlState]
+                public partial struct Shield { public int Value; }
+
+                [TimelineKind(Accepts = KindEntries.Pulses)]
+                public struct PeekKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, in Health health, ref Shield shield) => shield.Value += health.Value > total ? 1 : 0;
+                }
+
+                [TimelineKind(Combine = KindCombine.Sum)]
+                public struct HealKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, ref Health health) => health.Value += total;
+                }
+
+                [TlClip("WarFused/Peek")]
+                public struct PeekClip { public int Threshold; }
+
+                [TlClip("WarFused/Heal")]
+                public struct HealClip { public int Amount; }
+
+                [TimelineSystemMember(typeof(PeekSystem))]
+                public struct PeekTrack : ITlTrack<PeekClip>
+                {
+                    [Pulse(typeof(PeekKind), On = ClipEvent.Start)]
+                    public static int Start(in TlFrame<PeekClip> frame) => frame.Clip.Threshold;
+                }
+
+                [TimelineSystemMember(typeof(HealSystem))]
+                public struct HealTrack : ITlTrack<HealClip>
+                {
+                    [Feeds(typeof(HealKind))]
+                    public static int Evaluate(in TlFrame<HealClip> frame) => frame.Clip.Amount;
+                }
+
+                [TimelineSystem]
+                public ref partial struct PeekSystem
+                {
+                    public ReadOnlySpan<Health> Health;
+                    public Span<Shield> Shield;
+                }
+
+                [TimelineSystem]
+                public ref partial struct HealSystem
+                {
+                    public Span<Health> Health;
+                }
+            }
+            """;
+        var warFused = Assert.Single(RunUnity(warHazard), s => s.Name == "TlUnity.Fused.g.cs").Text;
+        Assert.Contains("__orderedLanes |= 1ul << __kid0;", warFused, StringComparison.Ordinal);
+        Assert.Contains("KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, DenseEnabled ? __orderedLanes : 0ul);", warFused, StringComparison.Ordinal);
     }
 
     static Dictionary<string, string> GeneratedMap(GeneratorDriver driver)

@@ -165,6 +165,8 @@ namespace Tl.Unity
         public ulong SpanKinds;
         public ulong LaneKinds;
         public ulong Lanes;
+        public ulong OrderedLaneKinds;
+        public ulong OrderedLanes;
         public byte* Table;
         public int Stride;
         public int CellLane;
@@ -192,10 +194,14 @@ namespace Tl.Unity
         public bool Fits => Half > 0;
 
         public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds)
+            => Register(dense, spanKinds, laneKinds, 0ul);
+
+        public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds, ulong orderedLanes)
         {
-            if (dense == null || dense->RegisteredSpanKinds == spanKinds && dense->LaneKinds == laneKinds) return;
+            if (dense == null || dense->RegisteredSpanKinds == spanKinds && dense->LaneKinds == laneKinds && dense->OrderedLaneKinds == orderedLanes) return;
             dense->RegisteredSpanKinds = spanKinds;
             dense->LaneKinds = laneKinds;
+            dense->OrderedLaneKinds = orderedLanes;
             dense->TableEpoch++;
         }
 
@@ -206,6 +212,7 @@ namespace Tl.Unity
             dense->BuiltEpoch = dense->TableEpoch;
             dense->SpanKinds = dense->RegisteredSpanKinds;
             dense->WalkedLanes = 0;
+            dense->OrderedLanes = 0;
             dense->Ready = false;
             Free(dense->Leave);
             dense->Leave = null;
@@ -215,6 +222,7 @@ namespace Tl.Unity
                 if ((dense->LaneKinds >> k & 1) != 0 && index.PulseValuesTable[k].Data != null)
                     lanes |= 1ul << k;
             dense->Lanes = lanes;
+            dense->OrderedLanes = lanes & dense->OrderedLaneKinds;
             for (var t = 0; t < index.TimelineCount; t++)
             {
                 var eligible = index.SpanMeta[t] != 0;
