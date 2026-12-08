@@ -136,48 +136,107 @@ jobs:
           import os
           from pathlib import Path
           import re
+          import subprocess
           import xml.etree.ElementTree as ET
+          from collections import Counter
+          from functools import lru_cache
 
           d = Path(os.environ['TL80_REPORTS'])
           driver = d / 'driver.log'
-          if not driver.is_file():
+          try:
+              driver_lines = driver.read_text(encoding='utf-8', errors='replace').splitlines()
+          except OSError:
               raise SystemExit('Windows Unity did not produce a suite receipt.')
           receipts = []
-          for line in driver.read_text(encoding='utf-8', errors='replace').splitlines():
+          for line in driver_lines:
               if re.fullmatch(r'(EditMode|PlayMode) exit=\d+ errorCS=\d+ total=\d+ passed=\d+ failed=\d+ skipped=\d+', line):
                   receipts.append(line.split(' ', 1)[0])
                   print(line)
           dense = 'KindPure.DenseOracleTests.PublicationBetweenTickAndFusedRetainsTheOldCrossingExactlyOnce'
           held = 'KindGame.KindRuleTests.AdmittedGamePulseSurvivesTwoOmittedFramesWithoutRepublishing'
           required = {f'{dense}({i})' for i in range(5)} | {f'{held}({v})' for v in ('false', 'true')}
+          ident = r'[A-Za-z_][A-Za-z0-9_]*'
+          qualified = rf'{ident}(?:\.{ident})+'
+          declaration = re.compile(
+              r'(?m)((?:^[ \t]*\[[^\n]*\][ \t]*\n)+)'
+              r'([ \t]*)(?:public|internal)[ \t]+(?:(?:static|unsafe|async|override|new)[ \t]+)*'
+              rf'(?:{ident}\.)*{ident}[ \t]+({ident})[ \t]*\(')
+          nunit = re.compile(r'(?m)^[ \t]*\[(?:Test|TestCase|TestCaseSource|Theory|UnityTest)\b')
+
+          @lru_cache(maxsize=None)
+          def git(*args):
+              result = subprocess.run(['git', *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+              return result.stdout.decode('utf-8-sig', errors='replace') if result.returncode == 0 else ''
+
+          @lru_cache(maxsize=None)
+          def owned_method(fixture, method):
+              if not re.fullmatch(qualified, fixture) or not re.fullmatch(ident, method):
+                  return None
+              namespace, typ = fixture.rsplit('.', 1)
+              for file in git('ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', 'com.tl.unity/Tests/').split('\0'):
+                  if not file.endswith('/' + typ + '.cs'):
+                      continue
+                  source = git('show', 'HEAD:' + file)
+                  namespaces = re.findall(rf'(?m)^[ \t]*namespace[ \t]+({qualified}|{ident})[ \t]*(?:[;{{]|$)', source)
+                  scopes = list(re.finditer(rf'(?m)^([ \t]*)(?:(?:public|internal|sealed|unsafe|partial|abstract)[ \t]+)*class[ \t]+{typ}\b', source))
+                  if namespaces != [namespace] or len(scopes) != 1:
+                      continue
+                  indent = scopes[0].group(1)
+                  body = source[scopes[0].end():]
+                  end = re.search(rf'(?m)^{re.escape(indent)}\}}', body)
+                  if end and any(n == method and padding in (indent + '    ', indent + '\t') and nunit.search(attrs)
+                                 for attrs, padding, n in declaration.findall(body[:end.start()])):
+                      return f'{namespace}.{typ}.{method}'
+              return None
+
           seen, ok = set(), receipts == ['EditMode', 'PlayMode']
           for mode in ('EditMode', 'PlayMode'):
               try:
                   root = ET.parse(d / f'{mode}.xml').getroot()
                   cases = list(root.iter('test-case'))
-                  ok &= root.tag == 'test-run' and int(root.attrib.get('total', '0')) > 0 and bool(cases)
-              except (ET.ParseError, OSError, ValueError):
+                  failed = int(root.attrib['failed'])
+                  ok &= root.tag == 'test-run' and int(root.attrib.get('total', '0')) > 0 and bool(cases) and failed == 0
+              except (ET.ParseError, KeyError, OSError, ValueError):
                   print(f'{mode}: missing or invalid NUnit receipt.')
                   ok = False
                   continue
+              unexpected = Counter()
+              known_failed = 0
               for case in cases:
                   name = case.attrib.get('fullname', '')
+                  result = case.attrib.get('result')
                   if name.startswith(held):
                       name = held + name[len(held):].lower()
                   if name not in required or name.startswith(dense) and mode != 'EditMode':
+                      if result == 'Failed':
+                          try:
+                              method = owned_method(case.attrib.get('classname', ''), case.attrib.get('methodname', ''))
+                          except OSError:
+                              method = None
+                          unexpected[method or 'redacted'] += 1
                       continue
                   seen.add(name)
-                  result = case.attrib.get('result')
+                  known_failed += result == 'Failed'
                   if result not in ('Passed', 'Failed', 'Skipped', 'Inconclusive'):
                       result = 'invalid'
                   print(f'{mode} {name} {result}')
                   ok &= result == 'Passed'
-              log = d / f'{mode}.log'
-              if not log.is_file():
+              missing = failed - known_failed - sum(unexpected.values())
+              if missing > 0:
+                  unexpected['redacted'] += missing
+              elif missing < 0:
+                  print(f'{mode}: inconsistent failure count.')
+                  ok = False
+              for name, count in sorted(unexpected.items()):
+                  if count:
+                      print(f'{mode} unexpected failure: {name} ({count} case(s))')
+              ok &= not unexpected
+              try:
+                  lines = (d / f'{mode}.log').read_text(encoding='utf-8', errors='replace').splitlines()
+              except OSError:
                   print(f'{mode}: missing Unity receipt.')
                   ok = False
                   continue
-              lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
               for line in lines:
                   if re.fullmatch(r'TL80 (crossing=[0-4] denseRows=\d+ entries=\d+ lanes=\d+|omitted=(True|False) scanBeforeEnable=(True|False))', line.strip()):
                       print(f'{mode} {line.strip()}')
