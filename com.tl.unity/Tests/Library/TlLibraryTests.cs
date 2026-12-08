@@ -472,6 +472,36 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(disable ? 1000 : 975, game.Health(0));
         }
 
+        [Test]
+        public void PublishUpdatesDeferredBufferVersionsOnlyInChunksWithHits()
+        {
+            using var original = new KindGameBlobs();
+            using var changed = new KindGameBlobs(waltzSpeed: 8);
+            using var game = new KindWorld(2, false, world => FromBlobs(world, original));
+            var hit = FireStompPulse(game);
+            DeferStompPulse(game, hit);
+            var clean = game.Rows[1];
+            Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(clean, true).Length);
+            Assert.AreNotEqual(game.Entities.GetChunk(hit), game.Entities.GetChunk(clean));
+            var hitBefore = DeferredVersion(hit);
+            var cleanBefore = DeferredVersion(clean);
+
+            Register(game, changed, "waltz");
+
+            Assert.AreNotEqual(hitBefore, DeferredVersion(hit));
+            Assert.AreEqual(cleanBefore, DeferredVersion(clean));
+            game.Entities.SetEnabled(hit, true);
+            game.Step();
+            Assert.AreEqual(975, game.Health(0));
+            Assert.AreEqual(1000, game.Health(1));
+
+            uint DeferredVersion(Entity row)
+            {
+                var handle = game.Entities.GetBufferTypeHandle<DeferredKindPulse>(true);
+                return game.Entities.GetChunk(row).GetChangeVersion(ref handle);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RemovingTheKindDiscardsItsQueuedHits(bool deferred)

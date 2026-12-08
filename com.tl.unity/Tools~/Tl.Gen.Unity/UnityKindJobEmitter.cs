@@ -549,31 +549,27 @@ namespace Tl.Gen.Unity
             W(writer, "var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);");
             W(writer, "var __buffer = __disabledEntries[__row];");
             W(writer, "var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);");
+            W(writer, "var __entries = (byte*)__buffer.GetUnsafePtr();");
+            W(writer, "var __stride = sizeof(" + info.Entry + ");");
+            W(writer, "var __kept = 0;");
+            W(writer, "for (var __i = 0; __i < __buffer.Length; __i++)");
+            W(writer, "{");
+            W(writer, "var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);");
+            W(writer, "if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }");
+            W(writer, "if (__i != __kept)");
+            W(writer, "{");
+            W(writer, "__sides.Move(__i, __kept, __entry->Flags);");
+            W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long)__kept * __stride, __entry, __stride);");
+            W(writer, "}");
+            W(writer, "__kept++;");
+            W(writer, "}");
+            W(writer, "if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);");
             if (info.Decl.Accepts == 1)
             {
-                W(writer, "__sides.Clear();");
-                W(writer, "__buffer.Clear();");
+                W(writer, "if (__kept == 0) __disabledActive[__row] = false;");
+                if (info.Decl.PrecombinedPulses)
+                    W(writer, "else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);");
             }
-            else
-            {
-                W(writer, "var __entries = (byte*)__buffer.GetUnsafePtr();");
-                W(writer, "var __stride = sizeof(" + info.Entry + ");");
-                W(writer, "var __kept = 0;");
-                W(writer, "for (var __i = 0; __i < __buffer.Length; __i++)");
-                W(writer, "{");
-                W(writer, "var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);");
-                W(writer, "if ((__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }");
-                W(writer, "if (__i != __kept)");
-                W(writer, "{");
-                W(writer, "__sides.Move(__i, __kept, __entry->Flags);");
-                W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long)__kept * __stride, __entry, __stride);");
-                W(writer, "}");
-                W(writer, "__kept++;");
-                W(writer, "}");
-                W(writer, "if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);");
-            }
-            if (info.Decl.Accepts == 1)
-                W(writer, "if (__buffer.Length == 0) __disabledActive[__row] = false;");
             W(writer, "}");
             W(writer, "}");
             W(writer, "}");

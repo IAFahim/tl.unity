@@ -52,9 +52,23 @@ for (var __bits = __word == 0 ? __a0.ULong0 & ~__e0.ULong0 & __m0 : __a0.ULong1 
 var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
 var __buffer = __disabledEntries[__row];
 var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
-__sides.Clear();
-__buffer.Clear();
-if (__buffer.Length == 0) __disabledActive[__row] = false;
+var __entries = (byte*)__buffer.GetUnsafePtr();
+var __stride = sizeof(global::KindGame.DamageEntry);
+var __kept = 0;
+for (var __i = 0; __i < __buffer.Length; __i++)
+{
+var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);
+if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }
+if (__i != __kept)
+{
+__sides.Move(__i, __kept, __entry->Flags);
+global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long)__kept * __stride, __entry, __stride);
+}
+__kept++;
+}
+if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);
+if (__kept == 0) __disabledActive[__row] = false;
+else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);
 }
 }
 }
