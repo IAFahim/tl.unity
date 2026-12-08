@@ -4,6 +4,8 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Tl.Unity.KindsPure.Tests")]
+
 namespace Tl.Unity
 {
     public unsafe struct TimelineSnapshot : IDisposable
