@@ -43,6 +43,8 @@ jobs:
           echo "UNITY=$editor" >> "$GITHUB_ENV"
           echo "testing on Unity $(basename "$(dirname "$(dirname "$editor")")")"
       - run: bash eng/test-com-tl-unity.sh
+        env:
+          TL_UNITY_PROBE: ${{ runner.temp }}/tl80-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: com-tl-unity-reports, path: artifacts/com-tl-unity}

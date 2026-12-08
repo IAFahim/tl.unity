@@ -1582,6 +1582,74 @@ namespace KindPure
             Assert.AreEqual(initial, Stamina());
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(4)]
+        public unsafe void PublicationBetweenTickAndFusedRetainsTheOldCrossingExactlyOnce(int publication)
+        {
+            bool startsChanged = publication == 4;
+            var expected = startsChanged ? 4 : 3;
+            var first = startsChanged ? _second : _first;
+            var next = publication == 2 ? _first : _second;
+            using var witness = new PureWorld(1, first, false);
+            using var world = new PureWorld(1, first, next, false, PureRows.Eager, true);
+            witness.Start(0, PureControls.Loop, 9);
+            for (int i = 0; i < 3; i++) witness.Step(true);
+            witness.Entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(0, witness.Entities.GetComponentData<Movement_StaminaData>(witness.Rows[0]).Value.Value);
+            witness.Step(true, true, runKinds: false);
+            witness.Entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(0, witness.Entities.GetComponentData<Movement_StaminaData>(witness.Rows[0]).Value.Value);
+            witness.MovementHandle.Update(witness.World.Unmanaged);
+            witness.Entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(expected, witness.Entities.GetComponentData<Movement_StaminaData>(witness.Rows[0]).Value.Value);
+            var manager = world.Entities;
+            var row = world.Rows[0];
+            using var library = manager.CreateEntityQuery(typeof(TimelineLibrary));
+            world.Start(0, PureControls.Loop, 9);
+            for (int i = 0; i < 3; i++) world.Step(true);
+            manager.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            var slot = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(manager, row, &slot, 1));
+            Assert.AreEqual(11, slot.Tick);
+            var published = library.GetSingleton<TimelineLibrary>();
+            var kinds = published.Kinds;
+            var stat = kinds.KindOf(StatChangeKind.Id);
+            Assert.That(stat, Is.InRange(0, kinds.KindCount - 1));
+            Assert.IsTrue(kinds.PulseLanes != null && kinds.ThreadCount > 0);
+            Assert.AreEqual(0, CountPendingHits(in kinds, stat));
+            Assert.AreEqual(0, manager.GetBuffer<StatChangeEntry>(row, true).Length);
+            Assert.AreEqual(0, Stamina());
+
+            world.Step(true, true, runKinds: false);
+            manager.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, TimelineTicks.Read(manager, row, &slot, 1));
+            Assert.AreEqual(PureControls.Loop, slot.Timeline);
+            Assert.AreEqual(12, slot.Tick);
+            Assert.AreEqual(0, Stamina());
+            UnityEngine.Debug.Log("TL80 crossing=" + publication + " denseRows=" + world.DenseRows() +
+                " entries=" + manager.GetBuffer<StatChangeEntry>(row, true).Length + " lanes=" + CountPendingHits(in kinds, stat));
+            if (publication == 1) world.HotSwapLibrary(false);
+            if (publication == 2 || publication == 3) world.HotSwapLibrary(true);
+            var current = library.GetSingleton<TimelineLibrary>();
+            Assert.AreEqual(publication == 0 || publication == 1 || publication == 4, current.Kinds.Stamp == published.Kinds.Stamp);
+            Assert.AreEqual(publication == 0 || publication == 4, current.Generation == published.Generation);
+            Assert.AreEqual(current.Generation, current.Kinds.Publication);
+            for (int i = 0; i < 2; i++)
+            {
+                world.MovementHandle.Update(world.World.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+                Assert.AreEqual(expected, Stamina(), "immediate fused update " + i);
+            }
+            world.Step(true);
+            manager.CompleteAllTrackedJobs();
+            Assert.AreEqual(expected, Stamina(), "next tick");
+            int Stamina() => manager.GetComponentData<Movement_StaminaData>(row).Value.Value;
+        }
+
         [Test]
         public unsafe void RestoringAfterPublicationReplaysOnlyTheAdmittedPulse()
         {
