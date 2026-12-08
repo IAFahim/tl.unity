@@ -1087,6 +1087,48 @@ namespace KindGame
         }
 
         [Test]
+        public void ReturningWhileKindDisabledKeepsTheAdmittedPulseUntilFirstEligibleRead()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            entities.AddComponent<Disabled>(row);
+            Steps(2);
+            entities.CompleteAllTrackedJobs();
+            entities.RemoveComponent<Disabled>(row);
+            var before = EntryVersion();
+            Observe();
+            Assert.AreEqual(before, EntryVersion());
+            Assert.AreEqual(1000, _game.Health(0));
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row, true).Length);
+            entities.SetComponentEnabled<DamageEnabled>(row, true);
+            Observe();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row, true).Length);
+            var quiet = EntryVersion();
+            Observe();
+            Assert.AreEqual(983, _game.Health(0));
+            Assert.AreEqual(quiet, EntryVersion());
+            Assert.AreEqual(1000, _game.Health(1));
+
+            void Observe()
+            {
+                _game.VitalsHandle.Update(_game.World.Unmanaged);
+                entities.CompleteAllTrackedJobs();
+            }
+
+            uint EntryVersion()
+            {
+                var handle = entities.GetBufferTypeHandle<DamageEntry>(true);
+                return entities.GetChunk(row).GetChangeVersion(ref handle);
+            }
+        }
+
+        [Test]
         public void DisabledGamePulseDoesNotReplayAfterLibraryRepublish()
         {
             _game.Step();

@@ -3,17 +3,18 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows=0 ;; esac
 native() { if [ "$windows" = 1 ]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
-unity="${UNITY:-$(python3 "$root/eng/unity_editor.py" editor)}"
+python="${TL_UNITY_PYTHON:-python3}"
+unity="${UNITY:-$("$python" "$root/eng/unity_editor.py" editor)}"
 [ -x "$unity" ] || { echo "no Unity editor at $unity; set UNITY" >&2; exit 1; }
 version="$(basename "$(dirname "$(dirname "$unity")")")"
 probe="${TL_UNITY_PROBE:-${XDG_CACHE_HOME:-$HOME/.cache}/tl-unity-probe-$version}"
-out="$root/artifacts/com-tl-unity"
+out="${TL_UNITY_REPORTS:-$root/artifacts/com-tl-unity}"
 bash "$root/eng/sync-tl-core.sh" --check || exit 1
 bash "$root/eng/build-generators.sh" --check || exit 1
 bash "$root/eng/sync-tl-bake.sh" --check || exit 1
 bash "$root/eng/check-two-assembly.sh" >/dev/null || exit 1
 bash "$root/eng/sync-parity.sh" --check >/dev/null || exit 1
-python3 "$root/eng/check-force-demo-sample.py" >/dev/null || { python3 "$root/eng/check-force-demo-sample.py"; exit 1; }
+"$python" "$root/eng/check-force-demo-sample.py" >/dev/null || { "$python" "$root/eng/check-force-demo-sample.py"; exit 1; }
 if [ "$windows" = 1 ]; then
   open="$(powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='Unity.exe'\" | ForEach-Object { \$_.CommandLine }" | tr -d '\r' | grep -F -i -- "$(native "$probe")" || true)"
 else

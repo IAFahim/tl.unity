@@ -1650,6 +1650,38 @@ namespace KindPure
             int Stamina() => manager.GetComponentData<Movement_StaminaData>(row).Value.Value;
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RepeatedPublicationDoesNotDropOrRepeatADenseCrossing(bool consumeBeforePublish)
+        {
+            using var world = new PureWorld(1, _first, _second, false, PureRows.Eager, true);
+            world.Start(0, PureControls.Loop, 9);
+            for (int i = 0; i < 3; i++) world.Step(true);
+            world.Entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(0, Stamina());
+            world.Step(true, true, runKinds: false);
+            world.Entities.CompleteAllTrackedJobs();
+            if (consumeBeforePublish) Observe();
+            Assert.AreEqual(consumeBeforePublish ? 3 : 0, Stamina());
+            world.HotSwapLibrary(true);
+            world.HotSwapLibrary(false);
+            Observe();
+            Assert.AreEqual(3, Stamina());
+            Observe();
+            world.Step(true);
+            world.Entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(3, Stamina());
+
+            void Observe()
+            {
+                world.MovementHandle.Update(world.World.Unmanaged);
+                world.Entities.CompleteAllTrackedJobs();
+            }
+
+            int Stamina() => world.Entities.GetComponentData<Movement_StaminaData>(world.Rows[0]).Value.Value;
+        }
+
         [Test]
         public unsafe void RestoringAfterPublicationReplaysOnlyTheAdmittedPulse()
         {
@@ -1845,6 +1877,7 @@ namespace KindPure
             using var destination = new PureWorld(0, _first, true);
             destination.Step(true);
             destination.Step(true);
+            destination.Entities.CompleteAllTrackedJobs();
             using (var libraries = destination.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
             {
                 var dstIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
@@ -1904,6 +1937,7 @@ namespace KindPure
                 game.Start(0, PureControls.Loop, 9);
                 for (var step = 0; step < 3; step++) game.Step(true);
             }
+            source.Entities.CompleteAllTrackedJobs();
             using (var libraries = source.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
             {
                 var srcIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
