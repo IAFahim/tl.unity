@@ -6,10 +6,12 @@ using System.Reflection;
 using Tl.Gen.Tlb;
 using Unity.Entities;
 using UnityEditor;
-using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.Timeline;
+using CompilationPipeline = UnityEditor.Compilation.CompilationPipeline;
 using EntitiesHash = Unity.Entities.Hash128;
+using ProjectInfo = UnityEditor.Compilation.ProjectInfo;
+using ProjectTarget = UnityEditor.Compilation.ProjectTarget;
 
 namespace Tl.Unity.Editor
 {
