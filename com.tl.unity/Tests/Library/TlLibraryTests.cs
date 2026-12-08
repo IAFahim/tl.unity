@@ -431,6 +431,24 @@ namespace Tl.Unity.Library.Tests
 
         [Test]
         public void ACloneCannotUseHistoryFromBeforeItsLibraryWasPublished()
+        {
+            using var blobs = new KindGameBlobs(vaultStamina: 3);
+            using var nextBlobs = new KindGameBlobs(vaultStamina: 5);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            game.Start(0, KindWorld.Vault);
+            for (var i = 0; i < 5; i++) game.Step();
+            var prefab = game.Rows[0];
+            Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+            game.Entities.AddComponent<Prefab>(prefab);
+            Register(game, nextBlobs, "vault");
+            game.Rows[0] = game.Entities.Instantiate(prefab);
+
+            game.Step(false);
+            Assert.IsFalse(Array.Exists(game.Slots(0), slot => slot.Timeline == KindWorld.Vault));
+            for (var i = 0; i < 5; i++) game.Step(false);
+            Assert.AreEqual(3, game.Stamina(0));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public unsafe void ACloneRewindsLikeAFreshPlaybackAfterANextHandover(bool publish)
