@@ -329,7 +329,7 @@ namespace Tl.Gen.Unity
                 var ctx = BindsContext(shape, kind.ApplyParams);
                 if (!ctx)
                     foreach (var f in FeedersOf(assignment, kind))
-                        if (BindsContext(shape, f.feeder.Method.Params)) { ctx = true; break; }
+                        if (NeedsLiveFeeder(shape, f.feeder)) { ctx = true; break; }
                 if (values.Contains(k) && kind.Group.Length == 0 && kind.IdleParams is null && !ctx)
                     curRun.Add(k);
                 else

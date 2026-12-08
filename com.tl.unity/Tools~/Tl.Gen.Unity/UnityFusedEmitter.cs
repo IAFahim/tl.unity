@@ -54,7 +54,7 @@ namespace Tl.Gen.Unity
                 if (kind.Accepts == 1 && !kind.PrecombinedPulses) return false;
                 if (kind.Accepts > 1) return false;
                 foreach (var feeder in FeedersOf(assignment, kind))
-                    if (BindsContext(shape, feeder.feeder.Method.Params)) return false;
+                    if (NeedsLiveFeeder(shape, feeder.feeder)) return false;
             }
             var values = 0;
             foreach (var info in kinds)

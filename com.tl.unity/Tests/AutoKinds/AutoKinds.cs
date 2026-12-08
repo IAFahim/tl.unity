@@ -45,6 +45,15 @@ namespace AutoKinds
         public static float Evaluate(in TlFrame<GlowClip> frame) => frame.Clip.Amount;
     }
 
+    [TlClip("AutoKinds/Echo")]
+    public struct EchoClip { public int Factor; }
+
+    public struct EchoTrack : ITlTrack<EchoClip>
+    {
+        [Pulse(typeof(ChimeKind), On = ClipEvent.Start)]
+        public static int Ring(in TlFrame<EchoClip> frame, in Chime chime) => frame.Clip.Factor * chime.Count;
+    }
+
     public struct Ding
     {
         public int Rings;

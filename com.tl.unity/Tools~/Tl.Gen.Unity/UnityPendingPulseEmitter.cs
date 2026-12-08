@@ -7,8 +7,12 @@ namespace Tl.Gen.Unity
     {
         static string PulseFrames(string id) => "global::TlUnityGenerated.TlPendingPulseFrames_" + id;
 
-        static bool CapturesPulseFrames(Shape shape, List<(int consumer, FeederDecl feeder)> feeders)
-            => feeders.Any(item => item.feeder.Trigger != FeederTrigger.Span && BindsContext(shape, item.feeder.Method.Params));
+        static bool NeedsLiveFeeder(Shape shape, FeederDecl feeder, bool owned = true)
+            => BindsContext(shape, feeder.Method.Params) || owned && feeder.Trigger != FeederTrigger.Span &&
+                feeder.Method.Params.Any(p => p.Kind is ConsumerParamKind.Column or ConsumerParamKind.ColumnReadOnly);
+
+        static bool CapturesPulseFrames(Shape shape, List<(int consumer, FeederDecl feeder)> feeders, bool owned = true)
+            => feeders.Any(item => item.feeder.Trigger != FeederTrigger.Span && NeedsLiveFeeder(shape, item.feeder, owned));
 
         internal static string EmitPendingPulses(string id, int key,
             List<(UnitySystemModel model, SystemAssignment assignment, int index, List<UnityKindInfo> kinds)> models)
@@ -32,7 +36,7 @@ namespace Tl.Gen.Unity
                     var name = "TlPendingPulseJob_" + id + "_" + calls.Count;
                     calls.Add("global::" + ns + "." + name + ".Run(manager, index, kinds, parameters);");
                     var shape = FeedShapeOf(model, assignment, new[] { kind }, true);
-                    var archive = CapturesPulseFrames(shape, feeders) ? PulseFrames(id) : "";
+                    var archive = CapturesPulseFrames(shape, feeders, !kind.Foreign) ? PulseFrames(id) : "";
                     savesFrames |= archive.Length != 0;
                     EmitPendingPulseJob(writer, model, assignment, index, kind, feeders, shape, name, key, archive);
                 }

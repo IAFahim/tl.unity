@@ -252,6 +252,50 @@ namespace Tl.Unity.Tracks.Tests
             Assert.AreEqual(-1, entities.GetComponentData<AutoKinds.Lamp>(row).Ends);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EachPendingPulseUsesItsOriginalFrameAndTheCurrentRow(bool publish)
+        {
+            var timeline = Timeline("Echo");
+            var clips = new List<AutoKinds_EchoClip_TlData>();
+            for (var i = 0; i < 2; i++)
+            {
+                var track = timeline.CreateTrack<TlTrack>(null, "Echo" + i);
+                track.Template = new AutoKinds_EchoClip_TlData();
+                var clip = track.CreateClip<TlClip>();
+                clip.start = 0;
+                clip.duration = 1;
+                var data = (AutoKinds_EchoClip_TlData)((TlClip)clip.asset).Data;
+                data.Factor = 1;
+                clips.Add(data);
+            }
+            var assembly = typeof(AutoKinds.EchoTrack).Assembly;
+            using var original = PackTestLibrary(timeline, assembly);
+            foreach (var clip in clips) clip.Factor = 9;
+            using var changed = PackTestLibrary(timeline, assembly);
+            using var world = new World("RowPulse");
+            var entities = world.EntityManager;
+            original.Publish(entities);
+            var row = entities.CreateEntity(typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(AutoKinds.Chime));
+            entities.SetComponentData(row, new AutoKinds.Chime { Count = 1 });
+            var reach = world.CreateSystem<TlKindReachSystem>();
+            var tick = world.CreateSystem<TimelineKindTickSystem>();
+            var jobs = assembly.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs", true);
+            var apply = world.CreateSystem(typeof(TlKindSystem<>).MakeGenericType(jobs));
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, original.Find("Echo")));
+            reach.Update(world.Unmanaged);
+            tick.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(2, entities.GetBuffer<AutoKinds.ChimeKindEntry>(row, true).Length);
+            if (publish) changed.Publish(entities);
+            Assert.AreEqual(1, entities.GetComponentData<AutoKinds.Chime>(row).Count);
+            apply.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(4, entities.GetComponentData<AutoKinds.Chime>(row).Count);
+            Assert.AreEqual(0, entities.GetBuffer<AutoKinds.ChimeKindEntry>(row, true).Length);
+            Assert.AreEqual(0, entities.GetBuffer<KindEntryProvenance>(row, true).Length);
+        }
+
         static TlLibrary PackTestLibrary(TimelineAsset timeline, params Assembly[] kindSources)
         {
             var catalog = global::Tl.Gen.Tlb.LibraryBake.Kinds(kindSources);
