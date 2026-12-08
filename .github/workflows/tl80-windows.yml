@@ -192,7 +192,7 @@ jobs:
           recorder_fixture = 'Tl.Unity.Record.Tests.TlFrameRecorderTests'
           recorder_case = recorder_fixture + '.RecordsTicksAndPositionsDeterministicallyAndWarnsWithoutGraphics'
           recorder_file = 'com.tl.unity/Tests/Record/TlFrameRecorderTests.cs'
-          recorder_pin = '7b5310a8bc5e4ff16c6138ec18424586c65efe93'
+          recorder_pin = 'ca2cb2a4942a1b6d180be39a9ab9ea123dedf2da'
           recorder_ranges = (
               (29, 46, 'fixture-cleanup'), (51, 60, 'scene-setup'), (62, 64, 'graphics-warning'),
               (66, 76, 'capture-start-or-wait'), (77, 79, 'play-session-lifetime'),
@@ -214,6 +214,10 @@ jobs:
                   match = location.search(frame)
                   if match:
                       line = int(next(n for n in match.groups() if n))
+                      if line == 106:
+                          anchor = re.search(r'(?m)^[ \t]*tick 20 present; TL80 anchor ((?:on-time|late)-(?:even|odd))[ \t]*\r?$', case.findtext('failure/message', '')[:8192])
+                          if anchor:
+                              return 'tick-anchor-' + anchor.group(1)
                       return next((stage for first, last, stage in recorder_ranges if first <= line <= last), 'unmapped')
               return 'no-source-frame'
 

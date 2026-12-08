@@ -103,7 +103,7 @@ namespace Tl.Unity.Record.Tests
             foreach (var row in rows)
                 byTick[row.Tick] = row.Position;
 
-            Assert.IsTrue(byTick.ContainsKey(20), "tick 20 present");
+            Assert.IsTrue(byTick.ContainsKey(20), "tick 20 present; TL80 anchor " + (rows[0].Tick <= 20 ? "on-time-" : "late-") + ((rows[0].Tick & 1) == 0 ? "even" : "odd"));
             Assert.IsTrue(byTick.ContainsKey(60), "tick 60 present");
             Assert.IsTrue(byTick.ContainsKey(100), "tick 100 present");
             Assert.AreEqual(0f, byTick[20].x, 1e-3f, "before clip start");
