@@ -1877,6 +1877,7 @@ namespace KindPure
             using var destination = new PureWorld(0, _first, true);
             destination.Step(true);
             destination.Step(true);
+            destination.Entities.CompleteAllTrackedJobs();
             using (var libraries = destination.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
             {
                 var dstIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
@@ -1936,6 +1937,7 @@ namespace KindPure
                 game.Start(0, PureControls.Loop, 9);
                 for (var step = 0; step < 3; step++) game.Step(true);
             }
+            source.Entities.CompleteAllTrackedJobs();
             using (var libraries = source.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
             {
                 var srcIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
