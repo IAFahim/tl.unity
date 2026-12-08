@@ -577,18 +577,25 @@ namespace Tl.Unity.Library.Tests
             from.DestroyEntity(orphanRow);
 
             const int batchCount = 70_000;
-            using var batch = new NativeArray<Entity>(batchCount, Allocator.Temp);
-            batch[0] = template;
-            using var clones = batch.GetSubArray(1, batchCount - 1);
-            from.Instantiate(template, clones);
-            using var copies = new NativeArray<Entity>(batchCount, Allocator.Temp);
-            TimelineTicks.CopyEntitiesFrom(into, from, batch, copies);
-            for (var i = 0; i < batchCount; i++)
+            var batch = new NativeArray<Entity>(batchCount, Allocator.Temp);
+            try
             {
-                var side = into.GetBuffer<PlaybackSideState>(copies[i], true);
-                Assert.AreEqual(1, side.Length);
-                Assert.AreEqual(42u, side[0].InstanceKey);
-                Assert.IsTrue(side[0].History.Empty);
+                batch[0] = template;
+                var clones = batch.GetSubArray(1, batchCount - 1);
+                from.Instantiate(template, clones);
+                using var copies = new NativeArray<Entity>(batchCount, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(into, from, batch, copies);
+                for (var i = 0; i < batchCount; i++)
+                {
+                    var side = into.GetBuffer<PlaybackSideState>(copies[i], true);
+                    Assert.AreEqual(1, side.Length);
+                    Assert.AreEqual(42u, side[0].InstanceKey);
+                    Assert.IsTrue(side[0].History.Empty);
+                }
+            }
+            finally
+            {
+                batch.Dispose();
             }
 
             TimelineTicks.MoveEntitiesFrom(into, out var moved, from, movers);
