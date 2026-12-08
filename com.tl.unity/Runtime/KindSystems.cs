@@ -232,7 +232,7 @@ namespace Tl.Unity
             var denseStep = SystemAPI.GetSingleton<TimelineStep>().Forward ? 1 : -1;
             var denseForget = dense.Direction != denseStep;
             var walked = index.Dense != null && index.Dense->WalkSequence == dense.Sequence;
-            if (!walked && dense.Space != null && index.Dense != null && index.Dense->Ready &&
+            if (!walked && dense.Space != null && index.Dense != null && index.Dense->Ready && !index.Dense->DispatchingCarriedPulses &&
                 _spaceIndex == identity && _spaceGeneration == library.Generation)
                 state.Dependency = new KindRecoverDensePulsesJob
                 {

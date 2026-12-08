@@ -79,6 +79,7 @@ namespace Tl.Unity
 
         public IEnumerable<KeyValuePair<Hash128, ushort>> Ids => _ids;
 
+        internal uint PublishedStamp => _publishedStamp;
         public List<ushort> Swapped { get; } = new List<ushort>();
 
         public static TlLibrary FromBytes(byte[] library)
@@ -116,36 +117,26 @@ namespace Tl.Unity
             var migrate = wasPublished && previous.Kinds.Stamp != _kinds.Stamp;
             using var deferredQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<DeferredKindPulse>()
                 .WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(manager);
-            using var deferredRows = deferredQuery.ToEntityArray(Allocator.Temp);
-            using var pending = migrate ? new KindIndex.PendingPulses(in previous.Kinds, in _kinds) : null;
-            if (pending != null)
-            {
-                foreach (var row in deferredRows)
-                    foreach (var hit in manager.GetBuffer<DeferredKindPulse>(row, true))
-                        if ((uint)hit.Provenance.Batch == previous.Generation && hit.Timeline != 0)
-                            pending.Capture(in hit);
-                pending.Prepare();
-            }
+            using var cells = new NativeHashMap<long, int>(0, Allocator.TempJob);
+            using var pending = migrate ? new KindIndex.PendingPulses(in previous.Kinds, in _kinds, cells) : null;
+            pending?.Prepare(manager, deferredQuery, previous.Generation);
             if (swapped == null && _publisher == manager.World && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
                 swapped = SwapsSincePublication();
-            TlTimelineSwapJob.Run(manager, _kinds, swapped);
+            var nextKinds = pending?.NextKinds ?? default;
+            TlTimelineSwapJob.Run(manager, _kinds, swapped, in previous.Kinds, nextKinds);
             var component = Component;
             component.Generation = KindStamps.Next();
             component.Kinds.Publication = component.Generation;
-            foreach (var row in deferredRows)
-            {
-                var hits = manager.GetBuffer<DeferredKindPulse>(row);
-                var kept = 0;
-                for (var i = 0; i < hits.Length; i++)
+            if (!deferredQuery.IsEmptyIgnoreFilter)
+                new KindIndex.RemapDeferredPulses
                 {
-                    var hit = hits[i];
-                    if (!wasPublished || (uint)hit.Provenance.Batch != previous.Generation || hit.Timeline == 0 ||
-                        (pending != null && !pending.Remap(ref hit))) continue;
-                    hit.Provenance.Batch = (int)component.Generation;
-                    hits[kept++] = hit;
-                }
-                hits.ResizeUninitialized(kept);
-            }
+                    Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
+                    Cells = cells,
+                    NextKinds = nextKinds,
+                    PreviousGeneration = wasPublished ? previous.Generation : 0,
+                    Generation = component.Generation,
+                    Migrate = migrate,
+                }.ScheduleParallel(deferredQuery, default).Complete();
             if (replacing)
                 manager.SetComponentData(entity, component);
             else

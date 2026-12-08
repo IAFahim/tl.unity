@@ -700,10 +700,10 @@ namespace Tl.Unity
                 if (!apply) continue;
                 var lane = index.PulseLanes + i;
                 lane->Count = 0;
-                if (i % index.ThreadCount == 0) index.PulseValuesTable[kind] = index.NativePulseValues[kind];
+                if (i % index.ThreadCount == 0) index.DispatchPulseValues[kind] = index.NativePulseValues[kind];
                 if (carried)
                 {
-                    index.PulseValuesTable[kind] = index.CarriedPulseValues[kind];
+                    index.DispatchPulseValues[kind] = index.CarriedPulseValues[kind];
                     dispatchingCarried = true;
                 }
                 for (var h = 0; h < count; h++)

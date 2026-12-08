@@ -100,7 +100,7 @@ namespace Tl.Unity
                     FlushKind(k, baseLane);
                     Index.HeldBufferKinds[k] = 1;
                 }
-                if (Index.DispatchesCarriedPulses(k)) Index.PulseValuesTable[k] = Index.NativePulseValues[k];
+                if (Index.DispatchesCarriedPulses(k)) Index.DispatchPulseValues[k] = Index.NativePulseValues[k];
                 if (AllowFastPulses && Index.HasPulseTable(k) && Index.HeldBufferKinds[k] == 0)
                     fast |= 1ul << k;
             }
@@ -112,7 +112,7 @@ namespace Tl.Unity
         {
             var handleSet = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles);
             var mapped = KindHandleSet.IsMapped(handleSet, kind);
-            var pv = Index.PulseValuesTable + kind;
+            var pv = Index.DispatchPulseValues + kind;
             var canWrite = mapped && pv->Data != null;
             if (canWrite)
             {
@@ -854,6 +854,7 @@ namespace Tl.Unity
         public BufferAccessor<PlaybackCrossing> Crossings;
         public BufferAccessor<DeferredKindPulse> Deferred;
         public BufferAccessor<KindEntryProvenance> Provenance;
+        internal bool KeepPendingPulses;
 
         internal PlaybackSideRows Side(int row) => new PlaybackSideRows { Buffer = Sides.Length == 0 ? default : Sides[row] };
 
@@ -1041,7 +1042,7 @@ namespace Tl.Unity
 
         public void Purge(int row, byte slot)
         {
-            if (Deferred.Length != 0)
+            if (!KeepPendingPulses && Deferred.Length != 0)
             {
                 var pending = Deferred[row];
                 var kept = 0;
@@ -1071,7 +1072,7 @@ namespace Tl.Unity
                 for (var i = 0; i < length; i++)
                 {
                     var e = (global::Tl.KindEntry*)(data + (long)i * stride);
-                    if (e->Slot == slot && e->Timeline != 0)
+                    if (e->Slot == slot && e->Timeline != 0 && !(KeepPendingPulses && IsPendingPulse(e->Flags)))
                     {
                         sides.Drop(i, e->Flags);
                         continue;
@@ -1088,6 +1089,10 @@ namespace Tl.Unity
                 if (kept == 0) SetActive(row, kind, false);
             }
         }
+
+        static bool IsPendingPulse(global::Tl.KindEntryFlags flags)
+            => (flags & global::Tl.KindEntryFlags.Pulse) != 0 &&
+                (flags & (global::Tl.KindEntryFlags.Ready | global::Tl.KindEntryFlags.Deferred)) != 0;
 
         internal void FlushDeferred(int row)
         {

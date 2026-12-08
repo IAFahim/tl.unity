@@ -239,6 +239,9 @@ namespace Tl.Gen.Unity
                 W(writer, "var __h" + g + " = Kid" + g + " >= 0 && chunk.Has(ref Entry" + g + ");");
                 W(writer, "var __a" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Active" + g + ") : default;");
                 W(writer, "var __e" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Enabled" + g + ") : default;");
+                if (!kinds[g].Span)
+                    EmitDropDisabledPulses(writer, kinds[g].Info, "Kid" + g, "__a" + g, "__e" + g, "Entry" + g, "Active" + g,
+                        "(Skip >> " + kinds[g].System + " & 1) == 0 && ");
                 W(writer, "__l0 |= __a" + g + ".ULong0;");
                 W(writer, "__l1 |= __a" + g + ".ULong1;");
             }
@@ -766,7 +769,7 @@ namespace Tl.Gen.Unity
                 if (kind.Lane == "pick") table.Add("(__kid" + g + " < 0 || dense->KeyLanes[__kid" + g + "] >= 0)");
             }
             for (var g = 0; g < kinds.Count; g++)
-                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || index.HasPulseTable(__kid" + g + "))");
+                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || (*index.TablePulses >> __kid" + g + " & 1) != 0)");
             W(writer, "var __fits = " + string.Join(" && ", table) + ";");
             W(writer, "if (!__fits) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             W(writer, "var __spanKinds = 0ul;");
@@ -774,7 +777,7 @@ namespace Tl.Gen.Unity
             for (var g = 0; g < kinds.Count; g++)
             {
                 if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.PerEntity(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
-                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.HasPulseTable(__kid" + g + ")) __laneKinds |= 1ul << __kid" + g + ";");
+                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && (*index.TablePulses >> __kid" + g + " & 1) != 0) __laneKinds |= 1ul << __kid" + g + ";");
             }
             W(writer, "global::Tl.Unity.KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul);");
             W(writer, "var __items = global::Tl.Unity.FusedMixed.Allocate(_query.CalculateChunkCountWithoutFiltering(), out var __mixedCount);");
@@ -847,8 +850,8 @@ namespace Tl.Gen.Unity
                 }
                 else
                 {
-                    W(writer, "Start" + g + " = __fits && __kid" + g + " >= 0 ? index.NativePulseValues[__kid" + g + "].Start : null,");
-                    W(writer, "Values" + g + " = __fits && __kid" + g + " >= 0 ? index.NativePulseValues[__kid" + g + "].Data : null,");
+                    W(writer, "Start" + g + " = __fits && __kid" + g + " >= 0 ? index.PulseValuesTable[__kid" + g + "].Start : null,");
+                    W(writer, "Values" + g + " = __fits && __kid" + g + " >= 0 ? index.PulseValuesTable[__kid" + g + "].Data : null,");
                 }
             }
             W(writer, "};");

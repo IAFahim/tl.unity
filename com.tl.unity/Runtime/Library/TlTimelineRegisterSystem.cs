@@ -90,7 +90,9 @@ namespace Tl.Unity
                 errors.Add("Tl: this world already has a timeline library made by other code; the timelines baked into SubScenes are not used.");
                 return;
             }
-            library.Publish(manager, holder, manager.HasComponent<TimelineLibrary>(holder) ? library.Swapped : null);
+            var ownsPublication = library.PublishedStamp != 0 && manager.HasComponent<TimelineLibrary>(holder) &&
+                manager.GetComponentData<TimelineLibrary>(holder).Kinds.Stamp == library.PublishedStamp;
+            library.Publish(manager, holder, ownsPublication ? library.Swapped : null);
             var index = manager.GetComponentData<TlLibraryIndex>(holder);
             index.Ids.Clear();
             foreach (var pair in library.Ids)

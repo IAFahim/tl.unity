@@ -484,7 +484,7 @@ namespace KindPure
         {
             var index = library.Component.Kinds;
             for (var k = 0; k < index.KindCount; k++)
-                index.PulseValuesTable[k].Cells = -1;
+                index.SkipPulseTable(k);
         }
 
         public bool PulsesPrecombined(string kind)

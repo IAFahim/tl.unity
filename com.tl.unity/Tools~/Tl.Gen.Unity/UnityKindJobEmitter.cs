@@ -353,7 +353,7 @@ namespace Tl.Gen.Unity
                     W(writer, "__e" + k + " = chunk.GetEnableableBits(ref " + name + "EnabledHandle);");
                     W(writer, "var __m0 = __count >= 64 ? ~0ul : (1ul << __count) - 1;");
                     W(writer, "var __m1 = __count <= 64 ? 0ul : (__count >= 128 ? ~0ul : (1ul << (__count - 64)) - 1);");
-                    W(writer, "if (((__a" + k + ".ULong0 & ~__e" + k + ".ULong0 & __m0) | (__a" + k + ".ULong1 & ~__e" + k + ".ULong1 & __m1)) != 0) global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__kid" + k + "]);");
+                    EmitDropDisabledPulses(writer, kinds[k], "__kid" + k, "__a" + k, "__e" + k, name + "EntryHandle", name + "ActiveHandle");
                     W(writer, "__l" + k + " = ((__a" + k + ".ULong0 & __e" + k + ".ULong0 & __m0) | (__a" + k + ".ULong1 & __e" + k + ".ULong1 & __m1)) != 0;");
                     W(writer, "}");
                 }
@@ -361,18 +361,30 @@ namespace Tl.Gen.Unity
                 {
                     W(writer, "if (" + (fusedKinds.Contains(k) ? "__has" + k : "chunk.Has(ref " + name + "EntryHandle)") + ")");
                     W(writer, "{");
+                    var kindIndex = "KindSlot_" + k + " != 0 ? KindSlot_" + k + " - 2 : Index.KindOf(" + KindId(kinds[k].Key) + ")";
                     if (kinds[k].Decl.IdleParams is not null)
+                    {
+                        if (kinds[k].Decl.Accepts != 0)
+                        {
+                            W(writer, "var __idleActive = chunk.GetEnableableBits(ref " + name + "ActiveHandle);");
+                            W(writer, "var __idleEnabled = chunk.GetEnableableBits(ref " + name + "EnabledHandle);");
+                            EmitDropDisabledPulses(writer, kinds[k], kindIndex, "__idleActive", "__idleEnabled", name + "EntryHandle", name + "ActiveHandle");
+                        }
                         W(writer, "__l" + k + " = true;");
+                    }
                     else if (kinds[k].Decl.Accepts == 1)
                     {
                         W(writer, "__a" + k + " = chunk.GetEnableableBits(ref " + name + "ActiveHandle);");
                         W(writer, "__e" + k + " = chunk.GetEnableableBits(ref " + name + "EnabledHandle);");
+                        EmitDropDisabledPulses(writer, kinds[k], kindIndex, "__a" + k, "__e" + k, name + "EntryHandle", name + "ActiveHandle");
                         W(writer, "__l" + k + " = ((__a" + k + ".ULong0 & __e" + k + ".ULong0) | (__a" + k + ".ULong1 & __e" + k + ".ULong1)) != 0;");
                     }
                     else
                     {
                         W(writer, (fusedKinds.Contains(k) ? "" : "var ") + "__a" + k + " = chunk.GetEnableableBits(ref " + name + "ActiveHandle);");
                         W(writer, (fusedKinds.Contains(k) ? "" : "var ") + "__e" + k + " = chunk.GetEnableableBits(ref " + name + "EnabledHandle);");
+                        if (kinds[k].Decl.Accepts != 0)
+                            EmitDropDisabledPulses(writer, kinds[k], kindIndex, "__a" + k, "__e" + k, name + "EntryHandle", name + "ActiveHandle");
                         W(writer, "__l" + k + " = (((__a" + k + ".ULong0 | __epl.ULong0) & __e" + k + ".ULong0) | ((__a" + k + ".ULong1 | __epl.ULong1) & __e" + k + ".ULong1)) != 0;");
                     }
                     W(writer, "}");
@@ -514,6 +526,55 @@ namespace Tl.Gen.Unity
             return System.Text.RegularExpressions.Regex.Replace(writer.ToString(), @"\bchunk\.GetEnableableBits\(ref (\w+)\)", "__Keep(chunk.GetEnableableBits(ref $1))").Replace("\r\n", "\n");
         }
 
+        static void EmitDropDisabledPulses(StringBuilder writer, UnityKindInfo info, string kind,
+            string active, string enabled, string entryHandle, string activeHandle, string guard = "")
+        {
+            var disabled0 = active + ".ULong0 & ~" + enabled + ".ULong0";
+            var disabled1 = active + ".ULong1 & ~" + enabled + ".ULong1";
+            W(writer, "if (" + guard + "((" + disabled0 + ") | (" + disabled1 + ")) != 0)");
+            W(writer, "{");
+            W(writer, "var __disabledKind = " + kind + ";");
+            W(writer, "if (__disabledKind >= 0)");
+            W(writer, "{");
+            W(writer, "var __disabledEntries = chunk.GetBufferAccessor(ref " + entryHandle + ");");
+            W(writer, "var __disabledActive = chunk.GetEnabledMask(ref " + activeHandle + ");");
+            W(writer, "var __disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;");
+            W(writer, "for (var __word = 0; __word < 2; __word++)");
+            W(writer, "for (var __bits = __word == 0 ? " + disabled0 + " : " + disabled1 + "; __bits != 0; __bits &= __bits - 1)");
+            W(writer, "{");
+            W(writer, "var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);");
+            W(writer, "if (__row >= __count) break;");
+            W(writer, "var __buffer = __disabledEntries[__row];");
+            W(writer, "var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);");
+            if (info.Decl.Accepts == 1)
+            {
+                W(writer, "__sides.Clear();");
+                W(writer, "__buffer.Clear();");
+            }
+            else
+            {
+                W(writer, "var __entries = (byte*)__buffer.GetUnsafePtr();");
+                W(writer, "var __stride = sizeof(" + info.Entry + ");");
+                W(writer, "var __kept = 0;");
+                W(writer, "for (var __i = 0; __i < __buffer.Length; __i++)");
+                W(writer, "{");
+                W(writer, "var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);");
+                W(writer, "if ((__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }");
+                W(writer, "if (__i != __kept)");
+                W(writer, "{");
+                W(writer, "__sides.Move(__i, __kept, __entry->Flags);");
+                W(writer, "global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long)__kept * __stride, __entry, __stride);");
+                W(writer, "}");
+                W(writer, "__kept++;");
+                W(writer, "}");
+                W(writer, "if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);");
+            }
+            W(writer, "if (__buffer.Length == 0) __disabledActive[__row] = false;");
+            W(writer, "}");
+            W(writer, "}");
+            W(writer, "}");
+        }
+
         static void EmitPulseJob(StringBuilder writer, UnitySystemModel model, Shape shape, UnityKindInfo info, int ordinal)
         {
             var kind = info.Decl;
@@ -547,7 +608,7 @@ namespace Tl.Gen.Unity
             W(writer, "var n = lane->Count;");
             W(writer, "if (n == 0) return;");
             W(writer, "var items = lane->Items;");
-            W(writer, "var pv = Index.PulseValuesTable + Kind;");
+            W(writer, "var pv = Index.PulseValuesTable + Index.KindCount + Kind;");
             W(writer, "var starts = pv->Start;");
             W(writer, "var vals = (" + value + "*)pv->Data;");
             W(writer, "var lastChunk = default(ArchetypeChunk);");
@@ -660,7 +721,7 @@ namespace Tl.Gen.Unity
             W(writer, "var spilled = false;");
             W(writer, "if (fast && !direct)");
             W(writer, "{");
-            W(writer, "var pv = Index.PulseValuesTable + Kind;");
+            W(writer, "var pv = Index.PulseValuesTable + Index.KindCount + Kind;");
             W(writer, "var starts = pv->Start;");
             W(writer, "var vbytes = pv->Stride;");
             W(writer, "var stride = sizeof(" + info.Entry + ");");
@@ -769,7 +830,7 @@ namespace Tl.Gen.Unity
             W(writer, "}");
             W(writer, "else if (Index.SpillCount[Kind] > 0)");
             W(writer, "{");
-            W(writer, "var pv = Index.PulseValuesTable + Kind;");
+            W(writer, "var pv = Index.PulseValuesTable + Index.KindCount + Kind;");
             W(writer, "var starts = pv->Start;");
             W(writer, "var vbytes = pv->Stride;");
             W(writer, "var stride = sizeof(" + info.Entry + ");");
@@ -1233,7 +1294,7 @@ namespace Tl.Gen.Unity
             W(writer, value + " __v = default;");
             W(writer, "if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)");
             W(writer, "__v = *(" + value + "*)((byte*)__en + " + (kind.Group.Length == 0 ? 8 : 12) + ");");
-            W(writer, "else if (__en->Owner != 0) continue;");
+            W(writer, "else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;");
             W(writer, "else");
             W(writer, "{");
             W(writer, "var __prov = __side.Read(__j, __en, " + firingAt + ");");

@@ -68,6 +68,27 @@ if (chunk.Has(ref StatChangeEntryHandle))
 {
 __a2 = __Keep(chunk.GetEnableableBits(ref StatChangeActiveHandle));
 __e2 = __Keep(chunk.GetEnableableBits(ref StatChangeEnabledHandle));
+if (((__a2.ULong0 & ~__e2.ULong0) | (__a2.ULong1 & ~__e2.ULong1)) != 0)
+{
+var __disabledKind = KindSlot_2 != 0 ? KindSlot_2 - 2 : Index.KindOf(-1931731205);
+if (__disabledKind >= 0)
+{
+var __disabledEntries = chunk.GetBufferAccessor(ref StatChangeEntryHandle);
+var __disabledActive = chunk.GetEnabledMask(ref StatChangeActiveHandle);
+var __disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+for (var __word = 0; __word < 2; __word++)
+for (var __bits = __word == 0 ? __a2.ULong0 & ~__e2.ULong0 : __a2.ULong1 & ~__e2.ULong1; __bits != 0; __bits &= __bits - 1)
+{
+var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
+if (__row >= __count) break;
+var __buffer = __disabledEntries[__row];
+var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
+__sides.Clear();
+__buffer.Clear();
+if (__buffer.Length == 0) __disabledActive[__row] = false;
+}
+}
+}
 __l2 = ((__a2.ULong0 & __e2.ULong0) | (__a2.ULong1 & __e2.ULong1)) != 0;
 }
 var __x = chunk.Has(ref CuesEventHandle);
@@ -199,7 +220,7 @@ else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Su
 float __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(float*)((byte*)__en + 8);
-else if (__en->Owner != 0) continue;
+else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;
 else
 {
 var __prov = __side.Read(__j, __en, __stride - 4);
@@ -374,7 +395,7 @@ else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Su
 global::KindGame.Speed __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(global::KindGame.Speed*)((byte*)__en + 8);
-else if (__en->Owner != 0) continue;
+else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;
 else
 {
 var __prov = __side.Read(__j, __en, __stride - 4);
@@ -474,7 +495,7 @@ else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Su
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
-else if (__en->Owner != 0) continue;
+else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;
 else
 {
 var __prov = __side.Read(__j, __en, __stride - 4);

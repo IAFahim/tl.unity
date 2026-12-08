@@ -28,8 +28,12 @@ namespace Tl.Unity
         public ushort DenseClock;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
         [ReadOnly] public NativeArray<ushort> Swapped;
+        [NativeDisableContainerSafetyRestriction] internal KindHandleSet RemovedHandles;
+        internal ulong RemovedKinds;
+        internal FixedList512Bytes<int> NextKinds;
 
-        internal static void Run(EntityManager manager, KindIndex index, IReadOnlyList<ushort> swapped)
+        internal static void Run(EntityManager manager, KindIndex index, IReadOnlyList<ushort> swapped, in KindIndex previous,
+            FixedList512Bytes<int> nextKinds)
         {
             using var targets = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>()
                 .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
@@ -42,6 +46,18 @@ namespace Tl.Unity
             for (var k = 0; k < index.KindCount; k++)
                 if ((index.Bound & (1ul << k)) != 0)
                     KindHandleSet.Put(ref handles, k, manager.GetDynamicComponentTypeHandle(index.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
+            var remap = false;
+            var removed = default(KindHandleSet);
+            var removedKinds = 0ul;
+            for (var k = 0; k < nextKinds.Length; k++)
+            {
+                var bit = 1ul << k;
+                if ((previous.Bound & bit) == 0 || nextKinds[k] == k) continue;
+                remap = true;
+                if (nextKinds[k] >= 0) continue;
+                removedKinds |= bit;
+                KindHandleSet.Put(ref removed, k, manager.GetDynamicComponentTypeHandle(previous.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(previous.ActiveTypes[k]));
+            }
             var dense = TimelineTicks.Dense(manager);
             new TlTimelineSwapJob
             {
@@ -56,6 +72,9 @@ namespace Tl.Unity
                 DenseClock = dense.Clock,
                 Handles = handles,
                 Swapped = ids,
+                RemovedHandles = removed,
+                RemovedKinds = removedKinds,
+                NextKinds = remap ? nextKinds : default,
             }.Run(targets);
         }
 
@@ -66,6 +85,7 @@ namespace Tl.Unity
             var kinds = Index.KindCount;
             var buffers = stackalloc UnsafeUntypedBufferAccessor[kinds > 0 ? kinds : 1];
             var cursor = new KindCursor { Index = (KindIndex*)UnsafeUtility.AddressOf(ref Index), Handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles), Buffers = buffers,
+                KeepPendingPulses = true,
                 PlayingHandlePtr = chunk.Has(ref PlayingHandle) ? (ComponentTypeHandle<TimelinePlaying>*)UnsafeUtility.AddressOf(ref PlayingHandle) : null,
                 Playbacks = playbacks,
                 Sides = chunk.Has(ref SideHandle) ? chunk.GetBufferAccessor(ref SideHandle) : default,
@@ -73,8 +93,11 @@ namespace Tl.Unity
                 Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
             cursor.Bind(in chunk);
             var tables = Index.Tables;
+            if (RemovedKinds != 0) ClearRemovedKinds(in chunk);
             for (var row = 0; row < chunk.Count; row++)
             {
+                if (NextKinds.Length != 0 && cursor.Provenance.Length != 0)
+                    RemapProvenance(cursor.Provenance[row]);
                 var slots = playbacks[row];
                 var cells = (global::Tl.Playback*)slots.GetUnsafePtr();
                 var dense = Space != null && DenseSlots.IsDense(cells, slots.Length);
@@ -95,6 +118,48 @@ namespace Tl.Unity
                 }
                 if (touched && chunk.Has(ref PlayingHandle))
                     chunk.SetComponentEnabled(ref PlayingHandle, row, true);
+            }
+        }
+
+        void ClearRemovedKinds(in ArchetypeChunk chunk)
+        {
+            var handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref RemovedHandles);
+            for (var kinds = RemovedKinds; kinds != 0; kinds &= kinds - 1)
+            {
+                var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                ref var entry = ref *KindHandleSet.Entry(handles, kind);
+                ref var active = ref *KindHandleSet.Active(handles, kind);
+                if (!chunk.Has(ref entry) || !chunk.Has(ref active)) continue;
+                var rows = chunk.GetUntypedBufferAccessor(ref entry);
+                for (var row = 0; row < chunk.Count; row++)
+                {
+                    if (rows.GetBufferLength(row) != 0) rows.ResizeUninitialized(row, 0);
+                    chunk.SetComponentEnabled(ref active, row, false);
+                }
+            }
+        }
+
+        void RemapProvenance(DynamicBuffer<KindEntryProvenance> entries)
+        {
+            if (entries.Length == 0) return;
+            var kept = 1;
+            var deferred = 0ul;
+            for (var i = 1; i < entries.Length; i++)
+            {
+                var entry = entries[i];
+                if ((uint)entry.Kind >= (uint)NextKinds.Length) continue;
+                entry.Kind = NextKinds[entry.Kind];
+                if (entry.Kind < 0) continue;
+                if (entry.Index == -1) deferred |= 1ul << entry.Kind;
+                entries[kept++] = entry;
+            }
+            if (kept == 1) entries.Clear();
+            else
+            {
+                var header = entries[0];
+                header.DeferredKinds = deferred;
+                entries[0] = header;
+                entries.ResizeUninitialized(kept);
             }
         }
 
