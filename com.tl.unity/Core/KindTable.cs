@@ -233,7 +233,7 @@ public unsafe struct KindTable
         m.Io(Deferred, Rows * 2L);
         for (var r = 0; r < Rows; r++)
         {
-            var n = m.Of(Length[r]);
+            var n = m.RowLength(Length[r]);
             for (Length[r] = 0; Capacity(r) < n;) Grow(r);
             Length[r] = n;
             m.Io(Data(r), (long)n * Stride);

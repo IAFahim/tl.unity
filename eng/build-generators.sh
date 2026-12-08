@@ -13,6 +13,8 @@ sources_hash() {
   {
     printf 'tl-kinds %s\n' "$commit"
     cd "$tools"
+    printf 'file %s\n' ../Runtime/DenseDispatch.cs
+    tr -d '\r' <../Runtime/DenseDispatch.cs
     for pair in "${projects[@]}"; do
       find "${pair%%:*}" -type f \( -name '*.cs' -o -name '*.csproj' \) -not -path '*/obj/*' -not -path '*/bin/*'
     done | LC_ALL=C sort | while IFS= read -r file; do

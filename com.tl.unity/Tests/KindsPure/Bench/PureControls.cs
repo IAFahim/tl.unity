@@ -35,7 +35,7 @@ namespace KindPure
     {
         public const ushort Arc = 1, End = 2, Hold = 3, Loop = 4, Walk = 5;
         public const int Rows = 24;
-        public const int MixedDenseRowSteps = 478;
+        public const int MixedDenseRowSteps = 846;
         public const uint Seed = 0x2545F491u;
 
         public static int StepsOf(PureControl control) => control == PureControl.Mixed ? 240 : 160;
@@ -356,6 +356,13 @@ namespace KindPure
         }
 
         public static byte[] LoopingLibrary() => BakeLibrary(false, true, true);
+
+        public static byte[] SpilledLibrary() => Bake(new List<TypedTimeline>
+        {
+            Timeline("a", 8, false, false, "b", Arcs(0, (0, 8, 2)), Hits(0, 3, 6, 7)),
+            Timeline("b", 8, true, false, null, Arcs(0, (0, 8, 3))),
+            Timeline("c", 16, true, false, null, Walks(0, (0, 16, 0))),
+        });
 
         public static byte[] PromotionLibrary() => Bake(new List<TypedTimeline>
         {

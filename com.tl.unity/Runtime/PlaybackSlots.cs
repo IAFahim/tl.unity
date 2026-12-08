@@ -110,11 +110,28 @@ namespace Tl.Unity
             Write(index, entry);
         }
 
-        public void SetHistory(int slot, ref global::Tl.Playback playback, in global::Tl.MotionHistory history)
+        public unsafe global::Tl.MotionHistory HistoryOf(int slot, uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row, bool hasOwner = true)
+        {
+            var entry = Read(slot);
+            if (entry.History.Empty || entry.History.Generation != generation) return default;
+            var owner = hasOwner ? chunk.GetEntityDataPtrRO(entities)[row] : Entity.Null;
+            return entry.HistoryFor(owner);
+        }
+
+        public unsafe void SetOwnedHistory(int slot, ref global::Tl.Playback playback, global::Tl.MotionHistory history,
+            uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row, bool hasOwner = true)
+        {
+            history.Generation = generation;
+            var owner = hasOwner && !history.Empty ? chunk.GetEntityDataPtrRO(entities)[row] : Entity.Null;
+            SetHistory(slot, ref playback, in history, owner);
+        }
+
+        public void SetHistory(int slot, ref global::Tl.Playback playback, in global::Tl.MotionHistory history, Entity owner = default)
         {
             var index = Find(slot);
             var entry = index < 0 ? new PlaybackSideState { Slot = (byte)slot } : Buffer[index];
             entry.History = history;
+            entry.Stamp(owner);
             Write(index, entry);
             if (history.Empty && entry.InstanceKey == 0) playback.Flags &= ~global::Tl.PlaybackFlags.HasSideState;
             else playback.Flags |= global::Tl.PlaybackFlags.HasSideState;
@@ -140,6 +157,19 @@ namespace Tl.Unity
     public static class TimelineSlots
     {
         public static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count)
+            => Hash(ref hash, manager, entity, slots, count, 0u, true);
+
+        internal static uint PublishedGeneration(EntityManager manager)
+        {
+            using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>();
+            using var libraries = builder.Build(manager);
+            return libraries.TryGetSingleton<TimelineLibrary>(out var library) ? library.Generation : 0u;
+        }
+
+        internal static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count, uint generation)
+            => Hash(ref hash, manager, entity, slots, count, generation, false);
+
+        static unsafe void Hash(ref global::Tl.TlStateHash hash, EntityManager manager, Entity entity, global::Tl.Playback* slots, int count, uint generation, bool lookUpGeneration)
         {
             var side = manager.HasBuffer<PlaybackSideState>(entity) ? manager.GetBuffer<PlaybackSideState>(entity, true) : default;
             var state = new PlaybackSideRows { Buffer = side };
@@ -155,7 +185,16 @@ namespace Tl.Unity
                 hash.Int(slot);
                 hash.Word(key);
             }
-            for (var slot = 0; slot < count; slot++) hash.History(state.Read(slot).History);
+            for (var slot = 0; slot < count; slot++)
+            {
+                var history = state.Read(slot).HistoryFor(entity);
+                if (!history.Empty && lookUpGeneration)
+                {
+                    generation = PublishedGeneration(manager);
+                    lookUpGeneration = false;
+                }
+                hash.History(history.Generation == generation ? history : default);
+            }
         }
 
         public static bool TryGetTimeline(ref DynamicBuffer<TimelineSlot> slots, ushort key, out global::Tl.TimelineId timeline)

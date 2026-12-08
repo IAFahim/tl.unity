@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 
 namespace Tl.Unity.Tests
@@ -122,16 +123,31 @@ namespace Tl.Unity.Tests
             Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
         }
 
-        [Test]
-        public void SnapshotRestoresTheKeyAndPredecessorAfterAKeyedStop()
+        [TestCase(4)]
+        [TestCase(5)]
+        [TestCase(6)]
+        [TestCase(7)]
+        public void SnapshotRestoresTheKeyAndPredecessorAfterAKeyedStop(int format)
         {
             var timelines = (global::Tl.LibraryTimeline*)_memory;
-            timelines[1].Duration = 1;
+            timelines[1].Duration = 4;
             timelines[1].Next = Loop;
+            var library = _entities.GetComponentData<TimelineLibrary>(_library);
+            library.Generation = 7;
+            _entities.SetComponentData(_library, library);
             _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
-            StepOnce();
+            RunTicks(4);
             Assert.AreEqual(Loop, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.AreEqual(0, _entities.GetBuffer<Playback>(_row)[0].Tick);
             Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            var data = (byte*)_snapshot.Data.GetUnsafePtr();
+            Assert.AreEqual(7, *(ushort*)(data + sizeof(uint)));
+            if (format < 7) WriteRawSideState(format);
+
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            var expected = RunTicks(5);
+            Assert.AreEqual(Stomp, expected[0][0].Timeline);
+            Assert.AreEqual(3, expected[0][0].Tick);
 
             _entities.GetBuffer<TimelineRequest>(_row).StopInstance(512);
             StepOnce();
@@ -142,8 +158,116 @@ namespace Tl.Unity.Tests
             Assert.AreEqual(1, state.Length);
             Assert.AreEqual(512u, state[0].InstanceKey);
             _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            var actual = RunTicks(5);
+            for (var tick = 0; tick < expected.Count; tick++) CollectionAssert.AreEqual(expected[tick], actual[tick]);
+        }
+
+        [Test]
+        public void AFormatSixHeaderWithFormatSevenSidesIsRejectedWithoutMutation()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 4;
+            timelines[1].Next = Loop;
+            _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
+            RunTicks(4);
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            *(ushort*)((byte*)_snapshot.Data.GetUnsafePtr() + sizeof(uint)) = 6;
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            var before = _entities.GetBuffer<Playback>(_row).AsNativeArray().ToArray();
+            Assert.IsFalse(_snapshotter.Restore(_entities, in _snapshot));
+            Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
+            Assert.AreEqual(512u, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].InstanceKey);
+            CollectionAssert.AreEqual(before, _entities.GetBuffer<Playback>(_row).AsNativeArray().ToArray());
+        }
+
+        [Test]
+        public void AFormatFiveRestoreOfACloneBindsTheCopiedReturnPointToTheCloneRow()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 4;
+            timelines[1].Next = Loop;
+            var library = _entities.GetComponentData<TimelineLibrary>(_library);
+            library.Generation = 7;
+            _entities.SetComponentData(_library, library);
+            _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
+            RunTicks(4);
+            var clone = _entities.Instantiate(_row);
+            _entities.DestroyEntity(_row);
+            _row = clone;
+            Assert.AreEqual(Stomp, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].History.Predecessor);
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            WriteRawSideState(5);
+
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            StepOnce();
+            Assert.AreEqual(Loop, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.AreEqual(39, _entities.GetBuffer<Playback>(_row)[0].Tick);
+
+            Assert.IsTrue(_snapshotter.Restore(_entities, in _snapshot));
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
             StepOnce();
             Assert.AreEqual(Stomp, _entities.GetBuffer<Playback>(_row)[0].Timeline);
+            Assert.AreEqual(3, _entities.GetBuffer<Playback>(_row)[0].Tick);
+            Assert.AreEqual(512u, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].InstanceKey);
+        }
+
+        void WriteRawSideState(int format)
+        {
+            const int headerBytes = 48, sideImageBytes = 59;
+            const int rowFlags = 7, lengths = 3;
+            var sideOffset = headerBytes + sizeof(Entity) + rowFlags + lengths * sizeof(int) + sizeof(Playback);
+            var current = (byte*)_snapshot.Data.GetUnsafeReadOnlyPtr();
+            Assert.AreEqual(512u, *(uint*)(current + sideOffset));
+            var state = _entities.GetBuffer<PlaybackSideState>(_row, true)[0];
+            var raw = (byte*)&state;
+            *(int*)(raw + 20) = 0;
+            *(int*)(raw + 36) = 0;
+            var legacy = TimelineSnapshot.Create(Allocator.Persistent, _snapshot.Length + sizeof(PlaybackSideState) - sideImageBytes);
+            legacy.Data.AddRange(current, sideOffset);
+            legacy.Data.AddRange(raw, sizeof(PlaybackSideState));
+            var tail = sideOffset + sideImageBytes;
+            legacy.Data.AddRange(current + tail, _snapshot.Length - tail);
+            *(ushort*)((byte*)legacy.Data.GetUnsafePtr() + sizeof(uint)) = (ushort)format;
+            _snapshot.Dispose();
+            _snapshot = legacy;
+        }
+
+        [Test]
+        public void ADirectAdvanceInitializerWithAGenerationMatchesTheScheduledPath()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 4;
+            timelines[1].Next = Loop;
+            var library = _entities.GetComponentData<TimelineLibrary>(_library);
+            library.Generation = 7;
+            _entities.SetComponentData(_library, library);
+            _entities.AddBuffer<PlaybackSideState>(_row);
+            var direct = _entities.CreateEntity(typeof(Playback), typeof(PlaybackSideState), typeof(Disabled));
+            var initial = new Playback { Timeline = Stomp, Tick = 3, Channel = 1 };
+            _entities.GetBuffer<Playback>(_row).Add(initial);
+            _entities.GetBuffer<Playback>(direct).Add(initial);
+            using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<Playback, Disabled>()
+                .WithOptions(EntityQueryOptions.IncludeDisabledEntities);
+            using var query = builder.Build(_entities);
+            for (var step = 0; step < 3; step++)
+            {
+                var backward = step != 0;
+                _entities.SetComponentData(_library, new TimelineStep { Forward = !backward });
+                _advance.Update(_world.Unmanaged);
+                _entities.CompleteAllTrackedJobs();
+                new TimelineAdvanceJob
+                {
+                    View = library.View,
+                    PlaybackHandle = _entities.GetBufferTypeHandle<Playback>(false),
+                    SideHandle = _entities.GetBufferTypeHandle<PlaybackSideState>(false),
+                    Generation = library.Generation,
+                    Backward = backward,
+                }.Run(query);
+                var playback = _entities.GetBuffer<Playback>(direct, true)[0];
+                Assert.AreEqual(_entities.GetBuffer<Playback>(_row, true)[0], playback);
+                Assert.AreEqual(backward ? Stomp : Loop, playback.Timeline);
+                Assert.AreEqual(backward ? 4 - step : 0, playback.Tick);
+            }
         }
 
         [Test]

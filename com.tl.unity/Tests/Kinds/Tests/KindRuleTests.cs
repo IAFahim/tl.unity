@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Tl.Unity;
 using Unity.Collections;
@@ -419,6 +420,11 @@ namespace KindGame
                 Assert.IsTrue(snapshotter.Capture(entities, ref snapshot));
                 var bytes = (byte*)snapshot.Data.GetUnsafePtr();
                 ((ushort*)bytes)[2] = 4;
+                Assert.AreEqual(1, (*(V4SnapshotHeader*)bytes).HasKind);
+                var walkedLanesAt = sizeof(V4SnapshotHeader) + 5;
+                UnsafeUtility.MemMove(bytes + walkedLanesAt, bytes + walkedLanesAt + 8, snapshot.Length - walkedLanesAt - 8);
+                snapshot.Data.ResizeUninitialized(snapshot.Length - 8);
+                bytes = (byte*)snapshot.Data.GetUnsafePtr();
                 var end = 0;
                 while (end <= snapshot.Length - 4 && *(uint*)(bytes + end) != trailingBytes) end++;
                 Assert.LessOrEqual(end, snapshot.Length - 4);
@@ -447,7 +453,7 @@ namespace KindGame
         }
 
         [Test]
-        public void RepublishClearsTheKeyAndKeepsTheAppliedPulse()
+        public void RepublishKeepsTheKeyClearsTheHistoryAndKeepsTheAppliedPulse()
         {
             Steps(1);
             var entities = _game.Entities;
@@ -458,7 +464,10 @@ namespace KindGame
             Assert.AreEqual(0, _game.Slots(0)[0].Tick);
             Assert.AreEqual(-1, _game.Stamina(0));
             Swap(KindWorld.Jump);
-            Assert.AreEqual(0, entities.GetBuffer<PlaybackSideState>(row, true).Length);
+            var kept = entities.GetBuffer<PlaybackSideState>(row, true);
+            Assert.AreEqual(1, kept.Length);
+            Assert.AreEqual(42u, kept[0].InstanceKey);
+            Assert.IsTrue(kept[0].History.Empty);
             _game.Step(false);
             Assert.IsTrue(Plays(0, KindWorld.Jump));
             Assert.AreEqual(0, _game.Slots(0)[0].Tick);
@@ -483,8 +492,8 @@ namespace KindGame
             Swap(KindWorld.Jump);
 
             var side = _game.Entities.GetBuffer<PlaybackSideState>(row, true);
-            Assert.AreEqual(1, side.Length);
-            Assert.AreEqual(42u, side[0].InstanceKey);
+            Assert.AreEqual(2, side.Length);
+            CollectionAssert.AreEquivalent(new[] { 42u, 7u }, new[] { side[0].InstanceKey, side[1].InstanceKey });
             _game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
             _game.Step(false);
             _game.Step(false);
@@ -977,6 +986,33 @@ namespace KindGame
         }
 
         [Test]
+        public void ADisabledKindWithOnlyAGamePulseDoesNotDirtyItsBuffers()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            var entryVersion = Version<DamageEntry>();
+            var provenanceVersion = Version<KindEntryProvenance>();
+
+            _game.VitalsHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row, true).Length);
+            Assert.AreEqual(entryVersion, Version<DamageEntry>());
+            Assert.AreEqual(provenanceVersion, Version<KindEntryProvenance>());
+
+            uint Version<T>() where T : unmanaged, IBufferElementData
+            {
+                var handle = entities.GetBufferTypeHandle<T>(true);
+                return entities.GetChunk(row).GetChangeVersion(ref handle);
+            }
+        }
+
+        [Test]
         public void AGamePulseAdmittedBeforeDisableRemainsBufferedUntilEnable()
         {
             Steps(2);
@@ -1016,6 +1052,30 @@ namespace KindGame
             _game.Entities.SetComponentEnabled<DamageEnabled>(_game.Rows[0], true);
             _game.Step();
             Assert.AreEqual(1000, _game.Health(0));
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct V4SnapshotHeader
+        {
+            public uint Magic;
+            public ushort Version;
+            public ushort KindCount;
+            public ushort ColumnCount;
+            public ushort EventCount;
+            public uint Generation;
+            public int EntityCount;
+            public byte HasStep;
+            public byte Forward;
+            public byte HasClock;
+            public byte HasKind;
+            public ushort Now;
+            public int GlideStepDir;
+            public int GlideLimit;
+            public byte HasDense;
+            public sbyte DenseDirection;
+            public ushort DenseClock;
+            public uint DenseSequence;
+            public int IndexKindCount;
         }
     }
 }

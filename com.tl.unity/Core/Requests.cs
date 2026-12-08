@@ -76,6 +76,7 @@ public unsafe struct RequestQueue
             prevSlot = items[i].Slot;
         }
         if (sorted) return;
+        if (count <= 20) { Insert(items, count); return; }
         var counts = stackalloc int[256];
         var source = items;
         var destination = scratch;
@@ -102,6 +103,21 @@ public unsafe struct RequestQueue
         }
         if (source != items)
             for (var i = 0; i < count; i++) items[i] = source[i];
+    }
+
+    static void Insert(RequestRecord* items, int count)
+    {
+        for (var i = 1; i < count; i++)
+        {
+            var item = items[i];
+            var j = i;
+            while (j > 0 && (item.Entity < items[j - 1].Entity || item.Entity == items[j - 1].Entity && item.Slot < items[j - 1].Slot))
+            {
+                items[j] = items[j - 1];
+                j--;
+            }
+            items[j] = item;
+        }
     }
 
     static int Digit(RequestRecord item, int pass)
