@@ -185,6 +185,7 @@ namespace Tl.Unity.Library.Tests
                 if (bound) _settings.Params = new[] { new LibraryParamDecl { Name = "delta", Type = ParamType.Int } };
                 _library = new TlLibrary(_settings);
                 Add(_library, bound, _predecessor, _source, _witness);
+                Assert.AreEqual(next ? Source : 0, _library.Component.View.Timelines[Predecessor - 1].Next);
                 _published = _library.Publish(_entities);
                 _reach = _world.CreateSystem<TlKindReachSystem>();
                 _tick = _world.CreateSystem<TimelineKindTickSystem>();
@@ -321,7 +322,8 @@ namespace Tl.Unity.Library.Tests
 
             BlobAssetReference<TlTimelineBlob> Blob(TypedTimeline timeline, bool bound)
             {
-                var manifest = LibraryBake.Manifest(new[] { "predecessor", "source", "witness" }, Array.Empty<string>(), 60);
+                var next = timeline.Next == null ? Array.Empty<string>() : new[] { timeline.Next };
+                var manifest = LibraryBake.Manifest(next, Array.Empty<string>(), 60);
                 var tlb = LibraryBake.BakeTyped(timeline, manifest);
                 return TlTimelineBlobs.Create(KindGameBlobs.AssetOf(timeline.Name), 60, timeline.Name, tlb,
                     LibraryBake.KindPayload(timeline.Name, tlb, _catalog),
