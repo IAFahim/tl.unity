@@ -16,6 +16,8 @@ namespace Tl.Unity
 
     public struct TimelineDenseChunk : IComponentData
     {
+        public const byte ExactPulses = 4;
+
         public ulong Dense0;
         public ulong Dense1;
         public uint WalkSequence;
@@ -167,6 +169,7 @@ namespace Tl.Unity
         public int TableEpoch;
         public int BuiltEpoch;
         public uint WalkSequence;
+        public ulong WalkedLanes;
         public bool Ready;
 
         public static KindDense* Create(global::Tl.LibraryTimeline* timelines, int timelineCount)
@@ -200,6 +203,7 @@ namespace Tl.Unity
             if (dense == null) return;
             dense->BuiltEpoch = dense->TableEpoch;
             dense->SpanKinds = dense->RegisteredSpanKinds;
+            dense->WalkedLanes = 0;
             dense->Ready = false;
             Free(dense->Leave);
             dense->Leave = null;

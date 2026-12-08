@@ -19,7 +19,6 @@ namespace Tl.Gen.Unity
             var contexts = new List<UnityContext>();
             var events = new List<UnityContext>();
             var diagnostics = new List<UnityDiagnostic>();
-            var tlState = model.Compilation.GetTypeByMetadataName("Tl.TlStateAttribute");
             var errors = false;
             foreach (var member in symbol.GetMembers().OfType<IFieldSymbol>())
             {
@@ -34,8 +33,7 @@ namespace Tl.Gen.Unity
                         errors = true;
                         continue;
                     }
-                    var direct = tlState is not null && element.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, tlState));
-                    columns.Add(new UnityColumn(member.Name, element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), readOnly, direct));
+                    columns.Add(new UnityColumn(member.Name, element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), readOnly));
                     continue;
                 }
                 if (member.Type is INamedTypeSymbol eventType && eventType.IsGenericType && eventType.TypeArguments.Length == 1 && eventType.ConstructedFrom.ToDisplayString() == "Tl.Events<T>")

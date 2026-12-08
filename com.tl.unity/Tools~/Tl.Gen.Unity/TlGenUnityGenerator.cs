@@ -147,6 +147,33 @@ namespace Tl.Gen.Unity
             return result.ToImmutable();
         }
 
+        static List<UnitySystemModel?> ResolveDirectColumns(ImmutableArray<UnitySystemModel?> found, CSharpCompilation compilation)
+        {
+            var tlState = compilation.GetTypeByMetadataName("Tl.TlStateAttribute");
+            var result = new List<UnitySystemModel?>(found.Length);
+            foreach (var model in found)
+            {
+                if (model is null || tlState is null)
+                {
+                    result.Add(model);
+                    continue;
+                }
+                var changed = false;
+                var columns = new List<UnityColumn>(model.Columns.Count);
+                foreach (var column in model.Columns)
+                {
+                    var sym = UnityLayout.Resolve(compilation, column.ElementTypeName);
+                    var direct = sym is { TypeKind: TypeKind.Struct } && sym.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, tlState));
+                    changed |= direct != column.Direct;
+                    columns.Add(direct == column.Direct ? column : new UnityColumn(column.Name, column.ElementTypeName, column.ReadOnly, direct));
+                }
+                result.Add(changed
+                    ? new UnitySystemModel(model.Namespace, model.SystemTypeName, columns, model.Contexts, model.Events, model.Diagnostics, model.HasErrors)
+                    : model);
+            }
+            return result;
+        }
+
         static void Generate(SourceProductionContext context, ImmutableArray<UnitySystemModel?> found, Compilation compilation)
         {
             if (compilation is not CSharpCompilation csharp || !Relevant(csharp))
@@ -158,7 +185,7 @@ namespace Tl.Gen.Unity
             var inline = new Dictionary<string, int>(StringComparer.Ordinal);
             CollectStatesAndInline(csharp, rawStates, inline);
             var states = UnityStateEmitter.Emit(context, rawStates, csharp);
-            var models = new List<UnitySystemModel?>(found);
+            var models = ResolveDirectColumns(found, csharp);
             var collected = SystemReader.Order(SystemReader.CollectModels(csharp), csharp, default);
             var read = SystemReader.AssignModels(FilterUnityStates(collected, csharp), id);
             var diagnostics = new List<DeclarationDiagnostic>(read.Diagnostics);

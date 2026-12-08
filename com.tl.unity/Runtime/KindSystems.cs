@@ -232,7 +232,8 @@ namespace Tl.Unity
             var denseStep = SystemAPI.GetSingleton<TimelineStep>().Forward ? 1 : -1;
             var denseForget = dense.Direction != denseStep;
             var walked = index.Dense != null && index.Dense->WalkSequence == dense.Sequence;
-            if (!walked && dense.Space != null && index.Dense != null && index.Dense->Ready &&
+            var recoverLanes = index.Dense != null ? (walked ? index.Dense->Lanes & ~index.Dense->WalkedLanes : index.Dense->Lanes) : 0ul;
+            if ((!walked || recoverLanes != 0) && dense.Space != null && index.Dense != null && index.Dense->Ready &&
                 _spaceIndex == identity && _spaceGeneration == library.Generation)
                 state.Dependency = new KindRecoverDensePulsesJob
                 {
@@ -241,6 +242,7 @@ namespace Tl.Unity
                     EntityHandle = _entityHandle,
                     Clock = dense.Clock,
                     Step = dense.Direction,
+                    Lanes = recoverLanes,
                 }.ScheduleParallel(_query, state.Dependency);
             if (_spaceStale)
             {

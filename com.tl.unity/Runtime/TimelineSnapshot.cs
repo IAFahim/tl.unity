@@ -649,6 +649,8 @@ namespace Tl.Unity
             var kinds = index.KindCount;
             WriteByte(ref data, index.Dense != null ? (byte)1 : (byte)0);
             WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkSequence : 0);
+            WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkedLanes : 0);
+            WriteValue(ref data, index.Dense != null ? (int)(index.Dense->WalkedLanes >> 32) : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)*index.TickFastPulses : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)(*index.TickFastPulses >> 32) : 0);
             WriteValue(ref data, index.TickOrderVersion != null ? *index.TickOrderVersion : 0);
@@ -670,7 +672,8 @@ namespace Tl.Unity
         {
             var kinds = index.KindCount;
             if (!reader.TryReadFlag(out var hasDense) || (hasDense && index.Dense == null) ||
-                !reader.TryRead(out uint walk) || !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
+                !reader.TryRead(out uint walk) || !reader.TryRead(out uint walkedLo) || !reader.TryRead(out uint walkedHi) ||
+                !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
                 !reader.TryRead(out int orderVersion) || !reader.TryRead(out int sampled) || !reader.TryRead(out int prevSampled) ||
                 !reader.TryTake(kinds, 1, out var heldKinds) ||
                 !reader.TryTake(kinds, sizeof(int), out var slowCounts) ||
@@ -694,7 +697,10 @@ namespace Tl.Unity
             if (!apply) return true;
 
             if (hasDense)
+            {
                 index.Dense->WalkSequence = walk;
+                index.Dense->WalkedLanes = ((ulong)walkedHi << 32) | walkedLo;
+            }
             if (index.TickFastPulses != null)
                 *index.TickFastPulses = ((ulong)fastHi << 32) | fastLo;
             if (index.TickOrderVersion != null)

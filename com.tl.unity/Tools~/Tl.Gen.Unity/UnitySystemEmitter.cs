@@ -24,6 +24,7 @@ namespace Tl.Gen.Unity
             for (var i = 0; i < model.Columns.Count; i++)
             {
                 var column = model.Columns[i];
+                if (column.Direct) continue;
                 writer.Append("public struct ");
                 writer.Append(ComponentName(model, column));
                 writer.Append(" : IComponentData { public ");
@@ -93,7 +94,7 @@ namespace Tl.Gen.Unity
 
         static string ComponentName(UnitySystemModel model, UnityColumn column)
         {
-            return model.SystemTypeName + "_" + column.Name + "Data";
+            return column.Direct ? column.ElementTypeName : model.SystemTypeName + "_" + column.Name + "Data";
         }
     }
 }

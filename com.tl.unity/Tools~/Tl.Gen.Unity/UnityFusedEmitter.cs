@@ -172,6 +172,7 @@ namespace Tl.Gen.Unity
             var anyFloat = kinds.Exists(k => k.Lane == "float");
             var anyInt = kinds.Exists(k => k.Lane == "int");
             var anyPick = kinds.Exists(k => k.Lane == "pick");
+            var hasPulses = kinds.Exists(k => !k.Span);
             var scalarSpans = kinds.FindAll(k => k.Span && k.Lane == null);
             W(writer, "[BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]");
             W(writer, "public unsafe struct TlFusedChunkJob : IJobChunk");
@@ -261,10 +262,15 @@ namespace Tl.Gen.Unity
                     on.Add("(__fast >> Kid" + g + " & 1) != 0");
                 }
             }
-            W(writer, "var __fast = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;");
-            W(writer, "Entity* __ents = null;");
+            if (hasPulses)
+            {
+                W(writer, "var __fast = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;");
+                W(writer, "Entity* __ents = null;");
+                W(writer, "var __hits = stackalloc uint[256];");
+                W(writer, "var __chunkExact = !chunk.HasChunkComponent(ref DenseChunkHandle) || (chunk.GetChunkComponentData(ref DenseChunkHandle).State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) != 0;");
+                on.Add("!__chunkExact");
+            }
             W(writer, "var __exactNext = false;");
-            W(writer, "var __hits = stackalloc uint[256];");
             W(writer, "var __chunkOn = " + string.Join(" && ", on) + ";");
             W(writer, "ulong __d0 = 0, __d1 = 0;");
             W(writer, "var __first = (global::Tl.Playback*)__pb.GetUnsafeReadOnlyPtrAndLength(0, out var __firstCount);");
@@ -281,12 +287,12 @@ namespace Tl.Gen.Unity
                 W(writer, "if (__len0 == " + n + ")");
                 W(writer, "{");
                 W(writer, "var __n = " + n + ";");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, true);
+                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, true);
                 W(writer, "}");
                 W(writer, "else");
                 W(writer, "{");
                 W(writer, "var __n = __len0;");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, false);
+                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, false);
                 W(writer, "}");
                 W(writer, "}");
                 W(writer, "}");
@@ -301,7 +307,7 @@ namespace Tl.Gen.Unity
                 W(writer, "if (!global::Tl.Unity.DenseSlots.IsDense(__s, __len0)) continue;");
                 W(writer, "if (__row < 64) __d0 |= 1ul << __row; else __d1 |= 1ul << (__row - 64);");
                 W(writer, "var __n = __len0;");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, fast, fast);
+                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, fast, fast && hasPulses, !fast && hasPulses);
                 W(writer, "}");
                 W(writer, "}");
             }
@@ -312,8 +318,21 @@ namespace Tl.Gen.Unity
             W(writer, "__info.Dense0 = __d0;");
             W(writer, "__info.Dense1 = __d1;");
             W(writer, "__info.WalkSequence = Sequence;");
-            W(writer, "__info.State = (byte)(__exactNext ? 3 : 1);");
+            W(writer, hasPulses
+                ? "__info.State = (byte)((__info.State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) | (__exactNext ? 3 : 1));"
+                : "__info.State = (byte)(__exactNext ? 3 : 1);");
             W(writer, "}");
+            if (hasPulses)
+            {
+                W(writer, "if (!__chunkOn)");
+                W(writer, "{");
+                for (var g = 0; g < kinds.Count; g++)
+                {
+                    if (kinds[g].Span) continue;
+                    W(writer, "if (__h" + g + " && (Skip >> " + kinds[g].System + " & 1) == 0 && (__ok" + g + " ? ((__a" + g + ".ULong0 & ~__e" + g + ".ULong0 & __d0) | (__a" + g + ".ULong1 & ~__e" + g + ".ULong1 & __d1)) : ((__a" + g + ".ULong0 & __d0) | (__a" + g + ".ULong1 & __d1))) != 0) global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[Kid" + g + "]);");
+                }
+                W(writer, "}");
+            }
             for (var g = 0; g < kinds.Count; g++)
             {
                 if (!kinds[g].Span) continue;
@@ -343,21 +362,22 @@ namespace Tl.Gen.Unity
 
         static string RowAt(string slot) => "(Half + (nuint)(ushort)(__s[" + slot + "].Tick + Clock) * Stride)";
 
-        static void EmitScalarSpans(StringBuilder writer, List<FusedKind> scalar, List<FusedKind> kinds, bool full, bool hits)
+        static void EmitScalarSpans(StringBuilder writer, List<FusedKind> scalar, List<FusedKind> kinds, bool hasPulses, bool full, bool hits)
         {
             foreach (var kind in scalar)
             {
                 var g = kinds.IndexOf(kind);
                 W(writer, Lanes(kind.Decl) ? Identity(kind.Decl, "__t" + g) + "__f" + g + " = false;" : "__t" + g + " = default; __f" + g + " = false;");
             }
-            if (full) W(writer, hits ? "__any = 0; __cell = 0; __nh = 0;" : "__any = 0; __cell = 0;");
+            if (full) W(writer, hits ? "__any = 0; __cell = 0; __nh = 0;" : hasPulses ? "__any = 0; __cell = 0;" : "__any = 0;");
             W(writer, "for (var __i = 0; __i < __n; __i++)");
             W(writer, "{");
             SlotHead(writer, full);
             W(writer, "var __r = " + RowAt("__i") + ";");
             W(writer, "var __m = *(uint*)__r;");
             if (full && hits) W(writer, "__any |= __m; { var __cv = *(uint*)(__r + Cell); __cell |= __cv; __hits[__nh] = __cv; __nh += __cv != 0 ? 1 : 0; }");
-            else if (full) W(writer, "__any |= __m; __cell |= *(uint*)(__r + Cell);");
+            else if (full && hasPulses) W(writer, "__any |= __m; __cell |= *(uint*)(__r + Cell);");
+            else if (full) W(writer, "__any |= __m;");
             foreach (var kind in scalar)
             {
                 var g = kinds.IndexOf(kind);
@@ -376,10 +396,10 @@ namespace Tl.Gen.Unity
                 }
         }
 
-        static void EmitFusedRow(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, List<Dictionary<int, int>> columnOf, bool anyFloat, bool anyInt, bool anyPick, List<FusedKind> scalarSpans, bool fast, bool hits = false)
+        static void EmitFusedRow(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, List<Dictionary<int, int>> columnOf, bool anyFloat, bool anyInt, bool anyPick, List<FusedKind> scalarSpans, bool hasPulses, bool fast, bool hits = false, bool exactCheck = false)
         {
             W(writer, "{");
-            W(writer, "uint __any = 0, __cell = 0;");
+            W(writer, hasPulses ? "uint __any = 0, __cell = 0;" : "uint __any = 0;");
             if (hits) W(writer, "var __nh = 0;");
             for (var g = 0; g < kinds.Count; g++)
                 if (kinds[g].Span)
@@ -418,7 +438,7 @@ namespace Tl.Gen.Unity
             }
             W(writer, "}");
             W(writer, "__any = __hd.UInt0;");
-            W(writer, "__cell = ((uint*)&__hd)[Cell >> 2];");
+            if (hasPulses) W(writer, "__cell = ((uint*)&__hd)[Cell >> 2];");
             for (var g = 0; g < kinds.Count; g++)
             {
                 var kind = kinds[g];
@@ -432,18 +452,18 @@ namespace Tl.Gen.Unity
                     W(writer, "if (__f" + g + ") __t" + g + " = *(" + kind.Decl.ValueTypeName + "*)((byte*)&__br" + g + " + Off" + g + ");");
                 }
             }
-            if (scalarSpans.Count != 0) EmitScalarSpans(writer, scalarSpans, kinds, false, hits);
+            if (scalarSpans.Count != 0) EmitScalarSpans(writer, scalarSpans, kinds, hasPulses, false, hits);
             W(writer, "}");
             W(writer, "else");
             W(writer, "{");
-            EmitScalarSpans(writer, all, kinds, true, hits);
+            EmitScalarSpans(writer, all, kinds, hasPulses, true, hits);
             W(writer, "}");
             W(writer, "}");
             W(writer, "else");
             W(writer, "{");
-            EmitScalarSpans(writer, all, kinds, true, hits);
+            EmitScalarSpans(writer, all, kinds, hasPulses, true, hits);
             W(writer, "}");
-            W(writer, "if (__cell != 0 && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __cell = 0; __exactNext = true; }");
+            if (exactCheck) W(writer, "if (__chunkExact && __cell != 0 && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __cell = 0; __exactNext = true; }");
             if (fast)
             {
                 for (var s = 0; s < systems.Count; s++)
@@ -473,25 +493,7 @@ namespace Tl.Gen.Unity
             }
             for (var s = 0; s < systems.Count; s++)
             {
-                W(writer, "if ((Skip >> " + s + " & 1) != 0)");
-                W(writer, "{");
-                for (var g = 0; g < kinds.Count; g++)
-                {
-                    if (kinds[g].System != s || kinds[g].Span) continue;
-                    W(writer, "if (__cell != 0 && __h" + g + ")");
-                    W(writer, "{");
-                    W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
-                    W(writer, "{");
-                    EmitLanePush(writer, g);
-                    W(writer, "}");
-                    W(writer, "else");
-                    W(writer, "{");
-                    EmitLaneSpill(writer, kinds[g], g);
-                    W(writer, "}");
-                    W(writer, "}");
-                }
-                W(writer, "}");
-                W(writer, "else");
+                W(writer, "if ((Skip >> " + s + " & 1) == 0)");
                 W(writer, "{");
                 for (var g = 0; g < kinds.Count; g++)
                 {
@@ -513,12 +515,11 @@ namespace Tl.Gen.Unity
                     var kind = kinds[g];
                     if (kind.System != s || kind.Span) continue;
                     var args = ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams);
-                    W(writer, "if (__cell != 0 && __h" + g + ")");
+                    W(writer, "if (__cell != 0 && __h" + g + " && " + BitOf("__e" + g) + ")");
                     W(writer, "{");
-                    W(writer, "var __on = __ok" + g + " && " + BitOf("__e" + g) + ";");
                     W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
                     W(writer, "{");
-                    W(writer, "if (__on)");
+                    W(writer, "if (__ok" + g + ")");
                     W(writer, "{");
                     EmitLaneApply(writer, kind, g, args);
                     W(writer, "}");
@@ -527,7 +528,7 @@ namespace Tl.Gen.Unity
                     EmitLanePush(writer, g);
                     W(writer, "}");
                     W(writer, "}");
-                    W(writer, "else if (!__on)");
+                    W(writer, "else if (!__ok" + g + ")");
                     W(writer, "{");
                     EmitLaneSpill(writer, kind, g);
                     W(writer, "}");
@@ -628,6 +629,7 @@ namespace Tl.Gen.Unity
             W(writer, "if (__at != 0)");
             W(writer, "{");
             W(writer, "Index.HeldBufferKinds[Kid" + g + "] = 1;");
+            W(writer, "global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[Kid" + g + "]);");
             W(writer, "if (__was == 0) { if (!__actReady" + g + ") { __act" + g + " = chunk.GetEnabledMask(ref Active" + g + "); __actReady" + g + " = true; } __act" + g + "[__row] = true; }");
             W(writer, "}");
         }
@@ -799,10 +801,24 @@ namespace Tl.Gen.Unity
                 if (kinds[g].Lane == "float") W(writer, "if (__fits && __kid" + g + " >= 0) ((uint*)&__floats)[index.Values[__kid" + g + "].Front >> 2] = ~0u;");
                 if (kinds[g].Lane == "int") W(writer, "if (__fits && __kid" + g + " >= 0) ((uint*)&__ints)[index.Values[__kid" + g + "].Front >> 2] = ~0u;");
             }
+            var hasPulses = kinds.Exists(k => !k.Span);
             W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
             W(writer, "var __clock = __dense.Clock;");
             W(writer, "var __step = forward ? 1 : -1;");
-            W(writer, "if (__fits) dense->WalkSequence = __dense.Sequence;");
+            W(writer, "if (__fits)");
+            W(writer, "{");
+            W(writer, "if (dense->WalkSequence != __dense.Sequence) { dense->WalkSequence = __dense.Sequence; dense->WalkedLanes = 0; }");
+            if (hasPulses)
+            {
+                W(writer, "var __ranLanes = 0ul;");
+                for (var g = 0; g < kinds.Count; g++)
+                {
+                    if (kinds[g].Span) continue;
+                    W(writer, "if ((Skip >> " + kinds[g].System + " & 1) == 0 && __kid" + g + " >= 0 && __kid" + g + " < 64) __ranLanes |= 1ul << __kid" + g + ";");
+                }
+                W(writer, "dense->WalkedLanes |= __ranLanes;");
+            }
+            W(writer, "}");
             W(writer, "var job = new TlFusedChunkJob");
             W(writer, "{");
             W(writer, "Index = index,");

@@ -149,6 +149,262 @@ public sealed class PlainGeneratorTests
         Assert.Empty(result.GeneratedTrees);
     }
 
+    [Fact]
+    public void SpanOnlyFusedJobOmitsPulseCellAndExactChecks()
+    {
+        const string source = """
+            using System;
+            using Tl;
+
+            namespace SpanOnly
+            {
+                [TlState]
+                public partial struct Motion { public float X; }
+
+                [TimelineKind(Combine = KindCombine.Sum)]
+                public struct MoveKind
+                {
+                    public static void Combine(ref float total, in float next) => total += next;
+                    public static void Apply(in float total, ref Motion motion) => motion.X += total;
+                }
+
+                [TlClip("SpanOnly/Move")]
+                public struct MoveClip { public float Step; }
+
+                [TimelineSystemMember(typeof(MoveSystem))]
+                public struct MoveTrack : ITlTrack<MoveClip>
+                {
+                    [Feeds(typeof(MoveKind))]
+                    public static float Evaluate(in TlFrame<MoveClip> frame) => frame.Clip.Step;
+                }
+
+                [TimelineSystem]
+                public ref partial struct MoveSystem
+                {
+                    public Span<Motion> Motions;
+                }
+            }
+            """;
+        var sources = RunUnity(source);
+        var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
+        Assert.DoesNotContain("HasExactPulses", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("__chunkExact", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("__cell", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("+ Cell)", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("HeldSeen", fused, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PulseFusedJobGatesExactPulsesPerChunkBumpsHeldSeenAndTracksWalkedLanes()
+    {
+        const string source = """
+            using System;
+            using Tl;
+
+            namespace PulseFused
+            {
+                [TlState]
+                public partial struct Health { public int Value; }
+
+                [TlState]
+                public partial struct Observed { public int Value; }
+
+                [TimelineKind(Accepts = KindEntries.Pulses)]
+                public struct HitKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, ref Health health) => health.Value -= total;
+                }
+
+                [TimelineKind(Combine = KindCombine.Sum)]
+                public struct WatchKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, in Health health, ref Observed observed) => observed.Value = health.Value;
+                }
+
+                [TlClip("PulseFused/Hit")]
+                public struct HitClip { public int Amount; }
+
+                [TlClip("PulseFused/Watch")]
+                public struct WatchClip { }
+
+                [TimelineSystemMember(typeof(HitSystem))]
+                public struct HitTrack : ITlTrack<HitClip>
+                {
+                    [Pulse(typeof(HitKind), On = ClipEvent.Start)]
+                    public static int Start(in TlFrame<HitClip> frame) => frame.Clip.Amount;
+                }
+
+                [TimelineSystemMember(typeof(WatchSystem))]
+                public struct WatchTrack : ITlTrack<WatchClip>
+                {
+                    [Feeds(typeof(WatchKind))]
+                    public static int Evaluate(in TlFrame<WatchClip> frame) => 1;
+                }
+
+                [TimelineSystem]
+                public ref partial struct HitSystem
+                {
+                    public Span<Health> Health;
+                }
+
+                [TimelineSystem]
+                public ref partial struct WatchSystem
+                {
+                    public ReadOnlySpan<Health> Health;
+                    public Span<Observed> Observed;
+                }
+            }
+            """;
+        var sources = RunUnity(source);
+        var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
+        Assert.Contains("TimelineDenseChunk.ExactPulses", fused, StringComparison.Ordinal);
+        Assert.Contains("!__chunkExact", fused, StringComparison.Ordinal);
+        Assert.Contains("Index.HeldSeen", fused, StringComparison.Ordinal);
+        Assert.Contains("WalkedLanes", fused, StringComparison.Ordinal);
+        Assert.DoesNotContain("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
+        var first = fused.IndexOf("HasExactPulses", StringComparison.Ordinal);
+        Assert.True(first >= 0);
+        Assert.Equal(first, fused.LastIndexOf("HasExactPulses", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TlStateToggleInvalidatesCachedDirectColumnsForKindlessAndKindedSystems()
+    {
+        const string unityStubs = """
+            namespace Unity.Entities
+            {
+                public interface IComponentData { }
+            }
+            """;
+        const string systemsSource = """
+            using System;
+            using Tl;
+
+            namespace Demo
+            {
+                [TimelineKind(Combine = KindCombine.Sum)]
+                public struct StepKind
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int total, ref Stat stat) => stat.Value += total;
+                }
+
+                [TlClip("Demo/Step")]
+                public struct StepClip { public int Delta; }
+
+                [TimelineSystemMember(typeof(KindedSystem))]
+                public struct StepTrack : ITlTrack<StepClip>
+                {
+                    [Feeds(typeof(StepKind))]
+                    public static int Evaluate(in TlFrame<StepClip> frame) => frame.Clip.Delta;
+                }
+
+                [TimelineSystem]
+                public ref partial struct KindedSystem
+                {
+                    public Span<Stat> Stats;
+                }
+
+                [TimelineSystem]
+                public ref partial struct KindlessSystem
+                {
+                    public Span<Stat> Stats;
+                }
+            }
+            """;
+        const string plainState = """
+            namespace Demo
+            {
+                public partial struct Stat { public int Value; }
+            }
+            """;
+        const string directState = """
+            namespace Demo
+            {
+                [Tl.TlState]
+                public partial struct Stat { public int Value; }
+            }
+            """;
+        var parse = new CSharpParseOptions(LanguageVersion.Latest);
+        var stubsTree = CSharpSyntaxTree.ParseText(unityStubs, parse, "Stubs.cs");
+        var systemsTree = CSharpSyntaxTree.ParseText(systemsSource, parse, "Systems.cs");
+        var plainTree = CSharpSyntaxTree.ParseText(plainState, parse, "State.cs");
+        var directTree = CSharpSyntaxTree.ParseText(directState, parse, "State.cs");
+        var compilation = CSharpCompilation.Create(
+            "Demo.Game",
+            [stubsTree, systemsTree, plainTree],
+            References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new TlGenUnityGenerator().AsSourceGenerator()], parseOptions: parse);
+
+        driver = driver.RunGenerators(compilation);
+        var initial = GeneratedMap(driver);
+        Assert.DoesNotContain("TlUnity.States.g.cs", initial.Keys);
+        Assert.Contains("public struct KindlessSystem_StatsData : IComponentData", initial["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("public struct KindedSystem_StatsData : IComponentData", initial["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindlessSystem_StatsData", initial["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindedSystem_StatsData", initial["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+
+        compilation = compilation.ReplaceSyntaxTree(plainTree, directTree);
+        driver = driver.RunGenerators(compilation);
+        var enabled = GeneratedMap(driver);
+        Assert.Contains("partial struct Stat : global::Unity.Entities.IComponentData", enabled["TlUnity.States.g.cs"], StringComparison.Ordinal);
+        Assert.DoesNotContain("KindlessSystem_StatsData", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("ComponentTypeHandle<global::Demo.Stat>", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.DoesNotContain("KindedSystem_StatsData", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("ComponentTypeHandle<global::Demo.Stat>", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("global::Demo.Stat", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+        Assert.DoesNotContain("_StatsData", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+
+        compilation = compilation.ReplaceSyntaxTree(directTree, plainTree);
+        driver = driver.RunGenerators(compilation);
+        var reverted = GeneratedMap(driver);
+        Assert.DoesNotContain("TlUnity.States.g.cs", reverted.Keys);
+        Assert.Contains("public struct KindlessSystem_StatsData : IComponentData", reverted["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("public struct KindedSystem_StatsData : IComponentData", reverted["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindlessSystem_StatsData", reverted["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindedSystem_StatsData", reverted["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+    }
+
+    static Dictionary<string, string> GeneratedMap(GeneratorDriver driver)
+    {
+        return driver.GetRunResult().Results
+            .SelectMany(static result => result.GeneratedSources)
+            .ToDictionary(
+                static source => source.HintName,
+                static source => source.SourceText.ToString().Replace("\r\n", "\n"),
+                StringComparer.Ordinal);
+    }
+
+    static IReadOnlyList<(string Name, string Text)> RunUnity(params string[] sources)
+    {
+        const string unityStubs = """
+            namespace Unity.Entities
+            {
+                public interface IComponentData { }
+            }
+            """;
+        var parse = new CSharpParseOptions(LanguageVersion.Latest);
+        var trees = sources.Select((text, index) => CSharpSyntaxTree.ParseText(text, parse, $"Source{index}.cs"))
+            .Prepend(CSharpSyntaxTree.ParseText(unityStubs, parse, "UnityStubs.cs"));
+        var compilation = CSharpCompilation.Create(
+            "Hello.Unity",
+            trees,
+            References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        var driver = CSharpGeneratorDriver.Create([new TlGenUnityGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGenerators(compilation);
+        var result = driver.GetRunResult();
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        return result.Results
+            .SelectMany(static r => r.GeneratedSources)
+            .Select(static s => (s.HintName, s.SourceText.ToString().Replace("\r\n", "\n")))
+            .OrderBy(static s => s.HintName, StringComparer.Ordinal)
+            .ToList();
+    }
+
     static IReadOnlyList<(string Name, string Text)> Run(IIncrementalGenerator generator, params string[] sources)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Latest);

@@ -26,6 +26,7 @@ namespace Tl.Unity
         [NativeSetThreadIndex] internal int ThreadIndex;
         public ushort Clock;
         public int Step;
+        public ulong Lanes;
 
         public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
         {
@@ -46,10 +47,10 @@ namespace Tl.Unity
                     var slot = slots + i;
                     if (slot->Timeline == 0) continue;
                     if (DenseSlots.DueOf(slot) == Clock) DenseSlots.Wrap(slot, leave, from, Clock, Step);
-                    if (dense->Lanes == 0) continue;
+                    if (Lanes == 0) continue;
                     var cell = *(uint*)(table + (long)(ushort)(slot->Tick + Clock) * dense->Stride);
                     if (cell == 0) continue;
-                    for (var kinds = dense->Lanes; kinds != 0; kinds &= kinds - 1)
+                    for (var kinds = Lanes; kinds != 0; kinds &= kinds - 1)
                         Index.PushDensePulse((int)global::Unity.Mathematics.math.tzcnt(kinds), ThreadIndex, in chunk, entities[row], row, (int)cell - 1, slot->Timeline, (byte)i);
                 }
             }
@@ -395,12 +396,15 @@ namespace Tl.Unity
                 var anyClosed = (ctx.Closed0 | ctx.Closed1) != 0;
                 var sink = new UnityPulseSink { Cursor = (KindCursor*)UnsafeUtility.AddressOf(ref ctx), EntityHandle = EntityHandle, Entities = null, ThreadIndex = ThreadIndex, IsActive = true };
                 if (paramChunk && Space != null && clocks == null)
+                {
+                    if (info != null) info->State &= unchecked((byte)~TimelineDenseChunk.ExactPulses);
                     for (var row = 0; row < count; row++)
                         if (DenseSlots.IsDense((global::Tl.Playback*)playbacks[row].GetUnsafePtr(), playbacks[row].Length))
                         {
                             DenseSlots.Settle(Space, (global::Tl.Playback*)playbacks[row].GetUnsafePtr(), playbacks[row].Length, DenseFrom);
                             if (horizons != null) horizons[row] = 0;
                         }
+                }
                 if (Space != null && clocks == null && !paramChunk)
                 {
                     TickDense(in chunk, in tables, ref ctx, ref sink, playbacks, playing, copiesRo, anyClosed, horizons, reverse, playbackChanged, info, requested0, requested1);
@@ -546,11 +550,12 @@ namespace Tl.Unity
             ulong skip0 = 0, skip1 = 0;
             if (info != null)
             {
-                if (!settleAll && Walked && (info->State & 3) == 1 && info->WalkSequence == DenseSequence)
+                if (!settleAll && Walked && (info->State & 7) == 1 && info->WalkSequence == DenseSequence)
                 {
                     skip0 = info->Dense0 & admitted0 & ~pending0 & ~requested0;
                     skip1 = info->Dense1 & admitted1 & ~pending1 & ~requested1;
                 }
+                info->State &= unchecked((byte)~TimelineDenseChunk.ExactPulses);
             }
             for (var kw = 0; kw < 2; kw++)
             {
@@ -603,7 +608,7 @@ namespace Tl.Unity
                     raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
                     n = buffer.Length;
                     var sampled = ctx.Copies != null && ctx.Copies[row].Copies != 0;
-                    if (ready && sink.QueuedKinds == 0 && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells))
+                    if (ready && sink.QueuedKinds == 0 && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells, info))
                     {
                         if (horizons != null) horizons[row] = 0;
                     }
@@ -613,7 +618,7 @@ namespace Tl.Unity
             }
         }
 
-        bool Densify(global::Tl.Playback* raw, int n, uint* leave, ushort from, byte* cells = null)
+        bool Densify(global::Tl.Playback* raw, int n, uint* leave, ushort from, byte* cells = null, TimelineDenseChunk* info = null)
         {
             if (n == 0 || n > KindDense.MaxSlots) return false;
             var space = Space;
@@ -630,8 +635,6 @@ namespace Tl.Unity
                 var t = s->Timeline - 1;
                 if ((uint)t >= (uint)space->Timelines || (s->Flags & ~(global::Tl.PlaybackFlags.Reverse | global::Tl.PlaybackFlags.HasSideState)) != 0 || (s->Rate | s->Phase) != 0) return false;
                 if (Dense->Eligible[t] == 0 || s->Tick >= space->Duration[t] || s->Channel != space->Channel[t]) return false;
-                if (cells != null)
-                    exactPulses |= HasDensePulse(cells, space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick));
                 live = true;
             }
             if (!live) return false;
@@ -640,12 +643,17 @@ namespace Tl.Unity
                 var s = raw + i;
                 if (s->Timeline == 0) continue;
                 var at = space->RowOf(s->Timeline, (s->Flags & global::Tl.PlaybackFlags.Reverse) != 0, s->Tick);
+                if (cells != null) exactPulses |= HasDensePulse(cells, at);
                 var record = leave[at];
                 s->Tick = (ushort)(at - from);
                 DenseSlots.SetDue(s, (ushort)(from + StepDir * (int)(record & DenseSlots.GapMask)), DenseSlots.ExactEnd(record, s->Flags));
             }
             raw->Phase |= DenseSlots.Marker;
-            if (exactPulses) raw->Phase |= DenseSlots.ExactPulses;
+            if (exactPulses)
+            {
+                raw->Phase |= DenseSlots.ExactPulses;
+                if (info != null) info->State |= TimelineDenseChunk.ExactPulses;
+            }
             return true;
         }
 

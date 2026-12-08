@@ -302,6 +302,112 @@ namespace KindPure
             Assert.IsFalse(dense.HasExactPulses);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void SplitFusedScheduleOnWarmDensePulseAppliesOnce(bool observeFirst)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var single = new KindPureDispatch.DispatchWorld(library, true);
+            using var split = new KindPureDispatch.DispatchWorld(library, true);
+            using var explicitSplit = new KindPureDispatch.DispatchWorld(library, false);
+            var playback = stackalloc global::Tl.Playback[1];
+            foreach (var world in new[] { single, split, explicitSplit })
+            {
+                for (var i = 0; i < 4; i++) world.Step(true);
+                world.Entities.GetBuffer<TimelineRequest>(world.Row).Add(TimelineRequest.Start(0, 1, 0, 1));
+                for (var i = 0; i < 3; i++) world.Step(true);
+                Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Row, playback, 1));
+                Assert.AreEqual(2, playback[0].Tick);
+                Assert.AreEqual(world != explicitSplit, world.IsDense);
+                Assert.IsFalse(world.HasExactPulses);
+            }
+
+            single.Step(true);
+            split.Step(true, false);
+            explicitSplit.Step(true, false);
+            Assert.AreEqual(1, TimelineTicks.Read(split.Entities, split.Row, playback, 1));
+            Assert.AreEqual(3, playback[0].Tick);
+            Assert.IsTrue(split.IsDense);
+            Assert.IsFalse(split.HasExactPulses);
+
+            foreach (var world in new[] { split, explicitSplit })
+            {
+                if (observeFirst)
+                {
+                    world.Schedule(skipDamage);
+                    world.Schedule(skipObservation);
+                }
+                else
+                {
+                    world.Schedule(skipObservation);
+                    world.Schedule(skipDamage);
+                }
+            }
+
+            Assert.AreEqual(93, single.Health);
+            Assert.AreEqual(93, single.ObservedHealth);
+            Assert.AreEqual(explicitSplit.Health, split.Health);
+            Assert.AreEqual(explicitSplit.ObservedHealth, split.ObservedHealth);
+            Assert.AreEqual(93, split.Health);
+            Assert.AreEqual(observeFirst ? 100 : 93, split.ObservedHealth);
+
+            single.Step(true);
+            split.Step(true);
+            explicitSplit.Step(true);
+            Assert.AreEqual(93, single.Health);
+            Assert.AreEqual(93, single.ObservedHealth);
+            Assert.AreEqual(single.Health, split.Health);
+            Assert.AreEqual(single.ObservedHealth, split.ObservedHealth);
+            Assert.AreEqual(explicitSplit.Health, split.Health);
+            Assert.AreEqual(explicitSplit.ObservedHealth, split.ObservedHealth);
+        }
+
+        [Test]
+        public unsafe void DisabledDenseHeldEntriesKeepHeldBufferKindsWithoutChurn()
+        {
+            using var world = new PureWorld(1, _first, true);
+            var entities = world.Entities;
+            var row = world.Rows[0];
+            world.Start(0, PureControls.Loop, 5);
+            world.Step(true);
+            world.Step(true);
+            Assert.AreEqual(1, world.DenseRows());
+            var before = entities.GetComponentData<Movement_StaminaData>(row).Value.Value;
+
+            using var libraries = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var statKind = index.KindOf(StatChangeKind.Id);
+            Assert.GreaterOrEqual(statKind, 0);
+
+            AppendStatPulse(world, 17);
+            entities.SetComponentEnabled<StatChangeEnabled>(row, false);
+
+            world.Step(true);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, index.HeldBufferKinds[statKind]);
+            Assert.AreEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+            Assert.AreEqual(before, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
+
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, index.HeldBufferKinds[statKind]);
+            Assert.AreEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+
+            entities.SetComponentEnabled<StatChangeEnabled>(row, true);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(before + 17, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
+            Assert.AreEqual(0, index.HeldBufferKinds[statKind]);
+
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+        }
+
         [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
