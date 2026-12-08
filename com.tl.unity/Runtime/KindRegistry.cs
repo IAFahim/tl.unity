@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Unity.Entities;
 
 namespace Tl.Unity
@@ -73,6 +74,8 @@ namespace Tl.Unity
         readonly List<Type> _events = new List<Type>();
         readonly List<KindFeeds> _feeds = new List<KindFeeds>();
         readonly List<string> _feedSources = new List<string>();
+        internal readonly List<Action<EntityManager, KindIndex, ulong, global::Tl.ParamRows>> PulseMaterializers =
+            new List<Action<EntityManager, KindIndex, ulong, global::Tl.ParamRows>>();
         string _source = "unknown";
 
         public int Count => _kinds.Count;
@@ -160,6 +163,10 @@ namespace Tl.Unity
                     if (type.GetConstructor(Type.EmptyTypes) == null)
                         continue;
                     registry.Include((IKindModule)Activator.CreateInstance(type), assembly.GetName().Name);
+                    var materialize = type.GetMethod("MaterializePendingPulses", BindingFlags.Static | BindingFlags.NonPublic);
+                    if (materialize != null)
+                        registry.PulseMaterializers.Add((Action<EntityManager, KindIndex, ulong, global::Tl.ParamRows>)
+                            materialize.CreateDelegate(typeof(Action<EntityManager, KindIndex, ulong, global::Tl.ParamRows>)));
                 }
             }
             return registry;

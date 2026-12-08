@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Unity.Burst;
+using Unity.Burst.Intrinsics;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Collections;
 using Unity.Entities;
@@ -42,6 +44,15 @@ namespace Tl.Unity
         {
             if (Count == Capacity) Grow();
             Items[Count++] = new KindPulseHit { Chunk = chunk, Entity = entity, Cell = cell, Row = row, Timeline = timeline, Slot = slot, Provenance = provenance };
+        }
+
+        internal void Restore(byte* bytes, int count)
+        {
+            Count = 0;
+            while (Capacity < count) Grow();
+            if (count != 0)
+                UnsafeUtility.MemCpy(Items, bytes, (long)count * UnsafeUtility.SizeOf<KindPulseHit>());
+            Count = count;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -126,6 +137,11 @@ namespace Tl.Unity
         public ulong* PulseMasks;
         public global::Tl.KindPulseValues* PulseValuesTable;
         public ulong* TablePulses;
+
+        internal global::Tl.KindPulseValues* NativePulseValues => PulseValuesTable;
+        internal global::Tl.KindPulseValues* DispatchPulseValues => PulseValuesTable + KindCount;
+        internal global::Tl.KindPulseValues* CarriedPulseValues => DispatchPulseValues + KindCount;
+        ulong* PreparedPulseTables => TablePulses + 1;
         public int ThreadCount;
         internal uint Publication;
         public KindPulseLane* PulseLanes;
@@ -185,13 +201,30 @@ namespace Tl.Unity
         public global::Tl.ParamType ParamTypeOf(int param) => (uint)param < (uint)ParamCount ? (global::Tl.ParamType)ParamTypes[param] : global::Tl.ParamType.Float;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null && PulseValuesTable[kind].Data == null && PulseValuesTable[kind].Cells >= 0;
+        internal bool HasPulseTable(int kind) => (uint)kind < (uint)KindCount && TablePulses != null &&
+            (*TablePulses >> kind & 1) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool NeedsPulseValues(int kind) => (uint)kind < (uint)KindCount && PulseValuesTable != null &&
+            (TablePulses == null || (*PreparedPulseTables >> kind & 1) == 0) &&
+            NativePulseValues[kind].Data == null && NativePulseValues[kind].Cells >= 0;
+
+        internal void SkipPulseTable(int kind)
+        {
+            if (!NeedsPulseValues(kind)) return;
+            NativePulseValues[kind].Cells = -1;
+            if (!DispatchesCarriedPulses(kind)) DispatchPulseValues[kind] = NativePulseValues[kind];
+            *PreparedPulseTables |= 1ul << kind;
+        }
+
+        internal bool DispatchesCarriedPulses(int kind)
+            => CarriedPulseValues[kind].Start != null && DispatchPulseValues[kind].Start == CarriedPulseValues[kind].Start;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
         {
-            var pv = PulseValuesTable + kind;
-            if (pv->Start[cell] == pv->Start[cell + 1]) return false;
+            var pv = NativePulseValues + kind;
+            if (pv->Start == null || (uint)cell >= (uint)pv->Cells || pv->Start[cell] == pv->Start[cell + 1]) return false;
             if ((uint)threadIndex >= (uint)ThreadCount)
                 throw new InvalidOperationException("Tl: worker thread index exceeded KindIndex.ThreadCount.");
             PulseLanes[kind * ThreadCount + threadIndex].Push(in chunk, entity, row, cell, timeline, slot, provenance);
@@ -201,6 +234,284 @@ namespace Tl.Unity
         internal void ClearPulseLanes()
         {
             for (var i = 0; i < KindCount * ThreadCount; i++) PulseLanes[i].Count = 0;
+        }
+
+        internal void ResetDispatch()
+        {
+            ClearPulseLanes();
+            ReleaseCarriedPulses();
+            *TickFastPulses = 0;
+            *TickOrderVersion = 0;
+            *SampledCount = 1;
+            *PrevSampledCount = 1;
+            for (var kind = 0; kind < KindCount; kind++)
+            {
+                HeldBufferKinds[kind] = 1;
+                SlowCount[kind] = SpillCount[kind] = HeldSeen[kind] = 0;
+            }
+            for (var thread = 0; thread < ThreadCount; thread++) WorkerCache[thread].Flags = 0;
+            if (Dense != null)
+            {
+                Dense->WalkSequence = 0;
+                Dense->Dispatch.WalkedLanes = 0;
+            }
+        }
+
+        void ReleaseCarriedPulses()
+        {
+            if (Dense != null) Dense->DispatchingCarriedPulses = false;
+            for (var kind = 0; kind < KindCount; kind++)
+            {
+                DispatchPulseValues[kind] = NativePulseValues[kind];
+                ref var carried = ref CarriedPulseValues[kind];
+                Free(carried.Start);
+                Free(carried.Data);
+                carried = default;
+            }
+        }
+
+        static long PulseCellKey(int kind, int cell) => ((long)kind << 32) | (uint)cell;
+
+        struct PulseCapture
+        {
+            internal NativeHashMap<long, int> Cells;
+            internal global::Tl.KindPulseValues* Values;
+            internal bool AnyDeferred;
+
+            internal void Add(int kindCount, int kind, int cell)
+            {
+                if (Values == null)
+                {
+                    Cells = new NativeHashMap<long, int>(1, Allocator.TempJob);
+                    Values = Zeroed<global::Tl.KindPulseValues>(kindCount);
+                }
+                if (Cells.TryAdd(PulseCellKey(kind, cell), Values[kind].Cells)) Values[kind].Cells++;
+            }
+        }
+
+        global::Tl.KindPulseValues ValuesForCell(int kind, int cell)
+            => cell < 0 ? CarriedPulseValues[kind] : NativePulseValues[kind];
+
+        [BurstCompile]
+        struct CollectDeferredPulseCells : IJobChunk
+        {
+            [ReadOnly] public BufferTypeHandle<DeferredKindPulse> Handle;
+            [NativeDisableUnsafePtrRestriction] public KindIndex Source;
+            [NativeDisableUnsafePtrRestriction] public PulseCapture* Capture;
+            public FixedList512Bytes<int> NextKinds;
+            public uint Generation;
+
+            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
+            {
+                if (NextKinds.Length == 0 && Capture->AnyDeferred) return;
+                var rows = chunk.GetBufferAccessor(ref Handle);
+                for (var row = 0; row < rows.Length; row++)
+                {
+                    var entries = rows[row];
+                    if (entries.Length == 0) continue;
+                    Capture->AnyDeferred = true;
+                    if (NextKinds.Length == 0) return;
+                    for (var i = 0; i < entries.Length; i++)
+                    {
+                        var hit = entries[i];
+                        if (hit.Timeline == 0 || (uint)hit.Provenance.Batch != Generation ||
+                            hit.Kind >= NextKinds.Length || NextKinds[hit.Kind] < 0) continue;
+                        var values = Source.ValuesForCell(hit.Kind, hit.Cell);
+                        var cell = hit.Cell < 0 ? ~hit.Cell : hit.Cell;
+                        if (values.Start != null && (uint)cell < (uint)values.Cells)
+                            Capture->Add(Source.KindCount, hit.Kind, hit.Cell);
+                    }
+                }
+            }
+        }
+
+        [BurstCompile]
+        internal struct RemapDeferredPulses : IJobChunk
+        {
+            public BufferTypeHandle<DeferredKindPulse> Handle;
+            [NativeDisableUnsafePtrRestriction] public NativeHashMap<long, int>* Cells;
+            public FixedList512Bytes<int> NextKinds;
+            public uint PreviousGeneration;
+            public uint Generation;
+            public bool Migrate;
+
+            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
+            {
+                var readRows = chunk.GetBufferAccessorRO(ref Handle);
+                var rows = default(BufferAccessor<DeferredKindPulse>);
+                for (var row = 0; row < readRows.Length; row++)
+                {
+                    if (readRows[row].Length == 0) continue;
+                    if (rows.Length == 0) rows = chunk.GetBufferAccessor(ref Handle);
+                    var entries = rows[row];
+                    var length = entries.Length;
+                    var kept = 0;
+                    for (var i = 0; i < length; i++)
+                    {
+                        var hit = entries[i];
+                        if (PreviousGeneration == 0 || (uint)hit.Provenance.Batch != PreviousGeneration || hit.Timeline == 0)
+                            continue;
+                        if (Migrate)
+                        {
+                            if (Cells == null || !Cells->TryGetValue(PulseCellKey(hit.Kind, hit.Cell), out var cell)) continue;
+                            hit.Kind = (byte)NextKinds[hit.Kind];
+                            hit.Cell = ~cell;
+                        }
+                        hit.Provenance.Batch = (int)Generation;
+                        entries[kept++] = hit;
+                    }
+                    if (kept != length) entries.ResizeUninitialized(kept);
+                }
+            }
+        }
+
+        internal struct PendingPulses : IDisposable
+        {
+            readonly KindIndex _source;
+            readonly KindIndex _target;
+            PulseCapture _capture;
+            internal FixedList512Bytes<int> NextKinds { get; }
+
+            internal PendingPulses(in KindIndex source, in KindIndex target, bool migrate)
+            {
+                _source = source;
+                _target = target;
+                _capture = default;
+                var nextKinds = new FixedList512Bytes<int>();
+                for (var kind = 0; migrate && kind < source.KindCount; kind++)
+                {
+                    var next = target.Sec.IndexOf(source.Sec.NameOf(kind));
+                    nextKinds.Add(next >= 0 && (target.Bound >> next & 1) != 0 ? next : -1);
+                }
+                NextKinds = nextKinds;
+            }
+
+            internal void Prepare(EntityManager manager, EntityQuery deferred, uint generation)
+            {
+                if (!deferred.IsEmptyIgnoreFilter)
+                    fixed (PulseCapture* capture = &_capture)
+                        new CollectDeferredPulseCells
+                        {
+                            Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(true),
+                            Source = _source,
+                            Capture = capture,
+                            NextKinds = NextKinds,
+                            Generation = generation,
+                        }.Run(deferred);
+                var nextKinds = NextKinds;
+                for (var kind = 0; kind < nextKinds.Length; kind++)
+                {
+                    if (nextKinds[kind] < 0) continue;
+                    var carried = _source.DispatchesCarriedPulses(kind);
+                    for (var thread = 0; thread < _source.ThreadCount; thread++)
+                    {
+                        var lane = _source.PulseLanes[kind * _source.ThreadCount + thread];
+                        for (var i = 0; i < lane.Count; i++)
+                            _capture.Add(_source.KindCount, kind, carried ? ~lane.Items[i].Cell : lane.Items[i].Cell);
+                    }
+                    if (_capture.Values != null && _capture.Values[kind].Cells != 0)
+                        _capture.Values[kind].Start = Zeroed<int>(checked(_capture.Values[kind].Cells + 1));
+                }
+
+                if (_capture.Values == null) return;
+                foreach (var pair in _capture.Cells)
+                {
+                    var kind = (int)(pair.Key >> 32);
+                    var cell = unchecked((int)pair.Key);
+                    var source = _source.ValuesForCell(kind, cell);
+                    if (cell < 0) cell = ~cell;
+                    ref var values = ref _capture.Values[kind];
+                    values.Stride = source.Stride;
+                    values.Start[pair.Value + 1] = source.Start[cell + 1] - source.Start[cell];
+                }
+
+                for (var kind = 0; kind < _source.KindCount; kind++)
+                {
+                    ref var values = ref _capture.Values[kind];
+                    if (values.Cells == 0) continue;
+                    for (var i = 0; i < values.Cells; i++)
+                        values.Start[i + 1] = checked(values.Start[i + 1] + values.Start[i]);
+                    var dataBytes = (long)values.Start[values.Cells] * values.Stride;
+                    values.Bytes = (values.Cells + 1L) * sizeof(int) + dataBytes;
+                    if (values.Bytes > int.MaxValue)
+                        throw new InvalidOperationException("Tl: migrated pulse table would exceed 2 GB.");
+                    values.Data = ZeroedBytes(Math.Max(1L, dataBytes), 64);
+                }
+
+                foreach (var pair in _capture.Cells)
+                {
+                    var kind = (int)(pair.Key >> 32);
+                    var cell = unchecked((int)pair.Key);
+                    var source = _source.ValuesForCell(kind, cell);
+                    if (cell < 0) cell = ~cell;
+                    ref var values = ref _capture.Values[kind];
+                    UnsafeUtility.MemCpy(values.Data + (long)values.Start[pair.Value] * values.Stride,
+                        source.Data + (long)source.Start[cell] * source.Stride,
+                        (long)(values.Start[pair.Value + 1] - values.Start[pair.Value]) * values.Stride);
+                }
+            }
+
+            internal void RemapDeferred(EntityManager manager, EntityQuery deferred, uint previousGeneration, uint generation, bool migrate)
+            {
+                if (!_capture.AnyDeferred) return;
+                var cells = _capture.Cells;
+                new RemapDeferredPulses
+                {
+                    Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
+                    Cells = cells.IsCreated ? &cells : null,
+                    NextKinds = NextKinds,
+                    PreviousGeneration = previousGeneration,
+                    Generation = generation,
+                    Migrate = migrate,
+                }.Run(deferred);
+            }
+
+            internal void Commit()
+            {
+                var nextKinds = NextKinds;
+                if (nextKinds.Length == 0) return;
+                for (var kind = 0; _capture.Values != null && kind < _source.KindCount; kind++)
+                {
+                    if (_capture.Values[kind].Cells == 0) continue;
+                    var next = nextKinds[kind];
+                    _target.CarriedPulseValues[next] = _capture.Values[kind];
+                    _capture.Values[kind] = default;
+                    var carried = _source.DispatchesCarriedPulses(kind);
+                    for (var thread = 0; thread < _source.ThreadCount; thread++)
+                    {
+                        ref var source = ref _source.PulseLanes[kind * _source.ThreadCount + thread];
+                        if (source.Count == 0) continue;
+                        ref var target = ref _target.PulseLanes[next * _target.ThreadCount + thread];
+                        for (var i = 0; i < source.Count; i++)
+                        {
+                            ref var hit = ref source.Items[i];
+                            hit.Cell = _capture.Cells[PulseCellKey(kind, carried ? ~hit.Cell : hit.Cell)];
+                        }
+                        (source, target) = (target, source);
+                        _target.DispatchPulseValues[next] = _target.CarriedPulseValues[next];
+                        *_target.TickFastPulses |= 1ul << next;
+                    }
+                }
+                if (*_target.TickFastPulses != 0)
+                {
+                    *_target.TickOrderVersion = *_source.TickOrderVersion;
+                    if (_target.Dense != null) _target.Dense->DispatchingCarriedPulses = true;
+                }
+                _source.ClearPulseLanes();
+                _source.ReleaseCarriedPulses();
+            }
+
+            public void Dispose()
+            {
+                if (_capture.Cells.IsCreated) _capture.Cells.Dispose();
+                if (_capture.Values == null) return;
+                for (var kind = 0; kind < _source.KindCount; kind++)
+                {
+                    Free(_capture.Values[kind].Start);
+                    Free(_capture.Values[kind].Data);
+                }
+                Free(_capture.Values);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -237,7 +548,7 @@ namespace Tl.Unity
         public global::Tl.LibraryStep* StepOf(ushort timeline, int window, ushort tick)
         {
             var t = timeline - 1;
-            if ((uint)t >= (uint)TimelineCount) return null;
+            if ((uint)t >= (uint)TimelineCount || (uint)window >= (uint)(WindowBase[t + 1] - WindowBase[t])) return null;
             var g = WindowBase[t] + window;
             var start = StepStart[g];
             if (start < 0) return null;
@@ -252,7 +563,7 @@ namespace Tl.Unity
         public global::Tl.LibraryStep* StepInWindow(ushort timeline, int window, ushort tick)
         {
             var t = timeline - 1;
-            if ((uint)t >= (uint)TimelineCount) return null;
+            if ((uint)t >= (uint)TimelineCount || (uint)window >= (uint)(WindowBase[t + 1] - WindowBase[t])) return null;
             var step = WindowStep[WindowBase[t] + window];
             if (step == null) return StepAcrossStages(timeline, window, tick);
             return tick < step->WindowStart || tick >= step->WindowEnd ? null : step;
@@ -547,8 +858,8 @@ namespace Tl.Unity
                 var steps = new ScoreSteps { Index = index };
                 index.Score = global::Tl.KindScore.Build(in tables, ref steps);
                 index.Values = Zeroed<global::Tl.KindValues>(Math.Max(1, index.KindCount));
-                index.PulseValuesTable = Zeroed<global::Tl.KindPulseValues>(Math.Max(1, index.KindCount));
-                index.TablePulses = Zeroed<ulong>(1);
+                index.PulseValuesTable = Zeroed<global::Tl.KindPulseValues>(3 * Math.Max(1, index.KindCount));
+                index.TablePulses = Zeroed<ulong>(2);
                 index.ThreadCount = Math.Max(1, global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndexCount);
                 var laneCount = (long)index.KindCount * index.ThreadCount;
                 if (laneCount > int.MaxValue || laneCount * UnsafeUtility.SizeOf<KindPulseLane>() > int.MaxValue)
@@ -600,7 +911,7 @@ namespace Tl.Unity
             try
             {
                 ulong kinds;
-                if (Dense != null && Dense->Fits)
+                if (Dense != null && Dense->FitsLayout)
                 {
                     var b = KindDenseBuild.Of(in Score, Timelines, views, row, PulseBase, PulseBits, ref fill);
                     kinds = b.Kinds;
@@ -653,19 +964,27 @@ namespace Tl.Unity
             }
         }
 
-        public void PulseValues<T, TEval>(int kind, ref TEval eval) where T : unmanaged where TEval : struct, global::Tl.IKindSpanValues<T>
+        int PulseCellCount()
         {
-            if ((uint)kind >= (uint)KindCount) return;
-            var v = PulseValuesTable + kind;
-            if (v->Data != null || v->Cells < 0) return;
-            if (PerEntity(kind)) { v->Cells = -1; return; }
             long cellsLong = 0;
             for (var tl = 0; tl < TimelineCount; tl++)
                 if (PulseBase[tl] >= 0)
                     cellsLong = Math.Max(cellsLong, ((long)PulseBase[tl] + Timelines[tl].Duration) * 2L);
             if (cellsLong > int.MaxValue - 1)
                 throw new InvalidOperationException("Tl: precombined pulse table would exceed 2 GB.");
-            var cells = (int)cellsLong;
+            return (int)cellsLong;
+        }
+
+        public void PulseValues<T, TEval>(int kind, ref TEval eval) where T : unmanaged where TEval : struct, global::Tl.IKindSpanValues<T>
+        {
+            if (!NeedsPulseValues(kind)) return;
+            var v = NativePulseValues + kind;
+            if (PerEntity(kind))
+            {
+                SkipPulseTable(kind);
+                return;
+            }
+            var cells = PulseCellCount();
             var start = Zeroed<int>(cells + 1);
             byte* data = null;
             var committed = false;
@@ -681,7 +1000,7 @@ namespace Tl.Unity
                     if (pass == 1)
                     {
                         start[cells] = total;
-                        var dataBytes = (long)Math.Max(1, total) * stride;
+                        var dataBytes = Math.Max(1L, total) * stride;
                         if (dataBytes > int.MaxValue)
                             throw new InvalidOperationException("Tl: precombined pulse table would exceed 2 GB.");
                         data = ZeroedBytes(dataBytes, align);
@@ -729,11 +1048,15 @@ namespace Tl.Unity
                         }
                     }
                 }
+                Free(v->Start);
+                Free(v->Data);
                 v->Start = start;
                 v->Data = data;
                 v->Stride = stride;
                 v->Cells = cells;
-                v->Bytes = (long)(cells + 1) * 4 + (long)total * stride;
+                v->Bytes = (cells + 1L) * sizeof(int) + (long)total * stride;
+                if (!DispatchesCarriedPulses(kind)) DispatchPulseValues[kind] = *v;
+                *PreparedPulseTables |= 1ul << kind;
                 *TablePulses |= 1ul << kind;
                 committed = true;
             }
@@ -883,12 +1206,16 @@ namespace Tl.Unity
             Free(TickOrderVersion);
             Free(SampledCount);
             Free(PrevSampledCount);
-            for (var k = 0; PulseValuesTable != null && k < Math.Max(1, KindCount); k++)
+            if (PulseValuesTable != null)
             {
-                Free(PulseValuesTable[k].Start);
-                Free(PulseValuesTable[k].Data);
+                ReleaseCarriedPulses();
+                for (var k = 0; k < KindCount; k++)
+                {
+                    Free(NativePulseValues[k].Start);
+                    Free(NativePulseValues[k].Data);
+                }
+                Free(PulseValuesTable);
             }
-            Free(PulseValuesTable);
             KindDense.Release(Dense);
             Score.Free();
             this = default;

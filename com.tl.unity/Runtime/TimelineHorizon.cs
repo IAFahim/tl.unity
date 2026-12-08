@@ -174,7 +174,8 @@ namespace Tl.Unity
             if (DenseSlots.IsDense(raw, count))
             {
                 var dense = Dense(manager);
-                if (dense.Space == null) return 0;
+                if (dense.Space == null)
+                    throw new global::System.InvalidOperationException("Tl: dense playback slots require an initialized dense space before reading.");
                 DenseSlots.Read(dense.Space, dense.Clock, raw, count, into);
                 return count;
             }
@@ -194,7 +195,8 @@ namespace Tl.Unity
         {
             public TimelineDense Dense;
             public KindIndex Index;
-            public bool Owed;
+            public ulong Lanes;
+            public bool Wrap;
 
             public static Context Of(EntityManager source)
             {
@@ -203,8 +205,12 @@ namespace Tl.Unity
                 if (query.IsEmptyIgnoreFilter) return context;
                 var library = query.GetSingleton<TimelineLibrary>();
                 context.Index = library.Kinds;
-                context.Owed = context.Dense.Space != null && context.Index.Dense != null && context.Index.Dense->Ready &&
-                    context.Index.Dense->WalkSequence != context.Dense.Sequence;
+                var dense = context.Index.Dense;
+                if (context.Dense.Space != null && dense != null && dense->Ready && !dense->DispatchingCarriedPulses)
+                {
+                    context.Wrap = dense->WalkSequence != context.Dense.Sequence;
+                    context.Lanes = context.Wrap ? dense->Lanes : dense->Lanes & ~dense->Dispatch.WalkedLanes;
+                }
                 return context;
             }
         }
@@ -222,7 +228,8 @@ namespace Tl.Unity
                 if (context.Dense.Space == null) throw new global::System.InvalidOperationException("Tl: settling dense playback for transfer requires its source world's dense mapping.");
                 playback = manager.GetBuffer<Playback>(row);
                 var slots = (global::Tl.Playback*)playback.GetUnsafePtr();
-                if (context.Owed) appended |= AppendOwed(manager, row, slots, playback.Length, cells, in context);
+                if ((context.Wrap || context.Lanes != 0) && !DenseSlots.HasExactPulses(slots))
+                    appended |= AppendOwed(manager, row, slots, playback.Length, cells, in context);
                 DenseSlots.Settle(context.Dense.Space, slots, playback.Length, context.Dense.Clock);
                 if (manager.HasComponent<TimelineHorizon>(row)) manager.SetComponentData(row, new TimelineHorizon());
                 if (manager.HasChunkComponent<TimelineDenseChunk>(row))
@@ -240,16 +247,15 @@ namespace Tl.Unity
         static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context)
         {
             var dense = context.Index.Dense;
-            if (dense->Lanes == 0) return 0;
             var n = global::System.Math.Min(count, KindDense.MaxSlots);
             var clock = context.Dense.Clock;
             var step = (int)context.Dense.Direction;
             DenseSlots.Recovery(dense, step, out var leave, out var table);
             var from = (ushort)(clock - step);
             for (var i = 0; i < n; i++)
-                cells[i] = slots[i].Timeline == 0 ? 0u : DenseSlots.OwedCell(dense, slots + i, leave, table, from, clock, step);
+                cells[i] = slots[i].Timeline == 0 ? 0u : DenseSlots.OwedCell(dense, slots + i, leave, table, from, clock, step, context.Lanes, context.Wrap);
             ulong appended = 0;
-            for (var kinds = dense->Lanes; kinds != 0; kinds &= kinds - 1)
+            for (var kinds = context.Lanes; kinds != 0; kinds &= kinds - 1)
             {
                 var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
                 var insertAt = 0;

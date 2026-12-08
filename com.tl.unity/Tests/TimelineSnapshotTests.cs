@@ -123,8 +123,10 @@ namespace Tl.Unity.Tests
             Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
         }
 
+        [TestCase(4)]
         [TestCase(5)]
         [TestCase(6)]
+        [TestCase(7)]
         public void SnapshotRestoresTheKeyAndPredecessorAfterAKeyedStop(int format)
         {
             var timelines = (global::Tl.LibraryTimeline*)_memory;
@@ -138,8 +140,9 @@ namespace Tl.Unity.Tests
             Assert.AreEqual(Loop, _entities.GetBuffer<Playback>(_row)[0].Timeline);
             Assert.AreEqual(0, _entities.GetBuffer<Playback>(_row)[0].Tick);
             Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
-            Assert.AreEqual(6, *(ushort*)((byte*)_snapshot.Data.GetUnsafeReadOnlyPtr() + sizeof(uint)));
-            if (format == 5) WriteFormatFiveSideState();
+            var data = (byte*)_snapshot.Data.GetUnsafePtr();
+            Assert.AreEqual(7, *(ushort*)(data + sizeof(uint)));
+            if (format < 7) WriteRawSideState(format);
 
             _entities.SetComponentData(_library, new TimelineStep { Forward = false });
             var expected = RunTicks(5);
@@ -160,6 +163,24 @@ namespace Tl.Unity.Tests
         }
 
         [Test]
+        public void AFormatSixHeaderWithFormatSevenSidesIsRejectedWithoutMutation()
+        {
+            var timelines = (global::Tl.LibraryTimeline*)_memory;
+            timelines[1].Duration = 4;
+            timelines[1].Next = Loop;
+            _entities.GetBuffer<TimelineRequest>(_row).Start(Stomp, 0, 512);
+            RunTicks(4);
+            Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
+            *(ushort*)((byte*)_snapshot.Data.GetUnsafePtr() + sizeof(uint)) = 6;
+            _entities.SetComponentData(_library, new TimelineStep { Forward = false });
+            var before = _entities.GetBuffer<Playback>(_row).AsNativeArray().ToArray();
+            Assert.IsFalse(_snapshotter.Restore(_entities, in _snapshot));
+            Assert.IsFalse(_entities.GetComponentData<TimelineStep>(_library).Forward);
+            Assert.AreEqual(512u, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].InstanceKey);
+            CollectionAssert.AreEqual(before, _entities.GetBuffer<Playback>(_row).AsNativeArray().ToArray());
+        }
+
+        [Test]
         public void AFormatFiveRestoreOfACloneBindsTheCopiedReturnPointToTheCloneRow()
         {
             var timelines = (global::Tl.LibraryTimeline*)_memory;
@@ -175,7 +196,7 @@ namespace Tl.Unity.Tests
             _row = clone;
             Assert.AreEqual(Stomp, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].History.Predecessor);
             Assert.IsTrue(_snapshotter.Capture(_entities, ref _snapshot));
-            WriteFormatFiveSideState();
+            WriteRawSideState(5);
 
             _entities.SetComponentData(_library, new TimelineStep { Forward = false });
             StepOnce();
@@ -190,7 +211,7 @@ namespace Tl.Unity.Tests
             Assert.AreEqual(512u, _entities.GetBuffer<PlaybackSideState>(_row, true)[0].InstanceKey);
         }
 
-        void WriteFormatFiveSideState()
+        void WriteRawSideState(int format)
         {
             const int headerBytes = 48, sideImageBytes = 59;
             const int rowFlags = 7, lengths = 3;
@@ -206,7 +227,7 @@ namespace Tl.Unity.Tests
             legacy.Data.AddRange(raw, sizeof(PlaybackSideState));
             var tail = sideOffset + sideImageBytes;
             legacy.Data.AddRange(current + tail, _snapshot.Length - tail);
-            *(ushort*)((byte*)legacy.Data.GetUnsafePtr() + sizeof(uint)) = 5;
+            *(ushort*)((byte*)legacy.Data.GetUnsafePtr() + sizeof(uint)) = (ushort)format;
             _snapshot.Dispose();
             _snapshot = legacy;
         }

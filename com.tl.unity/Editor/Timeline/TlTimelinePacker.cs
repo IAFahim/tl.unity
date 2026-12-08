@@ -324,10 +324,11 @@ namespace Tl.Unity.Editor
 
         static HashSet<string> TestKindAssembliesThatDoNotFit(KindRegistry registry, HashSet<string> kindAssemblies)
         {
-            var tests = kindAssemblies.Where(TestOnly).ToList();
-            var leftOut = WithWholeFeeds(registry, tests.Where(OfThisPackage));
+            var tests = TestAssemblyPaths(kindAssemblies);
+            var leftOut = WithWholeFeeds(registry, tests.Where(entry => entry.Value.StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal))
+                .Select(entry => entry.Key));
             if (registry.Count - KindsFrom(registry, leftOut) > MostKinds)
-                leftOut = WithWholeFeeds(registry, tests);
+                leftOut = WithWholeFeeds(registry, tests.Keys);
             var testKinds = KindsFrom(registry, leftOut);
             if (testKinds > 0)
                 Debug.Log("Tl: " + testKinds + " test-only kinds from " + string.Join(", ", leftOut.OrderBy(a => a, StringComparer.Ordinal)) + " are left out of the timeline kinds, because with them this project has " + registry.Count + " kinds and Tl allows " + MostKinds + ". Timelines that use them play without those kinds; tests that need them are skipped.");
@@ -367,25 +368,27 @@ namespace Tl.Unity.Editor
             return count;
         }
 
-        static bool OfThisPackage(string assembly) =>
-            (UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly) ?? "").StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal);
-
-        static bool TestOnly(string assembly)
+        static Dictionary<string, string> TestAssemblyPaths(HashSet<string> assemblyNames)
         {
-            var asmdef = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly);
-            if (string.IsNullOrEmpty(asmdef))
-                return false;
-            var file = FileUtil.GetPhysicalPath(asmdef);
-            if (!System.IO.File.Exists(file))
-                return false;
-            var constraints = JsonUtility.FromJson<AsmdefTestMarks>(System.IO.File.ReadAllText(file));
-            return constraints.defineConstraints != null && constraints.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
-                || constraints.optionalUnityReferences != null && constraints.optionalUnityReferences.Contains("TestAssemblies");
+            var tests = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var asset in AssetDatabase.GetAllAssetPaths())
+            {
+                if (!asset.EndsWith(".asmdef", StringComparison.Ordinal)) continue;
+                var file = FileUtil.GetPhysicalPath(asset);
+                if (!System.IO.File.Exists(file)) continue;
+                var definition = JsonUtility.FromJson<AsmdefTestMarks>(System.IO.File.ReadAllText(file));
+                if (definition == null || !assemblyNames.Contains(definition.name)) continue;
+                if (definition.defineConstraints != null && definition.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
+                    || definition.optionalUnityReferences != null && definition.optionalUnityReferences.Contains("TestAssemblies"))
+                    tests[definition.name] = asset;
+            }
+            return tests;
         }
 
         [Serializable]
         sealed class AsmdefTestMarks
         {
+            public string name = "";
             public string[] defineConstraints;
             public string[] optionalUnityReferences;
         }

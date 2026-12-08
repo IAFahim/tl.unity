@@ -43,7 +43,7 @@ namespace Tl.Unity
                     blobs.Add(set[i].Blob);
             }
             var errors = new List<string>();
-            if (library.Add(blobs, errors))
+            if (library.Add(blobs, errors) || library.HasUnpublishedRevision)
                 Publish(manager, holder, library, errors);
             foreach (var error in errors)
                 UnityEngine.Debug.LogError(error);
@@ -90,7 +90,7 @@ namespace Tl.Unity
                 errors.Add("Tl: this world already has a timeline library made by other code; the timelines baked into SubScenes are not used.");
                 return;
             }
-            library.Publish(manager, holder, manager.HasComponent<TimelineLibrary>(holder) ? library.Swapped : null);
+            library.Publish(manager, holder);
             var index = manager.GetComponentData<TlLibraryIndex>(holder);
             index.Ids.Clear();
             foreach (var pair in library.Ids)

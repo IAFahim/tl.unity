@@ -62,6 +62,8 @@ namespace Tl.Unity
 
     public unsafe struct KindEntrySides
     {
+        internal const global::Tl.KindEntryFlags CapturedFrame = (global::Tl.KindEntryFlags)128;
+        internal const int KindMask = 63;
         DynamicBuffer<KindEntryProvenance> _items;
         readonly int _kind;
 
@@ -109,7 +111,7 @@ namespace Tl.Unity
             var flags = entry->Flags;
             if (provenance.Batch == 0)
             {
-                Drop(index, flags);
+                Drop(index, flags & ~CapturedFrame);
                 entry->Flags &= ~(global::Tl.KindEntryFlags.Deferred | global::Tl.KindEntryFlags.HasProvenance);
                 if (entry->Timeline != 0) SetFiring(entry, firingAt, provenance);
                 return;
@@ -153,10 +155,10 @@ namespace Tl.Unity
         public void Insert(int index, int length)
         {
             if (!_items.IsCreated) return;
-            for (var i = 0; i < _items.Length; i++)
+            for (var i = 1; i < _items.Length; i++)
             {
                 var item = _items[i];
-                if (item.Kind != _kind || item.Index < index) continue;
+                if ((item.Kind & KindMask) != _kind || item.Index < index) continue;
                 item.Index += length;
                 _items[i] = item;
             }
@@ -164,18 +166,35 @@ namespace Tl.Unity
 
         public void Move(int from, int to, global::Tl.KindEntryFlags flags)
         {
-            if ((flags & global::Tl.KindEntryFlags.HasProvenance) == 0) return;
-            var at = Find(from);
-            var item = _items[at];
-            item.Index = to;
-            _items[at] = item;
+            if ((flags & CapturedFrame) != 0)
+                for (var i = 1; i < _items.Length; i++)
+                {
+                    var item = _items[i];
+                    if ((item.Kind & KindMask) != _kind || item.Index != from) continue;
+                    item.Index = to;
+                    _items[i] = item;
+                }
+            else if ((flags & global::Tl.KindEntryFlags.HasProvenance) != 0)
+            {
+                var at = Find(from);
+                var item = _items[at];
+                item.Index = to;
+                _items[at] = item;
+            }
         }
 
         public void Drop(int index, global::Tl.KindEntryFlags flags)
         {
-            if ((flags & global::Tl.KindEntryFlags.HasProvenance) == 0) return;
-            _items.RemoveAtSwapBack(Find(index));
-            if ((flags & global::Tl.KindEntryFlags.Deferred) != 0) ChangeCount(-1);
+            if ((flags & (CapturedFrame | global::Tl.KindEntryFlags.HasProvenance)) == 0) return;
+            if ((flags & CapturedFrame) != 0)
+                for (var i = _items.Length - 1; i > 0; i--)
+                    if (_items[i].Kind > KindMask && (_items[i].Kind & KindMask) == _kind && _items[i].Index == index)
+                        _items.RemoveAtSwapBack(i);
+            if ((flags & global::Tl.KindEntryFlags.HasProvenance) != 0)
+            {
+                _items.RemoveAtSwapBack(Find(index));
+                if ((flags & global::Tl.KindEntryFlags.Deferred) != 0) ChangeCount(-1);
+            }
             if (_items.Length == 1) _items.Clear();
         }
 
@@ -183,7 +202,7 @@ namespace Tl.Unity
         {
             if (!_items.IsCreated) return;
             for (var i = _items.Length - 1; i > 0; i--)
-                if (_items[i].Kind == _kind) _items.RemoveAtSwapBack(i);
+                if ((_items[i].Kind & KindMask) == _kind) _items.RemoveAtSwapBack(i);
             if (_items.Length == 1) _items.Clear();
             else if (_items.Length != 0)
             {

@@ -19,6 +19,7 @@ namespace Tl.Unity
         public ulong Dense0;
         public ulong Dense1;
         public uint WalkSequence;
+        internal uint OrderVersion;
         public byte State;
     }
 
@@ -81,11 +82,23 @@ namespace Tl.Unity
     public static unsafe class DenseSlots
     {
         internal const uint SideBoundary = 0x8000u, GapMask = 0x7FFFu;
+        internal const byte ExactPulses = DenseDispatch.ExactPulsePhase;
         public const byte Marker = 0x80;
         public const byte ExactAtDue = 0x40;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsDense(global::Tl.Playback* slots, int count) => count != 0 && (slots->Phase & Marker) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool HasExactPulses(global::Tl.Playback* slots) => DenseDispatch.HasExactPulses(slots);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TakeExactPulses(global::Tl.Playback* slots)
+        {
+            if (!HasExactPulses(slots)) return false;
+            slots->Phase &= unchecked((byte)~ExactPulses);
+            return true;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ushort DueOf(global::Tl.Playback* slot) => (ushort)(slot->Channel | slot->Rate << 8);
@@ -119,10 +132,10 @@ namespace Tl.Unity
             table = dense->Table + (long)reverseOffset * dense->Stride + dense->CellLane;
         }
 
-        internal static uint OwedCell(KindDense* dense, global::Tl.Playback* slot, uint* leave, byte* table, ushort from, ushort clock, int step)
+        internal static uint OwedCell(KindDense* dense, global::Tl.Playback* slot, uint* leave, byte* table, ushort from, ushort clock, int step, ulong lanes, bool wrap)
         {
-            if (DueOf(slot) == clock) Wrap(slot, leave, from, clock, step);
-            return dense->Lanes == 0 ? 0u : *(uint*)(table + (long)(ushort)(slot->Tick + clock) * dense->Stride);
+            if (wrap && DueOf(slot) == clock) Wrap(slot, leave, from, clock, step);
+            return lanes == 0 ? 0u : *(uint*)(table + (long)(ushort)(slot->Tick + clock) * dense->Stride);
         }
 
         public static void Settle(DenseSpace* space, global::Tl.Playback* slots, int count, ushort clock)
@@ -199,6 +212,8 @@ namespace Tl.Unity
         public int BuiltEpoch;
         public uint WalkSequence;
         public bool Ready;
+        internal volatile bool DispatchingCarriedPulses;
+        internal DenseDispatch Dispatch;
 
         public static KindDense* Create(global::Tl.LibraryTimeline* timelines, int timelineCount)
         {
@@ -215,15 +230,15 @@ namespace Tl.Unity
             return dense;
         }
 
-        public bool Fits => Half > 0;
+        public bool Fits => FitsLayout && !DispatchingCarriedPulses;
+
+        internal bool FitsLayout => Half > 0;
 
         public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds)
-        {
-            if (dense == null || dense->RegisteredSpanKinds == spanKinds && dense->LaneKinds == laneKinds) return;
-            dense->RegisteredSpanKinds = spanKinds;
-            dense->LaneKinds = laneKinds;
-            dense->TableEpoch++;
-        }
+            => Register(dense, spanKinds, laneKinds, 0ul);
+
+        internal static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds, ulong orderedLanes)
+            => DenseDispatch.Register(dense, spanKinds, laneKinds, orderedLanes);
 
         public static void Refresh(ref KindIndex index)
         {
@@ -231,14 +246,12 @@ namespace Tl.Unity
             if (dense == null) return;
             dense->BuiltEpoch = dense->TableEpoch;
             dense->SpanKinds = dense->RegisteredSpanKinds;
+            dense->Dispatch.WalkedLanes = 0;
             dense->Ready = false;
             Free(dense->Leave);
             dense->Leave = null;
-            if (!dense->Fits || dense->Table == null || dense->SpanKinds == 0) return;
-            var lanes = 0ul;
-            for (var k = 0; k < index.KindCount && k < 64; k++)
-                if ((dense->LaneKinds >> k & 1) != 0 && index.PulseValuesTable[k].Data != null)
-                    lanes |= 1ul << k;
+            if (!dense->FitsLayout || dense->Table == null || dense->SpanKinds == 0) return;
+            var lanes = dense->LaneKinds & *index.TablePulses;
             dense->Lanes = lanes;
             for (var t = 0; t < index.TimelineCount; t++)
             {

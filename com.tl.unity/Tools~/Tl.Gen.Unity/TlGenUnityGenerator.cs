@@ -147,6 +147,33 @@ namespace Tl.Gen.Unity
             return result.ToImmutable();
         }
 
+        static List<UnitySystemModel?> ResolveDirectColumns(ImmutableArray<UnitySystemModel?> found, CSharpCompilation compilation)
+        {
+            var tlState = compilation.GetTypeByMetadataName("Tl.TlStateAttribute");
+            var result = new List<UnitySystemModel?>(found.Length);
+            foreach (var model in found)
+            {
+                if (model is null || tlState is null)
+                {
+                    result.Add(model);
+                    continue;
+                }
+                var changed = false;
+                var columns = new List<UnityColumn>(model.Columns.Count);
+                foreach (var column in model.Columns)
+                {
+                    var sym = UnityLayout.Resolve(compilation, column.ElementTypeName);
+                    var direct = sym is { TypeKind: TypeKind.Struct } && sym.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, tlState));
+                    changed |= direct != column.Direct;
+                    columns.Add(direct == column.Direct ? column : new UnityColumn(column.Name, column.ElementTypeName, column.ReadOnly, direct));
+                }
+                result.Add(changed
+                    ? new UnitySystemModel(model.Namespace, model.SystemTypeName, columns, model.Contexts, model.Events, model.Diagnostics, model.HasErrors)
+                    : model);
+            }
+            return result;
+        }
+
         static void Generate(SourceProductionContext context, ImmutableArray<UnitySystemModel?> found, Compilation compilation)
         {
             if (compilation is not CSharpCompilation csharp || !Relevant(csharp))
@@ -158,7 +185,7 @@ namespace Tl.Gen.Unity
             var inline = new Dictionary<string, int>(StringComparer.Ordinal);
             CollectStatesAndInline(csharp, rawStates, inline);
             var states = UnityStateEmitter.Emit(context, rawStates, csharp);
-            var models = new List<UnitySystemModel?>(found);
+            var models = ResolveDirectColumns(found, csharp);
             var collected = SystemReader.Order(SystemReader.CollectModels(csharp), csharp, default);
             var read = SystemReader.AssignModels(FilterUnityStates(collected, csharp), id);
             var diagnostics = new List<DeclarationDiagnostic>(read.Diagnostics);
@@ -235,8 +262,10 @@ namespace Tl.Gen.Unity
             }
             foreach (var model in models)
                 if (model is not null)
+                {
                     foreach (var column in UnityKindJobEmitter.OwnedColumnsOf(model))
                         components.Add(column);
+                }
             if (components.Count != 0)
                 context.AddSource(UnityRegistrationEmitter.FileName, SourceText.From(UnityRegistrationEmitter.Emit(components, id), System.Text.Encoding.UTF8));
             if (kinds.Count != 0 || events.Count != 0)
@@ -262,7 +291,14 @@ namespace Tl.Gen.Unity
                 fused.Add(new UnityKindJobEmitter.FusedSystem { Model = model, Assignment = assignments[index], AssignmentIndex = index, Kinds = own });
             }
             if (fusable && fused.Count != 0)
+            {
                 context.AddSource(UnityKindJobEmitter.FusedFileName, SourceText.From(UnityKindJobEmitter.EmitFused(fused), System.Text.Encoding.UTF8));
+                using var dispatch = typeof(TlGenUnityGenerator).Assembly.GetManifestResourceStream("Tl.DenseDispatch.cs");
+                using var reader = new System.IO.StreamReader(dispatch!);
+                context.AddSource("TlUnity.DenseDispatch.g.cs", SourceText.From(
+                    reader.ReadToEnd().Replace("DenseDispatch", "TlGeneratedDenseDispatch"), System.Text.Encoding.UTF8));
+            }
+            var pulseModels = new List<(UnitySystemModel model, SystemAssignment assignment, int index, List<UnityKindInfo> kinds)>();
             foreach (var model in models)
             {
                 if (model is null)
@@ -285,7 +321,7 @@ namespace Tl.Gen.Unity
                             Microsoft.CodeAnalysis.Location.None, model.SystemTypeName));
                     var text = own.Count == 0 && !autoEvents
                         ? UnitySystemEmitter.Emit(model)
-                        : UnityKindJobEmitter.Emit(model, assignments[index], index, own);
+                        : UnityKindJobEmitter.Emit(model, assignments[index], index, own, id);
                     context.AddSource(UnitySystemEmitter.FileName(model), SourceText.From(text, System.Text.Encoding.UTF8));
                     if (isAuto)
                         context.AddSource(UnityAutoSystemEmitter.FileName, SourceText.From(UnityAutoSystemEmitter.Emit(model), System.Text.Encoding.UTF8));
@@ -301,7 +337,14 @@ namespace Tl.Gen.Unity
                     }
                     context.AddSource(UnityFeedJobEmitter.FileName, SourceText.From(UnityFeedJobEmitter.Emit(model, assignments[index], index, fed, key), System.Text.Encoding.UTF8));
                 }
+                if (own.Count != 0)
+                    pulseModels.Add((model, assignments[index], index, own));
+                if (fed.Count != 0)
+                    pulseModels.Add((model, assignments[index], index, fed));
             }
+            var pendingPulses = UnityKindJobEmitter.EmitPendingPulses(id, key, pulseModels);
+            if (pendingPulses.Length != 0)
+                context.AddSource("TlUnity.PendingPulses.g.cs", SourceText.From(pendingPulses, System.Text.Encoding.UTF8));
         }
 
         static string Sanitize(string name)
