@@ -159,7 +159,7 @@ namespace Tl.Unity
         {
             var kinds = 0ul;
             for (var kind = 0; kind < nextKinds.Length; kind++)
-                if (nextKinds[kind] >= 0 && (previous.Bound >> kind & 1) != 0 && previous.NeedsBufferScan(kind))
+                if (nextKinds[kind] >= 0 && (previous.Bound >> kind & 1) != 0)
                     kinds |= 1ul << kind;
             if (kinds == 0) return;
             using var query = manager.CreateEntityQuery(typeof(TimelineParams));

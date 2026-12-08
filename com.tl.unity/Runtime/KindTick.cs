@@ -1091,8 +1091,8 @@ namespace Tl.Unity
         }
 
         static bool IsPendingPulse(global::Tl.KindEntryFlags flags)
-            => (flags & (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready | global::Tl.KindEntryFlags.Span)) ==
-                (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready);
+            => (flags & (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Span)) == global::Tl.KindEntryFlags.Pulse &&
+                (flags & (global::Tl.KindEntryFlags.Ready | KindEntrySides.CapturedFrame)) != 0;
 
         internal void FlushDeferred(int row)
         {

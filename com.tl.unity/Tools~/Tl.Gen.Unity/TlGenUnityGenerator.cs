@@ -238,13 +238,6 @@ namespace Tl.Gen.Unity
                 {
                     foreach (var column in UnityKindJobEmitter.OwnedColumnsOf(model))
                         components.Add(column);
-                    var index = UnityKindPlan.AssignmentOf(assignments, model);
-                    if (index >= 0)
-                    {
-                        var own = kinds.Where(info => !info.Foreign && assignments[index].Kinds.Any(kind => kind.Id == info.Key)).ToList();
-                        var pulseContext = UnityKindJobEmitter.PulseContextType(model, assignments[index], own);
-                        if (pulseContext.Length != 0) components.Add(pulseContext);
-                    }
                 }
             if (components.Count != 0)
                 context.AddSource(UnityRegistrationEmitter.FileName, SourceText.From(UnityRegistrationEmitter.Emit(components, id), System.Text.Encoding.UTF8));
@@ -295,7 +288,7 @@ namespace Tl.Gen.Unity
                             Microsoft.CodeAnalysis.Location.None, model.SystemTypeName));
                     var text = own.Count == 0 && !autoEvents
                         ? UnitySystemEmitter.Emit(model)
-                        : UnityKindJobEmitter.Emit(model, assignments[index], index, own);
+                        : UnityKindJobEmitter.Emit(model, assignments[index], index, own, id);
                     context.AddSource(UnitySystemEmitter.FileName(model), SourceText.From(text, System.Text.Encoding.UTF8));
                     if (isAuto)
                         context.AddSource(UnityAutoSystemEmitter.FileName, SourceText.From(UnityAutoSystemEmitter.Emit(model), System.Text.Encoding.UTF8));

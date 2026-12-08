@@ -30,7 +30,8 @@ namespace KindGame
             var step = SystemAPI.GetSingleton<TimelineStep>();
             _anchors.Update(ref state);
             var anchors = new AnchorLookup { Anchors = _anchors };
-            state.Dependency = _jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, anchors, state.Dependency);
+            SystemAPI.TryGetSingleton<PulseBonus>(out var bonus);
+            state.Dependency = _jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, anchors, bonus, state.Dependency);
         }
     }
 

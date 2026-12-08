@@ -162,10 +162,10 @@ namespace Tl.Unity
             for (var i = 1; i < entries.Length; i++)
             {
                 var entry = entries[i];
-                if ((uint)entry.Kind >= (uint)NextKinds.Length) continue;
-                entry.Kind = NextKinds[entry.Kind];
-                if (entry.Kind < 0) continue;
-                if (entry.Index == -1) deferred |= 1ul << entry.Kind;
+                var kind = entry.Kind & KindEntrySides.KindMask;
+                if ((uint)kind >= (uint)NextKinds.Length || NextKinds[kind] < 0) continue;
+                entry.Kind = (entry.Kind & ~KindEntrySides.KindMask) | NextKinds[kind];
+                if (entry.Index == -1) deferred |= 1ul << NextKinds[kind];
                 entries[kept++] = entry;
             }
             if (kept == 1) entries.Clear();

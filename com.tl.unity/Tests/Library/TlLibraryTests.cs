@@ -593,6 +593,100 @@ namespace Tl.Unity.Library.Tests
         }
 
         [Test]
+        public unsafe void ADeferredHitFlushedDuringAFastPulseTickReachesVitals()
+        {
+            using var game = new KindWorld(1);
+            var row = FireStompPulse(game);
+            DeferStompPulse(game, row);
+            game.Entities.SetEnabled(row, true);
+            game.TickHandle.Update(game.World.Unmanaged);
+            game.Entities.CompleteAllTrackedJobs();
+            using var libraries = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var kind = index.KindOf(DamageKind.Id);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << kind));
+            Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            Assert.AreEqual(1, game.Entities.GetBuffer<DamageEntry>(row, true).Length);
+
+            game.VitalsHandle.Update(game.World.Unmanaged);
+
+            Assert.AreEqual(975, game.Health(0));
+            Assert.AreEqual(0, game.Entities.GetBuffer<DamageEntry>(row, true).Length);
+        }
+
+        [Test]
+        public unsafe void PublishKeepsAnUnevaluatedPulseOnADisabledEntityAfterTheFastPathResumes()
+        {
+            using var original = new KindGameBlobs(bindStompDamage: true);
+            using var changed = new KindGameBlobs(bindStompDamage: true, stompDamage: 50, omitSecondStompClip: true);
+            using var game = new KindWorld(2, false, world => FromBlobs(world, original));
+            using var parameters = new ParamTable(1, 1, 1);
+            using var libraries = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var previous = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var kind = previous.KindOf(DamageKind.Id);
+            parameters.SetLayout(0, parameters.AddLayout(new ushort[] { 0 }));
+            parameters.ValuesOf(0)[0] = 19;
+            var holder = game.Entities.CreateEntity(typeof(TimelineParams));
+            game.Entities.SetComponentData(holder, TimelineParams.For(previous, parameters.Rows));
+            var row = game.Rows[0];
+            game.Entities.AddComponentData(row, new TimelineParamRow { Value = 0 });
+            FireStompPulse(game, buffered: true);
+            game.Entities.SetEnabled(row, false);
+            game.Step();
+            game.Step();
+            game.Entities.CompleteAllTrackedJobs();
+            Assert.IsFalse(previous.NeedsBufferScan(kind));
+            Assert.AreEqual(1, game.Entities.GetBuffer<DamageEntry>(row, true).Length);
+
+            Register(game, changed, "stomp");
+
+            game.Entities.SetEnabled(row, true);
+            game.Step();
+            Assert.AreEqual(981, game.Health(0));
+            Assert.AreEqual(1000, game.Health(1));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void PublishPreservesPulseFramesAndTheConsumerUsesCurrentContext(bool lookup, bool ranConsumer)
+        {
+            using var original = lookup ? new KindGameBlobs(vaultMarker: 19) : new KindGameBlobs(vaultStamina: 19);
+            using var changed = lookup ? new KindGameBlobs(vaultMarker: 50) : new KindGameBlobs(vaultStamina: 50);
+
+            Assert.AreEqual(26, Run(false));
+            Assert.AreEqual(26, Run(true));
+
+            int Run(bool publish)
+            {
+                using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+                var row = game.Rows[0];
+                var context = game.Entities.CreateEntity(typeof(Anchor), typeof(PulseBonus));
+                game.Entities.SetComponentData(row, new Movement_TargetData { Value = new Target { Value = context } });
+                if (ranConsumer) game.Step();
+                game.Start(0, KindWorld.Vault);
+                game.ReachHandle.Update(game.World.Unmanaged);
+                game.TickHandle.Update(game.World.Unmanaged);
+                var entries = game.Entities.GetBuffer<StatChangeEntry>(row, true);
+                Assert.AreEqual(1, entries.Length);
+                Assert.AreEqual(KindEntryFlags.Pulse, entries[0].Flags & (KindEntryFlags.Pulse | KindEntryFlags.Ready));
+                if (publish)
+                {
+                    Register(game, changed, "vault");
+                    Register(game, original, "vault");
+                    Register(game, changed, "vault");
+                }
+                game.Entities.SetComponentData(context, new Anchor { PulseDelta = 7 });
+                game.Entities.SetComponentData(context, new PulseBonus { Delta = 7 });
+                game.MovementHandle.Update(game.World.Unmanaged);
+                Assert.AreEqual(0, game.Entities.GetBuffer<StatChangeEntry>(row, true).Length);
+                Assert.AreEqual(0, game.Entities.GetBuffer<KindEntryProvenance>(row, true).Length);
+                return game.Entities.GetComponentData<Movement_StaminaData>(row).Value.Value;
+            }
+        }
+
+        [Test]
         public unsafe void ASlowPulseSurvivesWhenItsWindowIsRemoved()
         {
             using var original = new KindGameBlobs(bindStompDamage: true);

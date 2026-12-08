@@ -87,7 +87,7 @@ namespace KindGame
             var clip = new StatClip { Delta = delta };
             var flags = reverse ? global::Tl.FrameFlags.Reverse : global::Tl.FrameFlags.None;
             var frame = new Frame<StatTrack, StatClip>(in track, in clip, 0, 1, 0, 0, flags);
-            return ChangeStat.Start(in frame);
+            return ChangeStat.Start(in frame, default);
         }
 
         [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]
@@ -95,7 +95,7 @@ namespace KindGame
         {
             var marker = new StepMarker { Delta = delta };
             var frame = new global::Tl.MarkerFrame<StepMarker>(in marker, 6, 0, global::Tl.FrameFlags.None);
-            return Steps.OnStep(in frame);
+            return Steps.OnStep(in frame, default, default);
         }
 
         [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]

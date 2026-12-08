@@ -43,19 +43,40 @@ if (((__a0.ULong0 & ~__e0.ULong0 & __m0) | (__a0.ULong1 & ~__e0.ULong1 & __m1)) 
 var __disabledKind = __kid0;
 if (__disabledKind >= 0)
 {
-var __disabledEntries = chunk.GetBufferAccessor(ref DamageEntryHandle);
-var __disabledActive = chunk.GetEnabledMask(ref DamageActiveHandle);
-var __disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+var __disabledRead = chunk.GetBufferAccessorRO(ref DamageEntryHandle);
+var __disabledEntries = default(BufferAccessor<global::KindGame.DamageEntry>);
+var __disabledActive = default(EnabledMask);
+var __disabledProvenance = default(BufferAccessor<global::Tl.Unity.KindEntryProvenance>);
+var __stride = sizeof(global::KindGame.DamageEntry);
 for (var __word = 0; __word < 2; __word++)
 for (var __bits = __word == 0 ? __a0.ULong0 & ~__e0.ULong0 & __m0 : __a0.ULong1 & ~__e0.ULong1 & __m1; __bits != 0; __bits &= __bits - 1)
 {
 var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
+var __read = __disabledRead[__row];
+var __data = (byte*)__read.GetUnsafeReadOnlyPtr();
+var __kept = 0;
+while (__kept < __read.Length)
+{
+var __entry = (global::Tl.KindEntry*)(__data + (long)__kept * __stride);
+if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) break;
+__kept++;
+}
+if (__kept == __read.Length)
+{
+if (__kept == 0) { var __mask = chunk.GetEnabledMask(ref DamageActiveHandle); __mask[__row] = false; }
+else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);
+continue;
+}
+if (__disabledEntries.Length == 0)
+{
+__disabledEntries = chunk.GetBufferAccessor(ref DamageEntryHandle);
+__disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+__disabledActive = chunk.GetEnabledMask(ref DamageActiveHandle);
+}
 var __buffer = __disabledEntries[__row];
 var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
 var __entries = (byte*)__buffer.GetUnsafePtr();
-var __stride = sizeof(global::KindGame.DamageEntry);
-var __kept = 0;
-for (var __i = 0; __i < __buffer.Length; __i++)
+for (var __i = __kept; __i < __buffer.Length; __i++)
 {
 var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);
 if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }
@@ -66,7 +87,7 @@ global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long
 }
 __kept++;
 }
-if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);
+__buffer.ResizeUninitialized(__kept);
 if (__kept == 0) __disabledActive[__row] = false;
 else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);
 }

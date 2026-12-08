@@ -977,6 +977,33 @@ namespace KindGame
         }
 
         [Test]
+        public void ADisabledKindWithOnlyAGamePulseDoesNotDirtyItsBuffers()
+        {
+            Steps(2);
+            var entities = _game.Entities;
+            var row = _game.Rows[0];
+            _game.Damage(0, 17);
+            _game.TickHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            entities.SetComponentEnabled<DamageEnabled>(row, false);
+            var entryVersion = Version<DamageEntry>();
+            var provenanceVersion = Version<KindEntryProvenance>();
+
+            _game.VitalsHandle.Update(_game.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+
+            Assert.AreEqual(1, entities.GetBuffer<DamageEntry>(row, true).Length);
+            Assert.AreEqual(entryVersion, Version<DamageEntry>());
+            Assert.AreEqual(provenanceVersion, Version<KindEntryProvenance>());
+
+            uint Version<T>() where T : unmanaged, IBufferElementData
+            {
+                var handle = entities.GetBufferTypeHandle<T>(true);
+                return entities.GetChunk(row).GetChangeVersion(ref handle);
+            }
+        }
+
+        [Test]
         public void AGamePulseAdmittedBeforeDisableRemainsBufferedUntilEnable()
         {
             Steps(2);

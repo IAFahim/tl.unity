@@ -290,6 +290,7 @@ namespace Tl.Unity
 
             public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
             {
+                if (NextKinds.Length == 0 && Capture->AnyDeferred) return;
                 var rows = chunk.GetBufferAccessor(ref Handle);
                 for (var row = 0; row < rows.Length; row++)
                 {
@@ -374,15 +375,16 @@ namespace Tl.Unity
 
             internal void Prepare(EntityManager manager, EntityQuery deferred, uint generation)
             {
-                fixed (PulseCapture* capture = &_capture)
-                    new CollectDeferredPulseCells
-                    {
-                        Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(true),
-                        Source = _source,
-                        Capture = capture,
-                        NextKinds = NextKinds,
-                        Generation = generation,
-                    }.Run(deferred);
+                if (!deferred.IsEmptyIgnoreFilter)
+                    fixed (PulseCapture* capture = &_capture)
+                        new CollectDeferredPulseCells
+                        {
+                            Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(true),
+                            Source = _source,
+                            Capture = capture,
+                            NextKinds = NextKinds,
+                            Generation = generation,
+                        }.Run(deferred);
                 var nextKinds = NextKinds;
                 for (var kind = 0; kind < nextKinds.Length; kind++)
                 {

@@ -30,6 +30,7 @@ public ComponentTypeHandle<Movement_MotionData> MotionHandle;
 [ReadOnly] public ComponentTypeHandle<Movement_TargetData> TargetHandle;
 public ComponentTypeHandle<Movement_StaminaData> StaminaHandle;
 public global::KindGame.AnchorLookup Anchors;
+public global::KindGame.PulseBonus Bonus;
 public BufferTypeHandle<global::Tl.Unity.TimelineEvent<global::KindGame.Cue>> CuesEventHandle;
 public BufferTypeHandle<global::KindGame.LiftEntry> LiftEntryHandle;
 public ComponentTypeHandle<global::KindGame.LiftActive> LiftActiveHandle;
@@ -75,19 +76,39 @@ if (((__a2.ULong0 & ~__e2.ULong0 & __m0) | (__a2.ULong1 & ~__e2.ULong1 & __m1)) 
 var __disabledKind = KindSlot_2 != 0 ? KindSlot_2 - 2 : Index.KindOf(-1931731205);
 if (__disabledKind >= 0)
 {
-var __disabledEntries = chunk.GetBufferAccessor(ref StatChangeEntryHandle);
-var __disabledActive = chunk.GetEnabledMask(ref StatChangeActiveHandle);
-var __disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+var __disabledRead = chunk.GetBufferAccessorRO(ref StatChangeEntryHandle);
+var __disabledEntries = default(BufferAccessor<global::KindGame.StatChangeEntry>);
+var __disabledActive = default(EnabledMask);
+var __disabledProvenance = default(BufferAccessor<global::Tl.Unity.KindEntryProvenance>);
+var __stride = sizeof(global::KindGame.StatChangeEntry);
 for (var __word = 0; __word < 2; __word++)
 for (var __bits = __word == 0 ? __a2.ULong0 & ~__e2.ULong0 & __m0 : __a2.ULong1 & ~__e2.ULong1 & __m1; __bits != 0; __bits &= __bits - 1)
 {
 var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
+var __read = __disabledRead[__row];
+var __data = (byte*)__read.GetUnsafeReadOnlyPtr();
+var __kept = 0;
+while (__kept < __read.Length)
+{
+var __entry = (global::Tl.KindEntry*)(__data + (long)__kept * __stride);
+if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) break;
+__kept++;
+}
+if (__kept == __read.Length)
+{
+if (__kept == 0) { var __mask = chunk.GetEnabledMask(ref StatChangeActiveHandle); __mask[__row] = false; }
+continue;
+}
+if (__disabledEntries.Length == 0)
+{
+__disabledEntries = chunk.GetBufferAccessor(ref StatChangeEntryHandle);
+__disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+__disabledActive = chunk.GetEnabledMask(ref StatChangeActiveHandle);
+}
 var __buffer = __disabledEntries[__row];
 var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
 var __entries = (byte*)__buffer.GetUnsafePtr();
-var __stride = sizeof(global::KindGame.StatChangeEntry);
-var __kept = 0;
-for (var __i = 0; __i < __buffer.Length; __i++)
+for (var __i = __kept; __i < __buffer.Length; __i++)
 {
 var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);
 if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }
@@ -98,7 +119,7 @@ global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long
 }
 __kept++;
 }
-if (__kept != __buffer.Length) __buffer.ResizeUninitialized(__kept);
+__buffer.ResizeUninitialized(__kept);
 if (__kept == 0) __disabledActive[__row] = false;
 }
 }
@@ -112,11 +133,11 @@ if (__x) Events(chunk, __playbacks);
 var __c0 = (__l0 || __l1) ? (global::KindGame.Motion*)chunk.GetComponentDataPtrRW(ref MotionHandle) : null;
 var __c1 = (__l1) ? (global::KindGame.WalkStat*)chunk.GetComponentDataPtrRO(ref WalkStatHandle) : null;
 var __c2 = (__l0) ? (global::KindGame.JumpPower*)chunk.GetComponentDataPtrRO(ref JumpPowerHandle) : null;
-var __c3 = (__l1) ? (global::KindGame.Target*)chunk.GetComponentDataPtrRO(ref TargetHandle) : null;
+var __c3 = (__l1 || __l2) ? (global::KindGame.Target*)chunk.GetComponentDataPtrRO(ref TargetHandle) : null;
 var __c4 = (__l2) ? (global::KindGame.Stamina*)chunk.GetComponentDataPtrRW(ref StaminaHandle) : null;
 if (__l0 && __c0 != null && __c2 != null) Kind_0(chunk, __playbacks, __c0, __c1, __c2, __c3, __c4);
 if (__l1 && __c0 != null && __c1 != null && __c3 != null) Kind_1(chunk, __playbacks, __c0, __c1, __c2, __c3, __c4);
-if (__l2 && __c4 != null) Kind_2(chunk, __c0, __c1, __c2, __c3, __c4);
+if (__l2 && __c3 != null && __c4 != null) Kind_2(chunk, __c0, __c1, __c2, __c3, __c4);
 }
 void Kind_0(in ArchetypeChunk chunk, BufferAccessor<global::Tl.Unity.Playback> __playbacks, global::KindGame.Motion* __c0, global::KindGame.WalkStat* __c1, global::KindGame.JumpPower* __c2, global::KindGame.Target* __c3, global::KindGame.Stamina* __c4)
 {
@@ -499,6 +520,7 @@ var __cross = __smp == 0 || __crossings.Length == 0 ? null : (global::Tl.KindCro
 var __sampled = __cross != null;
 var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;
 var __side = new global::Tl.Unity.KindEntrySides(__provenance.Length == 0 ? default : __provenance[__row], __kid);
+var __frameSides = __provenance.Length == 0 ? default : __provenance[__row];
 for (var __batch = new global::Tl.KindBatch(__len == 0 ? 0 : __side.DeferredCount); __batch.Substep < __sk; __batch.Advance())
 {
 for (var __j = 0; __j < __len; __j++)
@@ -509,6 +531,30 @@ else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Su
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
+else if ((__en->Flags & global::TlUnityGenerated.TlPendingPulseFrames_Tl_Unity_Kinds.Captured) != 0)
+{
+var __ok = false;
+switch (__en->Feeder)
+{
+case 0:
+{
+var __word = 0;
+var __f0 = global::TlUnityGenerated.TlPendingPulseFrames_Tl_Unity_Kinds.Read<global::Tl.Frame<global::KindGame.StatTrack, global::KindGame.StatClip>>(__frameSides, __kid, __j, ref __word);
+__v = global::KindGame.ChangeStat.Start(in __f0, in Bonus);
+__ok = true;
+break;
+}
+case 1:
+{
+var __word = 0;
+var __mf2 = global::TlUnityGenerated.TlPendingPulseFrames_Tl_Unity_Kinds.Read<global::Tl.MarkerFrame<global::KindGame.StepMarker>>(__frameSides, __kid, __j, ref __word);
+__v = global::KindGame.Steps.OnStep(in __mf2, in __c3[__row], in Anchors);
+__ok = true;
+break;
+}
+}
+if (!__ok) continue;
+}
 else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;
 else
 {
@@ -538,7 +584,7 @@ sbyte __dir0 = __backward ? (sbyte)-1 : (sbyte)1;
 global::KindGame.StatClip __pf0, __ps0;
 if ((__def->FirstBind | __def->SecondBind) != 0 && Params.Header != null) { var __pe0 = global::Tl.Unity.TimelineParamRow.Of(in chunk, ref ParamRowHandle, __row); __first0 = Params.Copy(__first0, (byte*)&__pf0, sizeof(global::KindGame.StatClip), __tl->Binds, __def->FirstBind, __pe0); if (__second0 != null) __second0 = Params.Copy(__second0, (byte*)&__ps0, sizeof(global::KindGame.StatClip), __tl->Binds, __def->SecondBind, __pe0); }
 global::TlUnityGenerated.TlUnityFrames.Frame_0_0(__row0, __first0, __second0, __blend0, __tick, __len0, __within0, (ushort)__def->TrackIndex, (ushort)__tl->Duration, __dir0, __kflags, out var __t0, out var __cc0, out var __f0);
-__v = global::KindGame.ChangeStat.Start(in __f0);
+__v = global::KindGame.ChangeStat.Start(in __f0, in Bonus);
 __ok = true;
 break;
 }
@@ -548,7 +594,7 @@ byte* __mptr2 = Index.MarkerOf(__en->Timeline, __en->Step);
 if (__mptr2 == null) break;
 global::KindGame.StepMarker __m2 = *(global::KindGame.StepMarker*)__mptr2;
 var __mf2 = new global::Tl.MarkerFrame<global::KindGame.StepMarker>(in __m2, __tick, 0, __kflags);
-__v = global::KindGame.Steps.OnStep(in __mf2);
+__v = global::KindGame.Steps.OnStep(in __mf2, in __c3[__row], in Anchors);
 __ok = true;
 break;
 }
@@ -729,12 +775,12 @@ jobs._StatChangeActiveHandle = state.GetComponentTypeHandle<global::KindGame.Sta
 jobs._StatChangeEnabledHandle = state.GetComponentTypeHandle<global::KindGame.StatChangeEnabled>(true);
 return jobs;
 }
-public JobHandle Schedule(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, global::KindGame.AnchorLookup Anchors, JobHandle dependsOn)
+public JobHandle Schedule(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, global::KindGame.AnchorLookup Anchors, global::KindGame.PulseBonus Bonus, JobHandle dependsOn)
 {
-var job = Prepare(ref state, view, index, forward, Anchors, dependsOn);
-return Pulses(ref state, index, Anchors, job.ScheduleParallel(_query, dependsOn));
+var job = Prepare(ref state, view, index, forward, Anchors, Bonus, dependsOn);
+return Pulses(ref state, index, Anchors, Bonus, job.ScheduleParallel(_query, dependsOn));
 }
-public MovementChunkJob Prepare(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, global::KindGame.AnchorLookup Anchors, JobHandle dependsOn)
+public MovementChunkJob Prepare(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, global::KindGame.AnchorLookup Anchors, global::KindGame.PulseBonus Bonus, JobHandle dependsOn)
 {
 _PlaybackHandle.Update(ref state);
 _ClockHandle.Update(ref state);
@@ -786,10 +832,11 @@ var job = new MovementChunkJob { View = view, Index = index, Forward = forward, 
 , StatChangeActiveHandle = _StatChangeActiveHandle
 , StatChangeEnabledHandle = _StatChangeEnabledHandle
 , Anchors = Anchors
+, Bonus = Bonus
  };
 return job;
 }
-public JobHandle Pulses(ref SystemState state, global::Tl.Unity.KindIndex index, global::KindGame.AnchorLookup Anchors, JobHandle __dep)
+public JobHandle Pulses(ref SystemState state, global::Tl.Unity.KindIndex index, global::KindGame.AnchorLookup Anchors, global::KindGame.PulseBonus Bonus, JobHandle __dep)
 {
 return __dep;
 }
