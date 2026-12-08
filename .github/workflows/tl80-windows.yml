@@ -25,7 +25,6 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
       PYTHONUTF8: '1'
-      TL80_REPORTS: ${{ runner.temp }}/tl80-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -61,6 +60,7 @@ jobs:
         id: unity
         env:
           PROBE_ROOT: ${{ runner.temp }}
+          TL80_REPORTS: ${{ runner.temp }}/tl80-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
           TL_UNITY_PYTHON: python
           TL_UNITY_PACKS: '0'
           EXPECTED_SDK: ${{ steps.pins.outputs.sdk }}
@@ -92,6 +92,8 @@ jobs:
           bash eng/test-com-tl-unity.sh > "$TL_UNITY_REPORTS/driver.log" 2>&1
       - name: Check named diagnostic results
         if: ${{ !cancelled() && steps.unity.outputs.started == 'true' }}
+        env:
+          TL80_REPORTS: ${{ runner.temp }}/tl80-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
         run: |
           python - <<'PY'
           import os
