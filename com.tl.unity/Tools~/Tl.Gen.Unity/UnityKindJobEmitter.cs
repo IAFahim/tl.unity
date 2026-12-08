@@ -1186,8 +1186,9 @@ namespace Tl.Gen.Unity
             W(writer, "var __sample = __q < __smp; var __play = __sample ? __cross[__q].AsPlayback() : __run[__i]; var __pb = &__play;");
             W(writer, "if (__pb->Timeline == 0 || !global::Tl.KindScore.Listed(__pb->Flags)) continue;");
             W(writer, "ushort __tick = __i < __cnt ? global::Tl.Unity.TimelineTicks.Real(__pb, __clock) : __pb->Tick;");
-            W(writer, "var __vr = __kv->RowOf(__pb->Timeline, __tick);");
-            W(writer, "if (__vr == null) continue;");
+            W(writer, "var __vh = __kv->HeadOf(__pb->Timeline, __tick);");
+            W(writer, "if (__vh == null || (uint)(__kv->Row[__pb->Timeline - 1] + __tick) >= (uint)__kv->Rows || (*__vh >> __kv->Shift & 1) == 0) continue;");
+            W(writer, "var __vr = (byte*)__vh;");
             W(writer, "if (__i < __cnt) { __listed = true; if (__sj != 0 || __pb->Rate != 0) continue; }");
             W(writer, "else if (__cross[__q].Substep != __sj) continue;");
             W(writer, "if ((__pb->Flags & global::Tl.PlaybackFlags.Paused) != 0) continue;");
@@ -1274,7 +1275,7 @@ namespace Tl.Gen.Unity
                 W(writer, "var __kv" + i + " = Index.Values + __kid" + i + ";");
                 W(writer, "if (__kv" + i + "->Data == null || __kv" + i + "->Data != __kv" + f0 + "->Data) return false;");
             }
-            W(writer, "var __vrow = __kv" + f0 + "->Row; var __vdata = __kv" + f0 + "->Data; var __vstride = (nuint)__kv" + f0 + "->Stride; var __vtc = (uint)__kv" + f0 + "->TimelineCount;");
+            W(writer, "var __vrow = __kv" + f0 + "->Row; var __vdata = __kv" + f0 + "->Data; var __vstride = (nuint)__kv" + f0 + "->Stride; var __vtc = (uint)__kv" + f0 + "->TimelineCount; var __vrows = (uint)__kv" + f0 + "->Rows;");
             foreach (var i in fused)
             {
                 W(writer, "var __vsh" + i + " = __kv" + i + "->Shift; var __vlm" + i + " = 1u << __vsh" + i + "; var __vm" + i + " = 1u << (__vsh" + i + " + (Forward ? 1 : 2)); var __vfr" + i + " = __kv" + i + "->Front; var __vbk" + i + " = __kv" + i + "->Back; var __vf" + i + " = Forward ? __vfr" + i + " : __vbk" + i + ";");
@@ -1296,11 +1297,13 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             foreach (var i in fused)
                 W(writer, "ulong __n" + i + "_0 = 0, __n" + i + "_1 = 0;");
+            W(writer, "ulong __dn0 = 0, __dn1 = 0;");
             W(writer, "for (var __row = 0; __row < __count; __row++)");
             W(writer, "{");
             W(writer, "var __pbuf = __playbacks[__row];");
             W(writer, "var __run = (global::Tl.Playback*)__pbuf.GetUnsafeReadOnlyPtr();");
             W(writer, "var __cnt = __pbuf.Length;");
+            W(writer, "if (global::Tl.Unity.DenseSlots.IsDense(__run, __cnt)) { if (__row < 64) __dn0 |= 1ul << __row; else __dn1 |= 1ul << (__row - 64); continue; }");
             foreach (var i in fused)
                 W(writer, kinds[i].Decl.ValueTypeName + " __ft" + i + " = default; var __fh" + i + " = false; var __fl" + i + " = false;");
             W(writer, "for (var __i = 0; __i < __cnt; __i++)");
@@ -1308,7 +1311,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __pb = __run + __i; var __tid = __pb->Timeline; if (__tid == 0) continue;");
             W(writer, "if (((byte)__pb->Flags | __pb->Rate) == 0)");
             W(writer, "{");
-            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0) continue;");
+            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0 || (uint)(__vr0 + __pb->Tick) >= __vrows) continue;");
             W(writer, "var __at = __vdata + (nuint)(__vr0 + __pb->Tick) * __vstride; var __m = *(uint*)__at;");
             foreach (var i in fused)
             {
@@ -1319,7 +1322,7 @@ namespace Tl.Gen.Unity
             W(writer, "else if (global::Tl.KindScore.Listed(__pb->Flags))");
             W(writer, "{");
             W(writer, "ushort __tick = global::Tl.Unity.TimelineTicks.Real(__pb, 0);");
-            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null) continue; var __m = *__hd;");
+            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null || (uint)(__vrow[__tid - 1] + __tick) >= __vrows) continue; var __m = *__hd;");
             W(writer, "var __emit = __pb->Rate == 0 && (__pb->Flags & global::Tl.PlaybackFlags.Paused) == 0;");
             W(writer, "var __bk = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;");
             W(writer, "var __d = __bk ? 2 : 1;");
@@ -1343,8 +1346,8 @@ namespace Tl.Gen.Unity
             foreach (var i in fused)
             {
                 var info = kinds[i];
-                W(writer, "var __d" + i + "_0 = (__n" + i + "_0 ^ __ema" + i + ".ULong0) & __m0;");
-                W(writer, "var __d" + i + "_1 = (__n" + i + "_1 ^ __ema" + i + ".ULong1) & __m1;");
+                W(writer, "var __d" + i + "_0 = (__n" + i + "_0 ^ __ema" + i + ".ULong0) & __m0 & ~__dn0;");
+                W(writer, "var __d" + i + "_1 = (__n" + i + "_1 ^ __ema" + i + ".ULong1) & __m1 & ~__dn1;");
                 W(writer, "if ((__d" + i + "_0 | __d" + i + "_1) != 0)");
                 W(writer, "{");
                 W(writer, "var __act" + i + " = chunk.GetEnabledMask(ref " + info.Name + "ActiveHandle);");
@@ -1382,6 +1385,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __row = (__kw << 6) + __bit;");
             W(writer, "if (__row >= __count) break;");
             EmitRowHead(writer);
+            W(writer, "if (global::Tl.Unity.DenseSlots.IsDense(__run, __cnt)) continue;");
             W(writer, "var __sampled = __smp != 0;");
             foreach (var i in fused)
                 W(writer, kinds[i].Decl.ValueTypeName + " __ft" + i + " = default; var __fh" + i + " = false; var __fl" + i + " = false;");
@@ -1394,7 +1398,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __pb = __run + __i; var __tid = __pb->Timeline; if (__tid == 0) continue;");
             W(writer, "if (((byte)__pb->Flags | __pb->Rate) == 0)");
             W(writer, "{");
-            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0) continue;");
+            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0 || (uint)(__vr0 + __pb->Tick) >= __vrows) continue;");
             W(writer, "var __at = __vdata + (nuint)(__vr0 + __pb->Tick) * __vstride; var __m = *(uint*)__at;");
             foreach (var i in fused)
             {
@@ -1405,7 +1409,7 @@ namespace Tl.Gen.Unity
             W(writer, "else if (global::Tl.KindScore.Listed(__pb->Flags))");
             W(writer, "{");
             W(writer, "ushort __tick = global::Tl.Unity.TimelineTicks.Real(__pb, 0);");
-            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null) continue; var __m = *__hd;");
+            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null || (uint)(__vrow[__tid - 1] + __tick) >= __vrows) continue; var __m = *__hd;");
             W(writer, "var __emit = __pb->Rate == 0 && (__pb->Flags & global::Tl.PlaybackFlags.Paused) == 0;");
             W(writer, "var __bk = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;");
             W(writer, "var __d = __bk ? 2 : 1;");
@@ -1424,7 +1428,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __pb = __run + __i; var __tid = __pb->Timeline; if (__tid == 0) continue;");
             W(writer, "if ((((byte)__pb->Flags | __pb->Rate) | __clock) == 0)");
             W(writer, "{");
-            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0) continue;");
+            W(writer, "var __t0 = (uint)(__tid - 1); if (__t0 >= __vtc) continue; var __vr0 = __vrow[__t0]; if (__vr0 < 0 || (uint)(__vr0 + __pb->Tick) >= __vrows) continue;");
             W(writer, "var __at = __vdata + (nuint)(__vr0 + __pb->Tick) * __vstride; var __m = *(uint*)__at;");
             foreach (var i in fused)
             {
@@ -1435,7 +1439,7 @@ namespace Tl.Gen.Unity
             W(writer, "else if (global::Tl.KindScore.Listed(__pb->Flags))");
             W(writer, "{");
             W(writer, "ushort __tick = global::Tl.Unity.TimelineTicks.Real(__pb, __clock);");
-            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null) continue; var __m = *__hd;");
+            W(writer, "var __hd = __kv" + f0 + "->HeadOf(__tid, __tick); if (__hd == null || (uint)(__vrow[__tid - 1] + __tick) >= __vrows) continue; var __m = *__hd;");
             W(writer, "var __emit = __pb->Rate == 0 && (__pb->Flags & global::Tl.PlaybackFlags.Paused) == 0;");
             W(writer, "var __bk = Forward ? (__pb->Flags & global::Tl.PlaybackFlags.Reverse) != 0 : (__pb->Flags & global::Tl.PlaybackFlags.Reverse) == 0;");
             W(writer, "var __d = __bk ? 2 : 1;");
@@ -1595,6 +1599,7 @@ namespace Tl.Gen.Unity
             else
             {
                 EmitRowHead(writer);
+                W(writer, "if (global::Tl.Unity.DenseSlots.IsDense(__run, __cnt)) continue;");
                 W(writer, "var __listed = false;");
                 W(writer, "var __sampled = __smp != 0;");
                 W(writer, "var __sk = __sampled ? global::Tl.KindRules.Depth(__cross, __smp) : 1;");

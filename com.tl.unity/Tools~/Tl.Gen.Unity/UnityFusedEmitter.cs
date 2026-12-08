@@ -108,6 +108,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             EmitFusedFill(writer, systems, kinds);
             EmitFusedJob(writer, systems, shapes, kinds, columns, columnOf);
+            EmitFusedSettle(writer);
             EmitFusedEntry(writer, systems, kinds, columns);
             W(writer, "}");
             return writer.ToString().Replace("\r\n", "\n");
@@ -329,6 +330,45 @@ namespace Tl.Gen.Unity
                 W(writer, "}");
                 W(writer, "}");
             }
+            W(writer, "}");
+            W(writer, "}");
+        }
+
+        static void EmitFusedSettle(StringBuilder writer)
+        {
+            W(writer, "[BurstCompile]");
+            W(writer, "internal unsafe struct TlFusedSettleJob : IJobChunk");
+            W(writer, "{");
+            W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.DenseSpace* Space;");
+            W(writer, "public ushort Clock;");
+            W(writer, "[ReadOnly] public DynamicComponentTypeHandle PlaybackHandle;");
+            W(writer, "public ComponentTypeHandle<global::Tl.Unity.TimelineHorizon> HorizonHandle;");
+            W(writer, "public ComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk> DenseChunkHandle;");
+            W(writer, "public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)");
+            W(writer, "{");
+            W(writer, "var __pb = chunk.GetUntypedBufferAccessor(ref PlaybackHandle);");
+            W(writer, "var __count = chunk.Count;");
+            W(writer, "ulong __s0 = 0, __s1 = 0;");
+            W(writer, "for (var __row = 0; __row < __count; __row++)");
+            W(writer, "{");
+            W(writer, "var __s = (global::Tl.Playback*)__pb.GetUnsafeReadOnlyPtrAndLength(__row, out var __n);");
+            W(writer, "if (!global::Tl.Unity.DenseSlots.IsDense(__s, __n)) continue;");
+            W(writer, "global::Tl.Unity.DenseSlots.Settle(Space, __s, __n, Clock);");
+            W(writer, "if (__row < 64) __s0 |= 1ul << __row; else __s1 |= 1ul << (__row - 64);");
+            W(writer, "}");
+            W(writer, "if ((__s0 | __s1) == 0) return;");
+            W(writer, "if (chunk.Has(ref HorizonHandle))");
+            W(writer, "{");
+            W(writer, "var __h = (byte*)chunk.GetComponentDataPtrRW(ref HorizonHandle);");
+            W(writer, "for (var __b = __s0; __b != 0; __b &= __b - 1) __h[(int)global::Unity.Mathematics.math.tzcnt(__b)] = 0;");
+            W(writer, "for (var __b = __s1; __b != 0; __b &= __b - 1) __h[64 + (int)global::Unity.Mathematics.math.tzcnt(__b)] = 0;");
+            W(writer, "}");
+            W(writer, "if (chunk.HasChunkComponent(ref DenseChunkHandle))");
+            W(writer, "{");
+            W(writer, "ref var __info = ref chunk.GetChunkComponentDataRW(ref DenseChunkHandle);");
+            W(writer, "__info.Dense0 = 0;");
+            W(writer, "__info.Dense1 = 0;");
+            W(writer, "}");
             W(writer, "}");
             W(writer, "}");
         }
@@ -698,12 +738,12 @@ namespace Tl.Gen.Unity
                 W(writer, "TimelineJobs." + systems[s].Model.SystemTypeName + " _system" + s + ";");
             W(writer, "EntityQuery _query;");
             W(writer, "EntityQuery _dense;");
-            W(writer, "uint _dispatchSequence;");
             W(writer, "DynamicComponentTypeHandle _playback;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _playing;");
             W(writer, "EntityTypeHandle _entities;");
             W(writer, "BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> _provenance;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk> _denseChunk;");
+            W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelineHorizon> _horizon;");
             for (var c = 0; c < columns.Count; c++)
                 W(writer, "ComponentTypeHandle<" + columns[c].type + "> _column" + c + ";");
             for (var g = 0; g < kinds.Count; g++)
@@ -732,6 +772,7 @@ namespace Tl.Gen.Unity
             W(writer, "_entities = state.GetEntityTypeHandle();");
             W(writer, "_provenance = state.GetBufferTypeHandle<global::Tl.Unity.KindEntryProvenance>(false);");
             W(writer, "_denseChunk = state.GetComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk>(false);");
+            W(writer, "_horizon = state.GetComponentTypeHandle<global::Tl.Unity.TimelineHorizon>(false);");
             for (var c = 0; c < columns.Count; c++)
                 W(writer, "_column" + c + " = state.GetComponentTypeHandle<" + columns[c].type + ">(" + (columns[c].write ? "false" : "true") + ");");
             for (var g = 0; g < kinds.Count; g++)
@@ -748,9 +789,7 @@ namespace Tl.Gen.Unity
             W(writer, "if (dense == null || !dense->Fits || (!DenseEnabled && !dense->Ready) || _dense.IsEmptyIgnoreFilter)");
             W(writer, "return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
-            W(writer, "var __fresh = __dense.Sequence != _dispatchSequence;");
-            W(writer, "_dispatchSequence = __dense.Sequence;");
-            W(writer, "if (!__fresh || dense->WalkSequence == __dense.Sequence) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
+            W(writer, "if (dense->WalkSequence == __dense.Sequence) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             for (var g = 0; g < kinds.Count; g++)
                 W(writer, "var __kid" + g + " = index.KindOf(" + KindId(kinds[g].Info.Key) + ");");
             var spans = kinds.FindAll(k => k.Span);
@@ -869,6 +908,14 @@ namespace Tl.Gen.Unity
             W(writer, "}");
             W(writer, "JobHandle ScheduleUnfused(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, JobHandle dependsOn)");
             W(writer, "{");
+            W(writer, "var __space = _dense.IsEmptyIgnoreFilter ? default : _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
+            W(writer, "if (__space.Space != null)");
+            W(writer, "{");
+            W(writer, "_playback.Update(ref state);");
+            W(writer, "_horizon.Update(ref state);");
+            W(writer, "_denseChunk.Update(ref state);");
+            W(writer, "dependsOn = new TlFusedSettleJob { Space = __space.Space, Clock = __space.Clock, PlaybackHandle = _playback, HorizonHandle = _horizon, DenseChunkHandle = _denseChunk }.ScheduleParallel(_query, dependsOn);");
+            W(writer, "}");
             for (var s = 0; s < systems.Count; s++)
                 W(writer, "if ((Skip >> " + s + " & 1) == 0) dependsOn = _system" + s + ".Schedule(ref state, view, index, forward, dependsOn);");
             W(writer, "return dependsOn;");
