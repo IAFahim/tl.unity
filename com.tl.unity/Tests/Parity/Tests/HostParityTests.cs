@@ -128,9 +128,8 @@ namespace ParityTests
             using var rig = new Rig();
             using var replacement = TlLibrary.FromBytes(ParityFixtureData.Library());
             var row = rig.Rows[0];
-            rig.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, 6));
             rig.Step();
-            rig.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.SetSpeed(0, 6, 32));
+            rig.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, 6, 2));
             rig.Step(false);
             var entries = rig.Entities.GetBuffer<ScorePulseEntry>(row, true);
             Assert.AreEqual(1, entries.Length);

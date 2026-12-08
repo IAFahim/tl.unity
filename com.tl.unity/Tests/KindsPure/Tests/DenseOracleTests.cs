@@ -190,39 +190,34 @@ namespace KindPure
         [Test]
         public unsafe void DisabledDensePulsesDoNotSpillWhenFastDispatchIsOff()
         {
-            using var world = new PureWorld(1, _first, null, false, PureRows.Eager, true);
+            using var world = new PureWorld(1, PureControls.TickZeroLibrary(), true);
             var entities = world.Entities;
             var row = world.Rows[0];
-            for (var i = 0; i < 4; i++) world.Step(true);
-            world.Start(0, PureControls.Loop, 1);
-            world.Step(true);
+            world.Start(0, PureControls.Loop, 0);
+            for (var i = 0; i < 5; i++) world.Step(true);
+            for (var i = 0; i < 3; i++) world.Step(false);
             Assert.AreEqual(1, world.DenseRows());
+            var slot = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(entities, row, &slot, 1));
+            Assert.AreEqual(1, slot.Tick);
+            var stamina = entities.GetComponentData<Movement_StaminaData>(row).Value.Value;
+            world.Step(false, true, runKinds: false);
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, TimelineTicks.Read(entities, row, &slot, 1));
+            Assert.AreEqual(0, slot.Tick);
             using var libraries = entities.CreateEntityQuery(typeof(TimelineLibrary));
             var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
-            var damage = index.KindOf(DamageKind.Id);
-            var pulseTick = false;
-            for (var i = 0; i < 24 && !pulseTick; i++)
-            {
-                world.Step(true, true, runKinds: false);
-                entities.CompleteAllTrackedJobs();
-                var slot = default(global::Tl.Playback);
-                Assert.AreEqual(1, TimelineTicks.Read(entities, row, &slot, 1));
-                pulseTick = slot.Tick == 0;
-                if (!pulseTick) world.MovementHandle.Update(world.World.Unmanaged);
-            }
-            Assert.IsTrue(pulseTick);
-            Assert.AreEqual(1, world.DenseRows());
-            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << damage));
-            var health = Health(world, 0);
-            entities.SetComponentEnabled<DamageEnabled>(row, false);
-            *index.TickFastPulses &= ~(1ul << damage);
+            var statChange = index.KindOf(StatChangeKind.Id);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << statChange));
+            entities.SetComponentEnabled<StatChangeEnabled>(row, false);
+            *index.TickFastPulses &= ~(1ul << statChange);
 
             world.MovementHandle.Update(world.World.Unmanaged);
             entities.CompleteAllTrackedJobs();
 
-            Assert.AreEqual(0, entities.GetBuffer<DamageEntry>(row, true).Length);
-            Assert.IsFalse(entities.IsComponentEnabled<DamageActive>(row));
-            Assert.AreEqual(health, Health(world, 0));
+            Assert.AreEqual(0, entities.GetBuffer<StatChangeEntry>(row, true).Length);
+            Assert.IsFalse(entities.IsComponentEnabled<StatChangeActive>(row));
+            Assert.AreEqual(stamina, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
         }
 
         [Test]

@@ -595,9 +595,11 @@ namespace Tl.Unity.Library.Tests
         [Test]
         public unsafe void ADeferredHitFlushedDuringAFastPulseTickReachesVitals()
         {
-            using var game = new KindWorld(1);
+            using var game = new KindWorld(2);
             var row = FireStompPulse(game);
             DeferStompPulse(game, row);
+            game.Step();
+            Assert.AreEqual(1, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
             game.Entities.SetEnabled(row, true);
             game.TickHandle.Update(game.World.Unmanaged);
             game.Entities.CompleteAllTrackedJobs();
