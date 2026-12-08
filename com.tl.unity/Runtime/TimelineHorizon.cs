@@ -278,13 +278,13 @@ namespace Tl.Unity
                     if (!DenseSlots.IsDense(slots, buffer.Length) || DenseSlots.HasExactPulses(slots)) continue;
                     buffer = chunk.GetBufferAccessor(ref handle)[row];
                     slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
-                    appended |= AppendOwed(manager, ids[row], slots, buffer.Length, cells, in context, row);
+                    appended |= AppendOwed(manager, ids[row], slots, buffer.Length, cells, in context, row, publishing: true);
                 }
             }
             MarkHeld(in source, in target, appended);
         }
 
-        static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context, int rowInChunk = -1)
+        static ulong AppendOwed(EntityManager manager, Entity row, global::Tl.Playback* slots, int count, uint* cells, in Context context, int rowInChunk = -1, bool publishing = false)
         {
             var dense = context.Index.Dense;
             var n = global::System.Math.Min(count, KindDense.MaxSlots);
@@ -300,14 +300,14 @@ namespace Tl.Unity
                 var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
                 var insertAt = 0;
                 for (var i = 0; i < n; i++)
-                    if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, rowInChunk, out var added))
+                    if (cells[i] != 0 && Append(manager, row, kind, (int)cells[i] - 1, slots[i].Timeline, (byte)i, insertAt, in context, rowInChunk, publishing, out var added))
                         insertAt += added;
                 if (insertAt != 0) appended |= 1ul << kind;
             }
             return appended;
         }
 
-        static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, int rowInChunk, out int added)
+        static bool Append(EntityManager manager, Entity row, int kind, int cell, ushort timeline, byte slot, int insertAt, in Context context, int rowInChunk, bool publishing, out int added)
         {
             added = 0;
             var index = context.Index;
@@ -316,7 +316,8 @@ namespace Tl.Unity
             var entryType = index.EntryTypes[kind];
             var activeType = index.ActiveTypes[kind];
             var enabledType = index.EnabledTypes[kind];
-            if (!manager.HasComponent(row, entryType) || !manager.HasComponent(row, activeType) || !manager.HasComponent(row, enabledType) || !manager.IsComponentEnabled(row, enabledType)) return false;
+            if (!manager.HasComponent(row, entryType) || !manager.HasComponent(row, activeType) || !manager.HasComponent(row, enabledType)) return false;
+            if (!publishing && !manager.IsComponentEnabled(row, enabledType)) return false;
             var first = pv->Start[cell];
             var count = pv->Start[cell + 1] - first;
             if (count <= 0) return false;

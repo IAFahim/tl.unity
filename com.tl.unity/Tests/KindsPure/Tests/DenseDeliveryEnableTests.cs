@@ -57,6 +57,14 @@ namespace KindPure
                 manager.CompleteAllTrackedJobs();
                 Assert.AreEqual(expected, Stamina(), "fused update " + update);
             }
+            if (!enabledAtDelivery)
+            {
+                Assert.AreEqual(0, manager.GetBuffer<StatChangeEntry>(row, true).Length);
+                manager.SetComponentEnabled<StatChangeEnabled>(row, true);
+                world.MovementHandle.Update(world.World.Unmanaged);
+                manager.CompleteAllTrackedJobs();
+                Assert.AreEqual(0, Stamina(), "re-enabled after delivery");
+            }
             world.Step(true);
             manager.CompleteAllTrackedJobs();
             Assert.AreEqual(expected, Stamina(), "next tick");
