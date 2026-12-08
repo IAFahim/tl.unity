@@ -57,8 +57,9 @@ namespace Tl.Unity
                 if (nextKinds[k] >= 0) continue;
                 removedKinds |= bit;
             }
-            if (removedKinds != 0) ClearRemovedKinds.Run(manager, targets, in previous, removedKinds);
             var dense = TimelineTicks.Dense(manager);
+            DenseTransfer.CaptureForPublication(manager, targets, in dense, in previous, in index);
+            if (removedKinds != 0) ClearRemovedKinds.Run(manager, targets, in previous, removedKinds);
             new TlTimelineSwapJob
             {
                 Index = index,
