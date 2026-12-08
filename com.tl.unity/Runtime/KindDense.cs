@@ -22,7 +22,7 @@ namespace Tl.Unity
         public ulong Dense0;
         public ulong Dense1;
         public uint WalkSequence;
-        public uint OrderVersion;
+        public uint OrderVersion { get => 0; set { } }
         public byte State;
     }
 

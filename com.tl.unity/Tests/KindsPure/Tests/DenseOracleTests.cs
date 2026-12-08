@@ -484,6 +484,42 @@ namespace KindPure
             return world;
         }
 
+        [Test]
+        public unsafe void CaptureLegacyWriterFixtures([Values] bool walked)
+        {
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true);
+            if (walked) world.Schedule(0);
+            Assert.AreEqual(walked ? 93 : 100, world.Health);
+            world.Entities.CompleteAllTrackedJobs();
+            using var libraries = world.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var library = libraries.GetSingleton<TimelineLibrary>();
+            var actualLibrary = library;
+            library.Generation = 1;
+            library.Kinds.Publication = 1;
+            library.Kinds.ThreadCount = 1;
+            libraries.SetSingleton(library);
+            var snapshot4 = default(TimelineSnapshot);
+            var snapshot5 = default(TimelineSnapshot);
+            var writer4 = default(FixtureSnapshotterV4);
+            var writer5 = default(FixtureSnapshotterV5);
+            try
+            {
+                Assert.IsTrue(writer4.Capture(world.Entities, ref snapshot4));
+                Assert.IsTrue(writer5.Capture(world.Entities, ref snapshot5));
+                var state = walked ? "walked" : "unwalked";
+                System.IO.File.WriteAllBytes("Logs/tl-legacy-v4-" + state + ".bytes", snapshot4.Data.AsArray().ToArray());
+                System.IO.File.WriteAllBytes("Logs/tl-legacy-v5-" + state + ".bytes", snapshot5.Data.AsArray().ToArray());
+            }
+            finally
+            {
+                libraries.SetSingleton(actualLibrary);
+                snapshot4.Dispose();
+                snapshot5.Dispose();
+                writer4.Dispose();
+                writer5.Dispose();
+            }
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         struct V5HeaderPrefix
         {
