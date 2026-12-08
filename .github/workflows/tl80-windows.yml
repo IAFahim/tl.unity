@@ -189,38 +189,6 @@ jobs:
                       return f'{namespace}.{typ}.{method}'
               return None
 
-          recorder_fixture = 'Tl.Unity.Record.Tests.TlFrameRecorderTests'
-          recorder_case = recorder_fixture + '.RecordsTicksAndPositionsDeterministicallyAndWarnsWithoutGraphics'
-          recorder_file = 'com.tl.unity/Tests/Record/TlFrameRecorderTests.cs'
-          recorder_pin = 'ca2cb2a4942a1b6d180be39a9ab9ea123dedf2da'
-          recorder_ranges = (
-              (29, 46, 'fixture-cleanup'), (51, 60, 'scene-setup'), (62, 64, 'graphics-warning'),
-              (66, 76, 'capture-start-or-wait'), (77, 79, 'play-session-lifetime'),
-              (81, 83, 'result-availability'), (84, 84, 'capture-success'), (85, 86, 'capture-counts'),
-              (87, 87, 'capture-clock-reset'), (88, 88, 'stale-output'),
-              (90, 93, 'csv-availability-or-count'), (97, 97, 'frame-index'), (99, 99, 'tick-stride'),
-              (106, 108, 'tick-anchor'), (109, 109, 'position-before'), (110, 110, 'position-midpoint'),
-              (111, 111, 'position-after'), (113, 125, 'png-policy'),
-              (275, 280, 'scene-setup'), (282, 286, 'fixture-cleanup'), (288, 349, 'scene-setup'),
-              (351, 373, 'csv-decoding'))
-
-          def recorder_stage(case):
-              if git('rev-parse', 'HEAD:' + recorder_file).strip() != recorder_pin:
-                  return 'source-unverified'
-              location = re.compile(r'(?:^|[ /\\])TlFrameRecorderTests\.cs(?::(?:line )?([1-9][0-9]{0,3})\b|\(([1-9][0-9]{0,3})(?:,[0-9]+)?\))')
-              for frame in case.findtext('failure/stack-trace', '')[:65536].splitlines():
-                  if not re.search(rf'(?<![\w.]){re.escape(recorder_fixture)}(?=[+.:/])', frame):
-                      continue
-                  match = location.search(frame)
-                  if match:
-                      line = int(next(n for n in match.groups() if n))
-                      if line == 106:
-                          anchor = re.search(r'(?m)^[ \t]*tick 20 present; TL80 anchor ((?:on-time|late)-(?:even|odd))[ \t]*\r?$', case.findtext('failure/message', '')[:8192])
-                          if anchor:
-                              return 'tick-anchor-' + anchor.group(1)
-                      return next((stage for first, last, stage in recorder_ranges if first <= line <= last), 'unmapped')
-              return 'no-source-frame'
-
           seen, ok = set(), receipts == ['EditMode', 'PlayMode']
           for mode in ('EditMode', 'PlayMode'):
               try:
@@ -233,7 +201,6 @@ jobs:
                   ok = False
                   continue
               unexpected = Counter()
-              recorder_stages = set()
               known_failed = 0
               for case in cases:
                   name = case.attrib.get('fullname', '')
@@ -244,8 +211,6 @@ jobs:
                       if result == 'Failed':
                           try:
                               method = owned_method(case.attrib.get('classname', ''), case.attrib.get('methodname', ''))
-                              if mode == 'EditMode' and method == recorder_case:
-                                  recorder_stages.add(recorder_stage(case))
                           except OSError:
                               method = None
                           unexpected[method or 'redacted'] += 1
@@ -265,9 +230,6 @@ jobs:
               for name, count in sorted(unexpected.items()):
                   if count:
                       print(f'{mode} unexpected failure: {name} ({count} case(s))')
-              if recorder_stages:
-                  stage = next(iter(recorder_stages)) if len(recorder_stages) == 1 else 'multiple'
-                  print(f'{mode} recorder failure stage: {stage}')
               ok &= not unexpected
               try:
                   lines = (d / f'{mode}.log').read_text(encoding='utf-8', errors='replace').splitlines()

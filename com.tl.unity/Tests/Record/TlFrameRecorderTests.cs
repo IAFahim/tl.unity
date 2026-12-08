@@ -99,16 +99,7 @@ namespace Tl.Unity.Record.Tests
                     Assert.AreEqual(2, rows[i].Tick - rows[i - 1].Tick, "tick advances by exactly every per row");
             }
 
-            var byTick = new Dictionary<int, float3>();
-            foreach (var row in rows)
-                byTick[row.Tick] = row.Position;
-
-            Assert.IsTrue(byTick.ContainsKey(20), "tick 20 present; TL80 anchor " + (rows[0].Tick <= 20 ? "on-time-" : "late-") + ((rows[0].Tick & 1) == 0 ? "even" : "odd"));
-            Assert.IsTrue(byTick.ContainsKey(60), "tick 60 present");
-            Assert.IsTrue(byTick.ContainsKey(100), "tick 100 present");
-            Assert.AreEqual(0f, byTick[20].x, 1e-3f, "before clip start");
-            Assert.AreEqual(3.875f, byTick[60].x, 1e-3f, "midpoint of 7.5 force over 31 ticks");
-            Assert.AreEqual(7.5f, byTick[100].x, 1e-3f, "after clip end across 60 ticks");
+            var phase = AssertAuthoredSamples(rows);
 
             var pngs = Directory.GetFiles(recordedOut, "*.png");
             if (!hasGraphics)
@@ -120,10 +111,51 @@ namespace Tl.Unity.Record.Tests
             {
                 Assert.AreEqual(60, result.PicturesWritten);
                 Assert.AreEqual(60, pngs.Length);
-                Assert.IsTrue(File.Exists(Path.Combine(recordedOut, "tick_0020.png")));
-                Assert.IsTrue(File.Exists(Path.Combine(recordedOut, "tick_0060.png")));
-                Assert.IsTrue(File.Exists(Path.Combine(recordedOut, "tick_0100.png")));
+                foreach (var tick in new[] { 20 + phase, 60 + phase, 100 + phase })
+                    Assert.IsTrue(File.Exists(Path.Combine(recordedOut, "tick_" + tick.ToString("D4", CultureInfo.InvariantCulture) + ".png")));
             }
+        }
+
+        static int AssertAuthoredSamples(List<(int Frame, int Tick, float3 Position)> rows)
+        {
+            Assert.LessOrEqual(rows[0].Tick, 20, "capture starts in time for the before-clip checkpoint");
+            var phase = rows[0].Tick & 1;
+            Assert.IsTrue(rows.Exists(row => row.Tick == 20 + phase), "before-clip checkpoint present");
+            Assert.IsTrue(rows.Exists(row => row.Tick == 60 + phase), "mid-clip checkpoint present");
+            Assert.IsTrue(rows.Exists(row => row.Tick == 100 + phase), "after-clip checkpoint present");
+            foreach (var row in rows)
+            {
+                var applied = Math.Min(60, Math.Max(0, row.Tick - 29));
+                Assert.AreEqual(applied * 0.125f, row.Position.x, 1e-3f, "authored displacement at the sampled tick");
+            }
+            return phase;
+        }
+
+        [TestCase(0, 0f, true)]
+        [TestCase(1, 0f, true)]
+        [TestCase(20, 0f, true)]
+        [TestCase(19, 0f, true)]
+        [TestCase(21, 0f, false)]
+        [TestCase(22, 0f, false)]
+        [TestCase(0, 0.0011f, false)]
+        [TestCase(1, -0.0011f, false)]
+        public void RecorderPositionChecksCoverBothPhasesWithoutAcceptingLateOrWrongRows(int firstTick, float error, bool valid)
+        {
+            var sample = new List<(int Frame, int Tick, float3 Position)>();
+            for (var frame = 0; frame < 120; frame += 2)
+            {
+                var tick = firstTick + frame;
+                var x = 0f;
+                for (var step = 30; step < 90 && step <= tick; step++)
+                    x += 7.5f / 60f;
+                if (tick == 64 + (firstTick & 1)) x += error;
+                sample.Add((frame, tick, new float3(x, 0.5f, 0f)));
+            }
+
+            if (valid)
+                Assert.AreEqual(firstTick & 1, AssertAuthoredSamples(sample));
+            else
+                Assert.Throws<AssertionException>(() => AssertAuthoredSamples(sample));
         }
 
         [UnityTest]
