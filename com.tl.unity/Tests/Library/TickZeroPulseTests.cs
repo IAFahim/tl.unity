@@ -125,22 +125,32 @@ namespace Tl.Unity.Library.Tests
         public void BackwardExitKeepsEffectsAfterSourceOrReachChanges(Edit edit, bool secondDisabled)
         {
             var trigger = edit is Edit.ReplaceMarker or Edit.RemoveMarker ? ClipEvent.Marker : ClipEvent.Start;
+            var reenters = edit is Edit.FullPublish or Edit.SwapSource or Edit.ReplaceMarker or Edit.RemoveMarker or Edit.RemoveSecondKind;
+            var expectedSecondary = secondDisabled ? 0 : 3;
+            var expectedSecondaryCalls = secondDisabled ? 0 : 1;
             using var game = new Trial(trigger, second: true, bound: edit == Edit.RebindParameter);
             if (secondDisabled) game.EnableSecond(false);
             game.Start(Source);
             game.Step();
             game.AssertSlot(0, Source, 0);
-            game.AssertEffects(3, 1, secondDisabled ? 0 : 3, secondDisabled ? 0 : 1);
+            game.AssertEffects(3, 1, expectedSecondary, expectedSecondaryCalls);
 
             if (secondDisabled && edit == Edit.RemoveSecondKind) game.EnableSecond(true);
             game.Change(edit);
             if (secondDisabled && edit != Edit.RemoveSecondKind) game.EnableSecond(true);
             game.AssertSlot(0, Source, 0);
+            Assert.AreEqual(reenters, (game.Slot(0).Flags & PlaybackFlags.ReenterPending) != 0);
+
             game.Step(false);
-            game.AssertEffects(3, 1, secondDisabled ? 0 : 3, secondDisabled ? 0 : 1);
-            game.Step(false);
+            if (reenters)
+            {
+                game.AssertSlot(0, Source, 0);
+                Assert.AreEqual(PlaybackFlags.ReenterPending | PlaybackFlags.Began, game.Slot(0).Flags);
+                game.AssertEffects(3, 1, expectedSecondary, expectedSecondaryCalls);
+                game.Step(false);
+            }
             game.AssertSlot(0, 0, 0);
-            game.AssertEffects(3, 1, secondDisabled ? 0 : 3, secondDisabled ? 0 : 1);
+            game.AssertEffects(3, 1, expectedSecondary, expectedSecondaryCalls);
 
             if (edit == Edit.RebindParameter)
             {

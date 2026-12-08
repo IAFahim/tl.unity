@@ -1005,8 +1005,9 @@ Measured: a per-tick sum walks back step by step, but after a full rewind to tic
 
 Other facts you need:
 
-- A reversed timeline that reaches tick 0 **parks** and stays parked while it faces backward.
-- World rewind can step back through a **Next** handover into the previous timeline. Each slot remembers four motion records to bound storage even in cyclic chains. Consecutive wraps share a count. A fifth record drops the oldest, and rewinding past the retained history parks at tick zero. Seek, reset and every successful start clear the slot’s history and deferred pulses. Publishing, reloading or swapping the library clears its return points. Markers and parameter bindings leave return points intact.
+- A non-looping timeline reversed per playback (`Reverse`, with the world stepping forward) **parks** at tick 0 when it has no retained return point, and stays parked while it faces backward. A reversed looping timeline still wraps at tick 0, and a valid **Next** return point takes precedence over parking.
+- Rewinding past the retained history also parks at tick 0: once a fifth motion record drops the oldest and backward movement unwinds all four retained records, the slot parks at tick 0 instead of wrapping, holding or stopping.
+- Moving backward can step back through a **Next** handover into the previous timeline. Each slot remembers four motion records to bound storage even in cyclic chains. Consecutive wraps share a count. Seek, reset and every successful start clear the slot’s history and deferred pulses. Publishing, reloading or swapping the library clears its return points. Markers and parameter bindings leave return points intact.
 - Pass a nonzero instance key with `requests.Start(timeline, atTick, instanceKey)` and stop that slot with `requests.StopInstance(instanceKey)`, including after a handover.
 - Snapshot format 5 captures instance keys, motion history, typed crossings and deferred pulse provenance. The reader also accepts format 4. Each state hash row includes the slot data, a counted sequence of slot and key pairs, and the fixed history for every slot.
 - World rewind (`TimelineStep.Forward = false`) also moves playbacks of a library without kinds backward.

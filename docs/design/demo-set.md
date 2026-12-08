@@ -782,7 +782,7 @@ public ref partial struct InventorySystem
 
 `TlJson.BakeDirectory` and `world.IdOf` are EA names (today: `tlb library` writes `game.tlib` and id constants).
 
-**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) how signed pulses on crossed ticks restore the bag.
+**README outline:** 1) run it (one command); 2) read the JSON; 3) the pack, clip by clip; 4) embed it (Program.cs); 5) how signed pulses on crossed ticks empty the bag in this scripted sequence, and why a backward exit leaves a delivered tick-zero pulse applied.
 
 **First 10 minutes:** clone tl, `dotnet run --project tools/Tl.Cli -- run demos/inventory`. Edit `loot_run.json`, give 3 Keys at tick 500,
 run again. Add a `Take` of 2 Stone and watch the hash change.
