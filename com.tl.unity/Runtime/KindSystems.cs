@@ -167,6 +167,12 @@ namespace Tl.Unity
         public void OnDestroy(ref SystemState state)
         {
             state.CompleteDependency();
+            if (state.EntityManager.HasComponent<TimelineDense>(_denseHandle))
+            {
+                var dense = state.EntityManager.GetComponentData<TimelineDense>(_denseHandle);
+                dense.Ticking = false;
+                state.EntityManager.SetComponentData(_denseHandle, dense);
+            }
             _tick.Dispose();
             _resets.Dispose();
             _resetSet.Dispose();
@@ -241,6 +247,8 @@ namespace Tl.Unity
             if (_denseState->Stale)
             {
                 state.CompleteDependency();
+                dense.Space = null;
+                state.EntityManager.SetComponentData(_denseHandle, dense);
                 DenseSpace.Release(_denseState->Space);
                 _denseState->Space = null;
                 _denseState->Stale = false;
@@ -353,7 +361,13 @@ namespace Tl.Unity
                 }
                 senders->Clear();
             }
-            state.EntityManager.SetComponentData(_denseHandle, new TimelineDense { Clock = (ushort)(dense.Clock + denseStep), Direction = (sbyte)denseStep, Sequence = dense.Sequence + 1, Space = _denseState->Space });
+            dense.Clock = (ushort)(dense.Clock + denseStep);
+            dense.Direction = (sbyte)denseStep;
+            dense.Sequence++;
+            dense.Space = _denseState->Space;
+            if (++dense.DispatchSequence == 0) dense.DispatchSequence = 1;
+            dense.Ticking = true;
+            state.EntityManager.SetComponentData(_denseHandle, dense);
             *_tick.Last = dependency;
             state.Dependency = dependency;
         }

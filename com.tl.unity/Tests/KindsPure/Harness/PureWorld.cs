@@ -284,9 +284,9 @@ namespace KindPure
         {
         }
 
-        public PureWorld(int count, byte[] library, byte[] second, bool spanWalk, PureRows rows, bool dense)
+        public PureWorld(int count, byte[] library, byte[] second, bool spanWalk, PureRows rows, bool dense, World world = null)
         {
-            World = new World("TlKindsPure");
+            World = world ?? new World("TlKindsPure");
             Entities = World.EntityManager;
             _library = TlLibrary.FromBytes(library);
             _library.Publish(Entities);
@@ -545,9 +545,11 @@ namespace KindPure
 
         public void Dispose()
         {
-            Entities.CompleteAllTrackedJobs();
             if (World.IsCreated)
+            {
+                Entities.CompleteAllTrackedJobs();
                 World.Dispose();
+            }
             _library?.Dispose();
             _second?.Dispose();
         }

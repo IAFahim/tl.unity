@@ -23,7 +23,10 @@ namespace Tl.Unity
         [System.Runtime.InteropServices.FieldOffset(72)] public uint InstanceKey;
         [System.Runtime.InteropServices.FieldOffset(76)] public byte Slot;
 
-        internal bool BelongsTo(Entity entity) => _ownerIndex == entity.Index && _ownerVersion == entity.Version;
+        internal readonly bool BelongsTo(Entity entity) => _ownerIndex == entity.Index && _ownerVersion == entity.Version;
+
+        internal readonly global::Tl.MotionHistory HistoryFor(Entity entity)
+            => BelongsTo(entity) ? History : default;
 
         internal void Stamp(Entity entity)
         {

@@ -10,8 +10,17 @@ namespace Tl.Unity
     {
         public ushort Clock;
         public sbyte Direction;
+        internal bool Ticking;
         public uint Sequence;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
+        internal uint DispatchSequence;
+
+        public bool TryConsumeTick(ref uint sequence)
+        {
+            if (!Ticking || sequence == DispatchSequence) return false;
+            sequence = DispatchSequence;
+            return true;
+        }
     }
 
     public struct TimelineDenseChunk : IComponentData
@@ -154,7 +163,12 @@ namespace Tl.Unity
         {
             if (Space == null) return;
             state.EntityManager.CompleteAllTrackedJobs();
+            var dense = state.EntityManager.GetComponentData<TimelineDense>(state.SystemHandle);
+            dense.Space = null;
+            dense.Ticking = false;
+            state.EntityManager.SetComponentData(state.SystemHandle, dense);
             DenseSpace.Release(Space);
+            Space = null;
         }
     }
 

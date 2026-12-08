@@ -110,19 +110,19 @@ namespace Tl.Unity
             Write(index, entry);
         }
 
-        public unsafe global::Tl.MotionHistory HistoryOf(int slot, uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row)
+        public unsafe global::Tl.MotionHistory HistoryOf(int slot, uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row, bool hasOwner = true)
         {
             var entry = Read(slot);
             if (entry.History.Empty || entry.History.Generation != generation) return default;
-            var owner = generation == 0 ? Entity.Null : chunk.GetEntityDataPtrRO(entities)[row];
-            return entry.BelongsTo(owner) ? entry.History : default;
+            var owner = hasOwner ? chunk.GetEntityDataPtrRO(entities)[row] : Entity.Null;
+            return entry.HistoryFor(owner);
         }
 
         public unsafe void SetOwnedHistory(int slot, ref global::Tl.Playback playback, global::Tl.MotionHistory history,
-            uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row)
+            uint generation, in ArchetypeChunk chunk, EntityTypeHandle entities, int row, bool hasOwner = true)
         {
             history.Generation = generation;
-            var owner = history.Empty || generation == 0 ? Entity.Null : chunk.GetEntityDataPtrRO(entities)[row];
+            var owner = hasOwner && !history.Empty ? chunk.GetEntityDataPtrRO(entities)[row] : Entity.Null;
             SetHistory(slot, ref playback, in history, owner);
         }
 
@@ -172,7 +172,20 @@ namespace Tl.Unity
                 hash.Int(slot);
                 hash.Word(key);
             }
-            for (var slot = 0; slot < count; slot++) hash.History(state.Read(slot).History);
+            uint generation = 0;
+            var foundGeneration = false;
+            for (var slot = 0; slot < count; slot++)
+            {
+                var history = state.Read(slot).HistoryFor(entity);
+                if (!history.Empty && !foundGeneration)
+                {
+                    using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineLibrary>();
+                    using var libraries = builder.Build(manager);
+                    if (libraries.TryGetSingleton<TimelineLibrary>(out var library)) generation = library.Generation;
+                    foundGeneration = true;
+                }
+                hash.History(history.Generation == generation ? history : default);
+            }
         }
 
         public static bool TryGetTimeline(ref DynamicBuffer<TimelineSlot> slots, ushort key, out global::Tl.TimelineId timeline)

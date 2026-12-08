@@ -13,6 +13,7 @@ namespace Tl.Unity
         public BufferTypeHandle<Playback> PlaybackHandle;
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public bool Backward;
+        internal bool OwnsHistory;
         public uint Generation;
         [NativeDisableContainerSafetyRestriction] public EntityTypeHandle EntityHandle;
 
@@ -49,10 +50,17 @@ namespace Tl.Unity
         {
             if ((slot.Flags & global::Tl.PlaybackFlags.HasSideState) == 0 && (View.NoNext || (uint)(slot.Timeline - 1) >= (uint)View.TimelineCount || View.Timelines[slot.Timeline - 1].Next == 0))
                 return global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward);
-            var history = side.HistoryOf(index, Generation, in chunk, EntityHandle, row);
+            var hasOwner = OwnsHistory || HasEntityHandle(EntityHandle);
+            var history = side.HistoryOf(index, Generation, in chunk, EntityHandle, row, hasOwner);
             var result = global::Tl.PlaybackRules.Step(ref slot, View.Timelines, View.TimelineCount, !Backward, ref history);
-            if (result == global::Tl.AdvanceResult.Kept) side.SetOwnedHistory(index, ref slot, history, Generation, in chunk, EntityHandle, row);
+            if (result == global::Tl.AdvanceResult.Kept) side.SetOwnedHistory(index, ref slot, history, Generation, in chunk, EntityHandle, row, hasOwner);
             return result;
+        }
+
+        static bool HasEntityHandle(EntityTypeHandle handle)
+        {
+            var absent = default(EntityTypeHandle);
+            return UnsafeUtility.MemCmp(&handle, &absent, sizeof(EntityTypeHandle)) != 0;
         }
     }
 
@@ -79,6 +87,7 @@ namespace Tl.Unity
                 PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
                 SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
                 EntityHandle = state.GetEntityTypeHandle(),
+                OwnsHistory = true,
                 Backward = !forward,
                 Generation = generation,
             };

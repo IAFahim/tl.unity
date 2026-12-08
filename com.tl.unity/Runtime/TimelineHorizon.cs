@@ -1,3 +1,4 @@
+using Unity.Collections;
 using Unity.Entities;
 
 namespace Tl.Unity
@@ -118,8 +119,39 @@ namespace Tl.Unity
 
         public static TimelineDense Dense(EntityManager manager)
         {
-            using var query = manager.CreateEntityQuery(new EntityQueryDesc { All = new[] { ComponentType.ReadOnly<TimelineDense>() }, Options = EntityQueryOptions.IncludeSystems });
+            using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineDense>().WithOptions(EntityQueryOptions.IncludeSystems);
+            using var query = builder.Build(manager);
             return query.IsEmptyIgnoreFilter ? default : query.GetSingleton<TimelineDense>();
+        }
+
+        public static void MoveEntitiesFrom(EntityManager destination, out NativeArray<Entity> moved, EntityManager source, EntityQuery query)
+        {
+            using var rows = query.ToEntityArray(Allocator.Temp);
+            SettleForTransfer(source, rows);
+            destination.MoveEntitiesFrom(out moved, source, query);
+        }
+
+        public static void CopyEntitiesFrom(EntityManager destination, EntityManager source, NativeArray<Entity> rows, NativeArray<Entity> copies = default)
+        {
+            SettleForTransfer(source, rows);
+            destination.CopyEntitiesFrom(source, rows, copies);
+        }
+
+        public static void SettleForTransfer(EntityManager source, NativeArray<Entity> rows)
+        {
+            source.CompleteAllTrackedJobs();
+            var dense = Dense(source);
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                if (!source.HasBuffer<Playback>(row)) continue;
+                var playback = source.GetBuffer<Playback>(row, true);
+                if (!DenseSlots.IsDense((global::Tl.Playback*)playback.GetUnsafeReadOnlyPtr(), playback.Length)) continue;
+                if (dense.Space == null) throw new global::System.InvalidOperationException("Tl: settling dense playback for transfer requires its source world's dense mapping.");
+                playback = source.GetBuffer<Playback>(row);
+                DenseSlots.Settle(dense.Space, (global::Tl.Playback*)playback.GetUnsafePtr(), playback.Length, dense.Clock);
+                if (source.HasComponent<TimelineHorizon>(row)) source.SetComponentData(row, new TimelineHorizon());
+            }
         }
 
         public static int Read(EntityManager manager, Entity entity, global::Tl.Playback* into, int capacity)
@@ -132,6 +164,7 @@ namespace Tl.Unity
             if (DenseSlots.IsDense(raw, count))
             {
                 var dense = Dense(manager);
+                if (dense.Space == null) return 0;
                 DenseSlots.Read(dense.Space, dense.Clock, raw, count, into);
                 return count;
             }

@@ -698,6 +698,7 @@ namespace Tl.Gen.Unity
                 W(writer, "TimelineJobs." + systems[s].Model.SystemTypeName + " _system" + s + ";");
             W(writer, "EntityQuery _query;");
             W(writer, "EntityQuery _dense;");
+            W(writer, "uint _dispatchSequence;");
             W(writer, "DynamicComponentTypeHandle _playback;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _playing;");
             W(writer, "EntityTypeHandle _entities;");
@@ -746,6 +747,8 @@ namespace Tl.Gen.Unity
             W(writer, "var dense = index.Dense;");
             W(writer, "if (dense == null || !dense->Fits || (!DenseEnabled && !dense->Ready) || _dense.IsEmptyIgnoreFilter)");
             W(writer, "return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
+            W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
+            W(writer, "if (!__dense.TryConsumeTick(ref _dispatchSequence)) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             for (var g = 0; g < kinds.Count; g++)
                 W(writer, "var __kid" + g + " = index.KindOf(" + KindId(kinds[g].Info.Key) + ");");
             var spans = kinds.FindAll(k => k.Span);
@@ -798,7 +801,6 @@ namespace Tl.Gen.Unity
                 if (kinds[g].Lane == "float") W(writer, "if (__fits && __kid" + g + " >= 0) ((uint*)&__floats)[index.Values[__kid" + g + "].Front >> 2] = ~0u;");
                 if (kinds[g].Lane == "int") W(writer, "if (__fits && __kid" + g + " >= 0) ((uint*)&__ints)[index.Values[__kid" + g + "].Front >> 2] = ~0u;");
             }
-            W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
             W(writer, "var __clock = __dense.Clock;");
             W(writer, "var __step = forward ? 1 : -1;");
             W(writer, "if (__fits) dense->WalkSequence = __dense.Sequence;");

@@ -134,7 +134,7 @@ namespace Tl.Unity.Editor
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, Systems());
             var source = session.Baked.EntityManager;
             using (var all = source.UniversalQuery.ToEntityArray(Allocator.Temp))
-                world.EntityManager.CopyEntitiesFrom(source, all);
+                TimelineTicks.CopyEntitiesFrom(world.EntityManager, source, all);
             var entities = world.EntityManager;
             using var query = entities.CreateEntityQuery(ComponentType.ReadOnly<TlTimelineSet>(), ComponentType.ReadOnly<Playback>());
             if (query.IsEmpty)
@@ -265,7 +265,7 @@ namespace Tl.Unity.Editor
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, Systems());
             var source = session.Baked.EntityManager;
             using (var all = source.UniversalQuery.ToEntityArray(Allocator.Temp))
-                world.EntityManager.CopyEntitiesFrom(source, all);
+                TimelineTicks.CopyEntitiesFrom(world.EntityManager, source, all);
             var entities = world.EntityManager;
             using var query = entities.CreateEntityQuery(ComponentType.ReadOnly<TlTimelineSet>(), ComponentType.ReadWrite<LocalTransform>(), ComponentType.ReadOnly<Playback>());
             if (query.IsEmpty)

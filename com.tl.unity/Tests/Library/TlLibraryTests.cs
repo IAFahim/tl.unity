@@ -391,7 +391,7 @@ namespace Tl.Unity.Library.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void ACloneRewindsLikeAFreshPlaybackAfterANextHandover(bool publish)
+        public unsafe void ACloneRewindsLikeAFreshPlaybackAfterANextHandover(bool publish)
         {
             using var blobs = new KindGameBlobs(vaultStamina: 3, staminaAt: 1);
             using var nextBlobs = new KindGameBlobs(vaultStamina: 5);
@@ -414,6 +414,16 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
             Assert.AreEqual(0, game.Slots(0)[0].Tick);
             Assert.AreEqual(3, game.Stamina(0));
+            ulong SlotHash(Entity row)
+            {
+                var slot = default(global::Tl.Playback);
+                var count = TimelineTicks.Read(game.Entities, row, &slot, 1);
+                var hash = global::Tl.TlStateHash.Begin();
+                TimelineSlots.Hash(ref hash, game.Entities, row, &slot, count);
+                return hash.Value;
+            }
+            if (!publish) Assert.AreNotEqual(SlotHash(game.Rows[1]), SlotHash(prefab));
+            Assert.AreEqual(SlotHash(game.Rows[1]), SlotHash(game.Rows[0]));
             for (var step = 0; step < 6; step++)
             {
                 game.Step(false);
@@ -427,9 +437,42 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(0, game.Entities.GetBuffer<PlaybackSideState>(game.Rows[0], true).Length);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void AKindFreeEntityRewindsLikeAFreshPlaybackAfterAMoveOrClone(bool clone)
+        [Test]
+        public void RepublishingAKeyedPrefabKeepsItsInstanceKeyAndClearsItsHistory()
+        {
+            using var blobs = new KindGameBlobs();
+            using var control = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            using var republished = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            using var library = TlLibrary.FromBytes(blobs.GameTlib);
+            foreach (var game in new[] { control, republished })
+            {
+                var prefab = game.Rows[0];
+                game.Entities.GetBuffer<TimelineRequest>(prefab).Add(TimelineRequest.Start(0, KindWorld.Vault, 0, 42));
+                for (var tick = 0; tick < 5; tick++) game.Step();
+                Assert.AreEqual(KindWorld.Waltz, game.Slots(0)[0].Timeline);
+                Assert.AreEqual(KindWorld.Vault, game.Entities.GetBuffer<PlaybackSideState>(prefab, true)[0].History.Predecessor);
+                game.Entities.AddComponent<Prefab>(prefab);
+                if (game == republished)
+                {
+                    library.Publish(game.Entities);
+                    var side = game.Entities.GetBuffer<PlaybackSideState>(prefab, true)[0];
+                    Assert.IsTrue(side.History.Empty);
+                    Assert.AreEqual(42u, side.InstanceKey);
+                }
+                var row = game.Entities.Instantiate(prefab);
+                game.Rows[0] = row;
+                game.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.StopInstance(0, 42));
+                game.Step();
+            }
+            CollectionAssert.IsEmpty(control.Slots(0));
+            CollectionAssert.AreEqual(control.Slots(0), republished.Slots(0));
+            Assert.AreEqual(control.Stamina(0), republished.Stamina(0));
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void AKindFreeEntityRewindsLikeAFreshPlaybackAfterAMoveOrClone(bool clone, bool standalone)
         {
             using var first = new KindGameBlobs(omitAllKinds: true);
             using var changed = new KindGameBlobs(vaultDuration: 5, omitAllKinds: true);
@@ -440,23 +483,20 @@ namespace Tl.Unity.Library.Tests
             var errors = new List<string>();
             Assert.IsTrue(library.Add(changed.Blobs, errors), string.Join("\n", errors));
             var into = destination.EntityManager;
-            var holder = library.Publish(into);
+            var holder = standalone ? Entity.Null : library.Publish(into);
             var from = clone ? into : source.EntityManager;
+            var activeView = clone ? library.Component.View : sourceLibrary.Component.View;
+            var runningWorld = clone ? destination : source;
+            var scheduling = runningWorld.CreateSystem<TimelineAdvanceSystem>();
+            ref var state = ref runningWorld.Unmanaged.ResolveSystemStateRef(scheduling);
             var row = from.CreateEntity(typeof(Playback), typeof(PlaybackSideState));
             from.GetBuffer<Playback>(row).Add(new Playback { Timeline = KindWorld.Vault, Tick = clone ? (ushort)4 : (ushort)3, Flags = global::Tl.PlaybackFlags.HasSideState });
             from.GetBuffer<PlaybackSideState>(row).Add(new PlaybackSideState { InstanceKey = 42 });
             using var movers = from.CreateEntityQuery(typeof(Playback));
-            new TimelineAdvanceJob
-            {
-                View = clone ? library.Component.View : sourceLibrary.Component.View,
-                PlaybackHandle = from.GetBufferTypeHandle<Playback>(false),
-                SideHandle = from.GetBufferTypeHandle<PlaybackSideState>(false),
-                EntityHandle = from.GetEntityTypeHandle(),
-                Generation = clone ? library.Generation : 0u,
-            }.Run(movers);
+            TimelineJobs.ScheduleAdvance(ref state, movers, activeView, true, default).Complete();
             var history = from.GetBuffer<PlaybackSideState>(row, true)[0].History;
             Assert.AreEqual(KindWorld.Vault, history.Predecessor);
-            Assert.AreEqual(clone ? library.Generation : 0u, history.Generation);
+            Assert.AreEqual(clone && !standalone ? library.Generation : 0u, history.Generation);
             var current = from.GetBuffer<Playback>(row, true)[0];
             Assert.AreEqual(KindWorld.Waltz, current.Timeline);
             Assert.AreEqual(0, current.Tick);
@@ -477,8 +517,13 @@ namespace Tl.Unity.Library.Tests
                 Assert.AreEqual(1, movedRows.Length);
                 transferred = movedRows[0];
             }
-            into.SetComponentData(holder, new TimelineStep { Forward = false });
-            destination.CreateSystem<TimelineAdvanceSystem>().Update(destination.Unmanaged);
+            if (standalone)
+                TimelineJobs.ScheduleAdvance(ref state, movers, activeView, false, default).Complete();
+            else
+            {
+                into.SetComponentData(holder, new TimelineStep { Forward = false });
+                destination.GetOrCreateSystem<TimelineAdvanceSystem>().Update(destination.Unmanaged);
+            }
             var playback = into.GetBuffer<Playback>(transferred, true)[0];
             Assert.AreEqual(into.GetBuffer<Playback>(fresh, true)[0], playback);
             Assert.AreEqual(KindWorld.Waltz, playback.Timeline);
