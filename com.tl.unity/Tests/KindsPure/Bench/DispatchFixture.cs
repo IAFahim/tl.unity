@@ -224,10 +224,49 @@ namespace KindPureDispatch
             span.Clips.Add(new TypedClip { Type = typeof(ObserveClip), Start = 0, End = 8, Data = Raw(default(ObserveClip)) });
             timeline.Tracks.Add(pulse);
             timeline.Tracks.Add(span);
-            var manifest = LibraryBake.Manifest(new List<string> { name }, new List<string>(), 60);
-            var tlb = LibraryBake.BakeTyped(timeline, manifest);
-            var kinds = LibraryBake.Kinds(new[] { typeof(Hit).Assembly });
-            var parts = new[] { new LibraryPart { Name = name, Tlb = tlb, Kinds = LibraryBake.KindPayload(name, tlb, kinds) } };
+            return Bake(typeof(Hit), timeline);
+        }
+
+        public static byte[] SpilledLibrary()
+        {
+            var first = new TypedTimeline { Name = "a", Duration = 8, Next = "b" };
+            var firstArc = new TypedTrack { Name = "t0", Type = typeof(KindPure.ArcTrack), Data = Raw(new KindPure.ArcTrack { Scale = 1f }) };
+            firstArc.Clips.Add(new TypedClip { Type = typeof(KindPure.ArcClip), Start = 0, End = 8, Data = Raw(new KindPure.ArcClip { Velocity = 2 }) });
+            first.Tracks.Add(firstArc);
+            var damage = new TypedTrack { Name = "t1", Type = typeof(KindPure.HitTrack), Data = Raw(new KindPure.HitTrack { Scale = 1f }) };
+            damage.Clips.Add(new TypedClip { Type = typeof(KindPure.HitClip), Start = 3, End = 6, Data = Raw(new KindPure.HitClip { Amount = 7 }) });
+            first.Tracks.Add(damage);
+
+            var next = new TypedTimeline { Name = "b", Duration = 8, Loops = true };
+            var nextArc = new TypedTrack { Name = "t0", Type = typeof(KindPure.ArcTrack), Data = Raw(new KindPure.ArcTrack { Scale = 1f }) };
+            nextArc.Clips.Add(new TypedClip { Type = typeof(KindPure.ArcClip), Start = 0, End = 8, Data = Raw(new KindPure.ArcClip { Velocity = 3 }) });
+            next.Tracks.Add(nextArc);
+
+            var parallel = new TypedTimeline { Name = "c", Duration = 16, Loops = true };
+            var walk = new TypedTrack { Name = "t0", Type = typeof(KindPure.WalkTrack), Data = Raw(new KindPure.WalkTrack { Scale = 1f }) };
+            walk.Clips.Add(new TypedClip { Type = typeof(KindPure.WalkClip), Start = 0, End = 16, Data = Raw(new KindPure.WalkClip { Speed = 1 }) });
+            parallel.Tracks.Add(walk);
+            return Bake(typeof(KindPure.WalkTrack), first, next, parallel);
+        }
+
+        static byte[] Bake(Type track, params TypedTimeline[] timelines)
+        {
+            var names = new List<string>(timelines.Length);
+            foreach (var timeline in timelines) names.Add(timeline.Name);
+            var manifest = LibraryBake.Manifest(names, new List<string>(), 60);
+            var kinds = LibraryBake.Kinds(new[] { track.Assembly });
+            var parts = new List<LibraryPart>(timelines.Length);
+            foreach (var timeline in timelines)
+            {
+                var tlb = LibraryBake.BakeTyped(timeline, manifest);
+                parts.Add(new LibraryPart
+                {
+                    Name = timeline.Name,
+                    Tlb = tlb,
+                    Kinds = LibraryBake.KindPayload(timeline.Name, tlb, kinds),
+                    Next = (ushort)LibraryAssembler.NextOf(tlb),
+                });
+            }
             return LibraryAssembler.Assemble(parts, 60, LibrarySettings.Default);
         }
 

@@ -1,9 +1,11 @@
 extern alias dotnetgen;
 
 using System.Collections.Immutable;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Tl.Gen.Unity;
+using Tl.Gen.Tlb;
 using Xunit;
 
 namespace Tl.Gen.Plain.Tests;
@@ -147,6 +149,70 @@ public sealed class PlainGeneratorTests
         Assert.False(error.IsSuppressed);
         Assert.Same(tree, error.Location.SourceTree);
         Assert.Empty(result.GeneratedTrees);
+    }
+
+    [Fact]
+    public void APausedBothKindKeepsItsLastValueWhenReenabled()
+    {
+        const string host = """
+            using Tl;
+            using AutoKinds;
+
+            public static class PausedBothHost
+            {
+                public static unsafe bool[] Play(byte[] library)
+                {
+                    using var world = new TimelineWorld(library);
+                    using var players = new PlaybackTable(1);
+                    using var kinds = new KindStore(world, players);
+                    var kind = kinds.IndexOf("AutoKinds.DoubleJumpWithIdleKind");
+                    var trace = new bool[5];
+                    players.Start(0, 1);
+                    trace[0] = Step();
+                    players.Pause(0, 1);
+                    trace[1] = Step();
+                    kinds.Table(kind)->SetEnabled(0, false);
+                    trace[2] = Step();
+                    kinds.Table(kind)->SetEnabled(0, true);
+                    trace[3] = Step();
+                    players.Stop(0, 1);
+                    trace[4] = Step();
+                    return trace;
+
+                    bool Step()
+                    {
+                        world.Tick(players);
+                        new Tl.Generated.TlAuto_PausedBoth().Run(world, players);
+                        return kinds.Column<Abilities>()[0].CanDoubleJumpWithIdle;
+                    }
+                }
+            }
+            """;
+        using var resource = typeof(PlainGeneratorTests).Assembly.GetManifestResourceStream("AutoKinds.cs")!;
+        using var reader = new StreamReader(resource);
+        var parse = new CSharpParseOptions(LanguageVersion.Latest);
+        var compilation = CSharpCompilation.Create("PausedBoth",
+            [CSharpSyntaxTree.ParseText(reader.ReadToEnd(), parse), CSharpSyntaxTree.ParseText(host, parse)],
+            References(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        CSharpGeneratorDriver.Create([new TlGenPlainGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning);
+        using var image = new MemoryStream();
+        var emitted = output.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        image.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(image);
+        var clip = assembly.GetType("AutoKinds.DoubleJumpClip", throwOnError: true)!;
+        var track = new TypedTrack { Type = typeof(TlNoSettings<>).MakeGenericType(clip) };
+        track.Clips.Add(new TypedClip { Type = clip, Start = 0, End = 60, Data = [1] });
+        var timeline = new TypedTimeline { Name = "PausedDoubleJump", Duration = 60, Tracks = { track } };
+        var manifest = LibraryBake.Manifest([timeline.Name], ["move"], 60);
+        var tlb = LibraryBake.BakeTyped(timeline, manifest);
+        var part = new LibraryPart { Name = timeline.Name, Tlb = tlb, Kinds = LibraryBake.KindPayload(timeline.Name, tlb, LibraryBake.Kinds([assembly])) };
+        var library = LibraryAssembler.Assemble([part], 60, new LibrarySettings { ChannelCount = 1, StackDepth = 1, MaxInlineBytes = 64 });
+        var play = assembly.GetType("PausedBothHost", throwOnError: true)!.GetMethod("Play")!.CreateDelegate<Func<byte[], bool[]>>();
+
+        Assert.Equal(new[] { true, true, true, true, false }, play(library));
     }
 
     [Fact]

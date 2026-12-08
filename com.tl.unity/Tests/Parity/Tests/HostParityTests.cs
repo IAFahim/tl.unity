@@ -123,6 +123,40 @@ namespace ParityTests
         }
 
         [Test]
+        public unsafe void AForeignPulseKeepsItsPublishedValueWhenItsFeederRunsAgain()
+        {
+            using var rig = new Rig();
+            using var replacement = TlLibrary.FromBytes(ParityFixtureData.Library());
+            var row = rig.Rows[0];
+            rig.Step();
+            rig.Entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, 6, 2));
+            rig.Step(false);
+            var entries = rig.Entities.GetBuffer<ScorePulseEntry>(row, true);
+            Assert.AreEqual(1, entries.Length);
+            var admitted = entries[0];
+            Assert.AreNotEqual(0, admitted.Reserved);
+            Assert.AreEqual((global::Tl.KindEntryFlags)0, admitted.Flags & global::Tl.KindEntryFlags.Ready);
+            var index = rig.Library.Component.Kinds;
+            var kind = index.KindOf(ScorePulseKind.Id);
+            var provenance = new KindEntrySides(rig.Entities.GetBuffer<KindEntryProvenance>(row, true), kind);
+            var tick = provenance.Read(0, (global::Tl.KindEntry*)entries.GetUnsafeReadOnlyPtr(), index.FiringOffset(kind)).Tick;
+            var window = replacement.Component.Kinds.StepInWindow(admitted.Timeline, admitted.Step, tick);
+            Assert.IsTrue(window != null);
+            var clip = (BatchClip*)((byte*)window->FrameRow + sizeof(global::Tl.TlNoSettings<BatchClip>));
+            Assert.AreEqual(13, clip->Value);
+            clip->Value = 61;
+
+            replacement.Publish(rig.Entities);
+            Assert.AreEqual(global::Tl.KindEntryFlags.Ready, rig.Entities.GetBuffer<ScorePulseEntry>(row, true)[0].Flags & global::Tl.KindEntryFlags.Ready);
+            rig.Feed.Update(rig.World.Unmanaged);
+            rig.Feed.Update(rig.World.Unmanaged);
+            rig.Apply.Update(rig.World.Unmanaged);
+
+            Assert.AreEqual(13, rig.Entities.GetComponentData<Score>(row).Value);
+            Assert.AreEqual(0, rig.Entities.GetBuffer<ScorePulseEntry>(row, true).Length);
+        }
+
+        [Test]
         public void ColumnBytesEveryTickEqualTheDotNetFixtureIncludingIdleAcrossAssembliesAndTheRewind()
         {
             var script = ParityFixtureData.Script().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);

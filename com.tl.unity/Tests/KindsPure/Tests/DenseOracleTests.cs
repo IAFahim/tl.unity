@@ -193,7 +193,7 @@ namespace KindPure
         [TestCase(true, true)]
         public unsafe void CertifiedSpillMatchesExplicitPulsesNextHistoryAndKeys(bool disableDamage, bool skipConsumers)
         {
-            var library = PureControls.SpilledLibrary();
+            var library = KindPureDispatch.DispatchWorld.SpilledLibrary();
             using var dense = new PureWorld(1, library, true);
             using var plain = new PureWorld(1, library, false);
             var arms = new[] { dense, plain };
@@ -732,6 +732,39 @@ namespace KindPure
         }
 
         [Test]
+        public unsafe void DisabledDensePulsesDoNotSpillWhenFastDispatchIsOff()
+        {
+            using var world = new PureWorld(1, PureControls.TickZeroLibrary(), true);
+            var entities = world.Entities;
+            var row = world.Rows[0];
+            world.Start(0, PureControls.Loop, 0);
+            for (var i = 0; i < 5; i++) world.Step(true);
+            for (var i = 0; i < 3; i++) world.Step(false);
+            Assert.AreEqual(1, world.DenseRows());
+            var slot = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(entities, row, &slot, 1));
+            Assert.AreEqual(1, slot.Tick);
+            var stamina = entities.GetComponentData<Movement_StaminaData>(row).Value.Value;
+            world.Step(false, true, runKinds: false);
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, TimelineTicks.Read(entities, row, &slot, 1));
+            Assert.AreEqual(0, slot.Tick);
+            using var libraries = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var statChange = index.KindOf(StatChangeKind.Id);
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << statChange));
+            entities.SetComponentEnabled<StatChangeEnabled>(row, false);
+            *index.TickFastPulses &= ~(1ul << statChange);
+
+            world.MovementHandle.Update(world.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+
+            Assert.AreEqual(0, entities.GetBuffer<StatChangeEntry>(row, true).Length);
+            Assert.IsFalse(entities.IsComponentEnabled<StatChangeActive>(row));
+            Assert.AreEqual(stamina, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
+        }
+
+        [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
             using var dense = new PureWorld(PureControls.Rows, _first, _second, false, rows, true);
@@ -1003,6 +1036,62 @@ namespace KindPure
             Assert.AreEqual(initial, Stamina());
             dense.Step(false);
             Assert.AreEqual(initial, Stamina());
+        }
+
+        [Test]
+        public unsafe void RestoringAfterPublicationReplaysOnlyTheAdmittedPulse()
+        {
+            using var world = new PureWorld(1, _first, _second, false, PureRows.Eager, true);
+            var manager = world.Entities;
+            var row = world.Rows[0];
+            using var libraries = manager.CreateEntityQuery(typeof(TimelineLibrary));
+            world.HotSwapLibrary(true);
+            for (var i = 0; i < 4; i++) world.Step(true);
+            Assert.IsTrue(libraries.GetSingleton<TimelineLibrary>().Kinds.Dense->Ready);
+            world.HotSwapLibrary(false);
+            world.Start(0, PureControls.Loop, 6);
+            for (var i = 0; i < 4; i++) world.Step(true);
+            Assert.AreEqual(1, world.DenseRows());
+
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var kind = index.KindOf(DamageKind.Id);
+            using var playbacks = manager.CreateEntityQuery(typeof(Playback));
+            using var chunks = playbacks.ToArchetypeChunkArray(Allocator.Temp);
+            Assert.AreEqual(1, chunks.Length);
+            var chunk = chunks[0];
+            var cell = index.PulseBase[PureControls.Loop - 1] << 1;
+            Assert.IsTrue(index.PushDensePulse(kind, 0, in chunk, row, 0, cell, PureControls.Loop, 0));
+            var health = Health(world, 0);
+            world.HotSwapLibrary(true);
+            Assert.AreEqual(0, world.DenseRows());
+
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create();
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(manager, ref snapshot));
+                var control = Run();
+                Assert.AreEqual(health - 2, control[0]);
+                Assert.IsTrue(libraries.GetSingleton<TimelineLibrary>().Kinds.Dense->Ready);
+                Assert.IsTrue(snapshotter.Restore(manager, in snapshot));
+                CollectionAssert.AreEqual(control, Run());
+            }
+            finally
+            {
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+
+            int[] Run()
+            {
+                var values = new int[3];
+                for (var i = 0; i < values.Length; i++)
+                {
+                    world.Step(true);
+                    values[i] = Health(world, 0);
+                }
+                return values;
+            }
         }
 
         [Test]

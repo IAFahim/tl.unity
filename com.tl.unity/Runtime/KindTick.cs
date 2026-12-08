@@ -103,17 +103,20 @@ namespace Tl.Unity
                     FlushKind(k, baseLane);
                     Index.HeldBufferKinds[k] = 1;
                 }
-                if (AllowFastPulses && Index.TablePulses != null && (*Index.TablePulses >> k & 1) != 0 && Index.HeldBufferKinds[k] == 0 && ((uint)k >= 64u || (RecoverLanes >> k & 1) == 0))
+                if (Index.DispatchesCarriedPulses(k)) Index.DispatchPulseValues[k] = Index.NativePulseValues[k];
+                if (AllowFastPulses && Index.HasPulseTable(k) && Index.HeldBufferKinds[k] == 0 &&
+                    ((uint)k >= 64u || (RecoverLanes >> k & 1) == 0))
                     fast |= 1ul << k;
             }
             if (Index.TickFastPulses != null) *Index.TickFastPulses = fast;
+            if (Index.Dense != null && Index.Dense->DispatchingCarriedPulses) Index.Dense->DispatchingCarriedPulses = false;
         }
 
         void FlushKind(int kind, KindPulseLane* baseLane)
         {
             var handleSet = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles);
             var mapped = KindHandleSet.IsMapped(handleSet, kind);
-            var pv = Index.PulseValuesTable + kind;
+            var pv = Index.DispatchPulseValues + kind;
             var canWrite = mapped && pv->Data != null;
             if (canWrite)
             {
@@ -121,6 +124,7 @@ namespace Tl.Unity
                 var activeHandle = KindHandleSet.Active(handleSet, kind);
                 ref var enabled = ref KindEnableHandles.At(ref EnableHandles, kind);
                 var starts = pv->Start;
+                var carried = Index.DispatchesCarriedPulses(kind);
                 var vbytes = pv->Stride;
                 var stride = Index.EntryStride[kind];
                 for (var th = 0; th < Index.ThreadCount; th++)
@@ -140,13 +144,13 @@ namespace Tl.Unity
                         if (!info.Chunk.Has(ref enabled) || !info.Chunk.IsComponentEnabled(ref enabled, info.IndexInChunk)) continue;
                         ref var hit = ref items[i];
                         var c = hit.Cell;
-                        if (starts == null || (uint)c >= (uint)pv->Cells || hit.Timeline == 0 || hit.Timeline > Index.TimelineCount) continue;
+                        if (starts == null || (uint)c >= (uint)pv->Cells || hit.Timeline == 0) continue;
                         var provenance = hit.Provenance;
                         provenance.Batch = 1;
                         if (Requests.HasBuffer(e) && Requests[e].Length != 0 && Deferred.HasBuffer(e))
                         {
                             provenance.Batch = (int)Generation;
-                            Deferred[e].Add(new DeferredKindPulse { Kind = (byte)kind, Slot = hit.Slot, Cell = c, Timeline = hit.Timeline, Provenance = provenance });
+                            Deferred[e].Add(new DeferredKindPulse { Kind = (byte)kind, Slot = hit.Slot, Cell = carried ? ~c : c, Timeline = hit.Timeline, Provenance = provenance });
                             continue;
                         }
                         var s = starts[c];
@@ -1076,6 +1080,7 @@ namespace Tl.Unity
         public BufferAccessor<PlaybackCrossing> Crossings;
         public BufferAccessor<DeferredKindPulse> Deferred;
         public BufferAccessor<KindEntryProvenance> Provenance;
+        internal bool KeepPendingPulses;
 
         internal PlaybackSideRows Side(int row) => new PlaybackSideRows { Buffer = Sides.Length == 0 ? default : Sides[row] };
 
@@ -1263,7 +1268,7 @@ namespace Tl.Unity
 
         public void Purge(int row, byte slot)
         {
-            if (Deferred.Length != 0)
+            if (!KeepPendingPulses && Deferred.Length != 0)
             {
                 var pending = Deferred[row];
                 var kept = 0;
@@ -1293,7 +1298,7 @@ namespace Tl.Unity
                 for (var i = 0; i < length; i++)
                 {
                     var e = (global::Tl.KindEntry*)(data + (long)i * stride);
-                    if (e->Slot == slot && e->Timeline != 0)
+                    if (e->Slot == slot && e->Timeline != 0 && !(KeepPendingPulses && IsPendingPulse(e->Flags)))
                     {
                         sides.Drop(i, e->Flags);
                         continue;
@@ -1311,21 +1316,27 @@ namespace Tl.Unity
             }
         }
 
+        static bool IsPendingPulse(global::Tl.KindEntryFlags flags)
+            => (flags & (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Span)) == global::Tl.KindEntryFlags.Pulse &&
+                (flags & (global::Tl.KindEntryFlags.Ready | KindEntrySides.CapturedFrame)) != 0;
+
         internal void FlushDeferred(int row)
         {
             var pending = Deferred[row];
             for (var h = pending.Length - 1; h >= 0; h--)
             {
                 var hit = pending[h];
-                if ((uint)hit.Provenance.Batch != Generation || hit.Timeline == 0 || hit.Timeline > Index->TimelineCount ||
+                if ((uint)hit.Provenance.Batch != Generation || hit.Timeline == 0 ||
                     hit.Kind >= Index->KindCount || Index->PulseValuesTable == null) continue;
                 EnsureReach();
                 if ((Reach & (1ul << hit.Kind)) == 0 || !IsEnabled(row, hit.Kind)) continue;
-                var values = Index->PulseValuesTable + hit.Kind;
-                if (values->Data == null || values->Start == null || (uint)hit.Cell >= (uint)values->Cells) continue;
+                var carried = hit.Cell < 0;
+                var values = (carried ? Index->CarriedPulseValues : Index->NativePulseValues) + hit.Kind;
+                var cell = carried ? ~hit.Cell : hit.Cell;
+                if (values->Start == null || (uint)cell >= (uint)values->Cells) continue;
                 hit.Provenance.Batch = 1;
-                var first = values->Start[hit.Cell];
-                var count = values->Start[hit.Cell + 1] - first;
+                var first = values->Start[cell];
+                var count = values->Start[cell + 1] - first;
                 if (count == 0) continue;
                 var buffer = Buffer(hit.Kind);
                 var stride = Index->EntryStride[hit.Kind];
@@ -1345,6 +1356,7 @@ namespace Tl.Unity
                     UnsafeUtility.MemCpy(dst + Index->ValueOffset(hit.Kind), values->Data + (long)(first + i) * values->Stride, values->Stride);
                 }
                 if (old == 0) SetActive(row, hit.Kind, true);
+                MarkSlow(hit.Kind);
             }
             pending.Clear();
         }

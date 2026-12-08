@@ -714,7 +714,18 @@ namespace Tl.Unity
             {
                 var lane = index.PulseLanes[i];
                 WriteValue(ref data, lane.Count);
-                if (lane.Count != 0) WriteBytes(ref data, lane.Items, lane.Count * sizeof(KindPulseHit));
+                if (lane.Count == 0) continue;
+                if (!index.DispatchesCarriedPulses(i / index.ThreadCount))
+                {
+                    WriteBytes(ref data, lane.Items, lane.Count * sizeof(KindPulseHit));
+                    continue;
+                }
+                for (var h = 0; h < lane.Count; h++)
+                {
+                    var hit = lane.Items[h];
+                    hit.Cell = ~hit.Cell;
+                    WriteBytes(ref data, &hit, sizeof(KindPulseHit));
+                }
             }
         }
 
@@ -732,11 +743,25 @@ namespace Tl.Unity
                 !reader.TryTake(kinds, sizeof(int), out var spillCounts) ||
                 !reader.TryTake(kinds, sizeof(int), out var heldSeen))
                 return false;
+            var dispatchingCarried = false;
             for (var i = 0; i < kinds * index.ThreadCount; i++)
             {
                 if (!reader.TryRead(out int count) || !reader.TryTake(count, sizeof(KindPulseHit), out var bytes))
                     return false;
-                if (apply) index.PulseLanes[i].Restore(bytes, count);
+                var kind = i / index.ThreadCount;
+                var items = (KindPulseHit*)bytes;
+                var carried = count != 0 && items[0].Cell < 0;
+                if (carried && index.CarriedPulseValues[kind].Start == null) return false;
+                if (!apply) continue;
+                var lane = index.PulseLanes + i;
+                lane->Restore(bytes, count);
+                if (i % index.ThreadCount == 0) index.DispatchPulseValues[kind] = index.NativePulseValues[kind];
+                if (carried)
+                {
+                    index.DispatchPulseValues[kind] = index.CarriedPulseValues[kind];
+                    dispatchingCarried = true;
+                    for (var h = 0; h < count; h++) lane->Items[h].Cell = ~lane->Items[h].Cell;
+                }
             }
             if (!apply) return true;
 
@@ -746,6 +771,7 @@ namespace Tl.Unity
                 index.Dense->Dispatch.WalkedLanes = version >= FormatVersion
                     ? ((ulong)walkedHi << 32) | walkedLo
                     : hasHeaderDense != 0 && walk == headerDenseSequence ? index.Dense->Lanes : 0ul;
+                index.Dense->DispatchingCarriedPulses = dispatchingCarried;
             }
             if (index.TickFastPulses != null)
                 *index.TickFastPulses = ((ulong)fastHi << 32) | fastLo;

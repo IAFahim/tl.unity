@@ -54,7 +54,7 @@ namespace Tl.Gen.Unity
                 if (kind.Accepts == 1 && !kind.PrecombinedPulses) return false;
                 if (kind.Accepts > 1) return false;
                 foreach (var feeder in FeedersOf(assignment, kind))
-                    if (BindsContext(shape, feeder.feeder.Method.Params)) return false;
+                    if (NeedsLiveFeeder(shape, feeder.feeder)) return false;
             }
             var values = 0;
             foreach (var info in kinds)
@@ -309,6 +309,12 @@ namespace Tl.Gen.Unity
                 W(writer, "var __h" + g + " = Kid" + g + " >= 0 && chunk.Has(ref Entry" + g + ");");
                 W(writer, "var __a" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Active" + g + ") : default;");
                 W(writer, "var __e" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Enabled" + g + ") : default;");
+                if (!kinds[g].Span)
+                {
+                    EmitDropDisabledPulses(writer, kinds[g].Info, "Kid" + g, "__a" + g, "__e" + g, "Entry" + g, "Active" + g,
+                        "(Skip >> " + kinds[g].System + " & 1) == 0 && ");
+                    W(writer, "if ((Skip >> " + kinds[g].System + " & 1) == 0) __a" + g + " = new global::Unity.Burst.Intrinsics.v128(__a" + g + ".ULong0 & __e" + g + ".ULong0, __a" + g + ".ULong1 & __e" + g + ".ULong1);");
+                }
                 W(writer, "__l0 |= __a" + g + ".ULong0;");
                 W(writer, "__l1 |= __a" + g + ".ULong1;");
             }
@@ -872,7 +878,7 @@ namespace Tl.Gen.Unity
                 if (kind.Lane == "pick") table.Add("(__kid" + g + " < 0 || dense->KeyLanes[__kid" + g + "] >= 0)");
             }
             for (var g = 0; g < kinds.Count; g++)
-                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || index.PulseValuesTable[__kid" + g + "].Data != null)");
+                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || (*index.TablePulses >> __kid" + g + " & 1) != 0)");
             W(writer, "var __fits = " + string.Join(" && ", table) + ";");
             W(writer, "if (!__fits) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             var hasOrdered = kinds.Exists(k => k.Ordered);
@@ -882,7 +888,7 @@ namespace Tl.Gen.Unity
             for (var g = 0; g < kinds.Count; g++)
             {
                 if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.PerEntity(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
-                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.PulseValuesTable[__kid" + g + "].Data != null) { __laneKinds |= 1ul << __kid" + g + ";" + (kinds[g].Ordered ? " __orderedLanes |= 1ul << __kid" + g + ";" : "") + " }");
+                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && (*index.TablePulses >> __kid" + g + " & 1) != 0) { __laneKinds |= 1ul << __kid" + g + ";" + (kinds[g].Ordered ? " __orderedLanes |= 1ul << __kid" + g + ";" : "") + " }");
             }
             W(writer, "global::Tl.Unity.TlGeneratedDenseDispatch.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, " + (hasOrdered ? "DenseEnabled ? __orderedLanes : 0ul" : "0ul") + ");");
             W(writer, "var __items = global::Tl.Unity.FusedMixed.Allocate(_query.CalculateChunkCountWithoutFiltering(), out var __mixedCount);");

@@ -13,7 +13,8 @@ public struct WalkStat { public float Value; }
 public struct JumpPower { public float Value; }
 public struct Speed { public float Value; public byte Priority; }
 public struct Target { public Entity Value; }
-public struct Anchor : IComponentData { public float Boost; }
+public struct Anchor : IComponentData { public float Boost; public int PulseDelta; }
+public struct PulseBonus : IComponentData { public int Delta; }
 
 public struct AnchorLookup
 {
@@ -112,14 +113,15 @@ public struct Hit : ITrack<HitTrack, HitClip>
 public struct ChangeStat : ITrack<StatTrack, StatClip>
 {
     [Pulse(typeof(StatChange), On = ClipEvent.Start)]
-    public static int Start(in Frame<StatTrack, StatClip> f) => f.Direction * f.Clip.Delta;
+    public static int Start(in Frame<StatTrack, StatClip> f, in PulseBonus bonus) => f.Direction * (f.Clip.Delta + bonus.Delta);
 }
 
 [TimelineSystemMember(typeof(Movement))]
 public struct Steps : IMarker<StepMarker>
 {
     [Pulse(typeof(StatChange), On = ClipEvent.Marker)]
-    public static int OnStep(in MarkerFrame<StepMarker> m) => m.Marker.Delta;
+    public static int OnStep(in MarkerFrame<StepMarker> m, in Target target, in AnchorLookup anchors)
+        => m.Marker.Delta + (!target.Value.Equals(default(Entity)) && anchors.Anchors.TryGetComponent(target.Value, out var anchor) ? anchor.PulseDelta : 0);
 }
 
 public struct Cue { public int Voice; }
@@ -147,6 +149,7 @@ public ref partial struct Movement
     public ReadOnlySpan<JumpPower> JumpPower;
     public ReadOnlySpan<Target> Target;
     public AnchorLookup Anchors;
+    public PulseBonus Bonus;
     public Span<Stamina> Stamina;
     public Events<Cue> Cues;
 }

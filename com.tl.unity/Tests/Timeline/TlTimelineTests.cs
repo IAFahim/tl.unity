@@ -252,6 +252,50 @@ namespace Tl.Unity.Tracks.Tests
             Assert.AreEqual(-1, entities.GetComponentData<AutoKinds.Lamp>(row).Ends);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EachPendingPulseUsesItsOriginalFrameAndTheCurrentRow(bool publish)
+        {
+            var timeline = Timeline("Echo");
+            var clips = new List<AutoKinds_EchoClip_TlData>();
+            for (var i = 0; i < 2; i++)
+            {
+                var track = timeline.CreateTrack<TlTrack>(null, "Echo" + i);
+                track.Template = new AutoKinds_EchoClip_TlData();
+                var clip = track.CreateClip<TlClip>();
+                clip.start = 0;
+                clip.duration = 1;
+                var data = (AutoKinds_EchoClip_TlData)((TlClip)clip.asset).Data;
+                data.Factor = 1;
+                clips.Add(data);
+            }
+            var assembly = typeof(AutoKinds.EchoTrack).Assembly;
+            using var original = PackTestLibrary(timeline, assembly);
+            foreach (var clip in clips) clip.Factor = 9;
+            using var changed = PackTestLibrary(timeline, assembly);
+            using var world = new World("RowPulse");
+            var entities = world.EntityManager;
+            original.Publish(entities);
+            var row = entities.CreateEntity(typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(AutoKinds.Chime));
+            entities.SetComponentData(row, new AutoKinds.Chime { Count = 1 });
+            var reach = world.CreateSystem<TlKindReachSystem>();
+            var tick = world.CreateSystem<TimelineKindTickSystem>();
+            var jobs = assembly.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs", true);
+            var apply = world.CreateSystem(typeof(TlKindSystem<>).MakeGenericType(jobs));
+            entities.GetBuffer<TimelineRequest>(row).Add(TimelineRequest.Start(0, original.Find("Echo")));
+            reach.Update(world.Unmanaged);
+            tick.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(2, entities.GetBuffer<AutoKinds.ChimeKindEntry>(row, true).Length);
+            if (publish) changed.Publish(entities);
+            Assert.AreEqual(1, entities.GetComponentData<AutoKinds.Chime>(row).Count);
+            apply.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(4, entities.GetComponentData<AutoKinds.Chime>(row).Count);
+            Assert.AreEqual(0, entities.GetBuffer<AutoKinds.ChimeKindEntry>(row, true).Length);
+            Assert.AreEqual(0, entities.GetBuffer<KindEntryProvenance>(row, true).Length);
+        }
+
         static TlLibrary PackTestLibrary(TimelineAsset timeline, params Assembly[] kindSources)
         {
             var catalog = global::Tl.Gen.Tlb.LibraryBake.Kinds(kindSources);
@@ -310,6 +354,46 @@ namespace Tl.Unity.Tracks.Tests
                 last = count;
             }
             CollectionAssert.AreEqual(new[] { "30:3", "60:7" }, rang, string.Join(", ", rang));
+        }
+
+        [Test]
+        public void APausedBothKindKeepsItsLastValueWhenReenabledAsInDotNet()
+        {
+            var timeline = Timeline("PausedDoubleJump");
+            var track = timeline.CreateTrack<TlTrack>(null, "DoubleJump");
+            track.Template = new AutoKinds_DoubleJumpClip_TlData();
+            var window = track.CreateClip<TlClip>();
+            window.start = 0;
+            window.duration = 1;
+            ((AutoKinds_DoubleJumpClip_TlData)((TlClip)window.asset).Data).Allowed = true;
+            using var baked = new Baked(Director("Player", timeline).gameObject);
+            var entities = baked.World.EntityManager;
+            var player = baked.Single<TlTimelineSet>();
+            var live = new LiveWorld(baked.World, false, typeof(TlKindSystem<>).MakeGenericType(Type.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs, Tl.Unity.AutoKinds", true)));
+            var trace = new bool[5];
+
+            live.Step(1);
+            trace[0] = Allowed();
+            Assert.AreEqual(0, entities.GetBuffer<AutoKinds.DoubleJumpWithIdleKindEntry>(player, true).Length);
+            Assert.IsTrue(entities.IsComponentEnabled<AutoKinds.DoubleJumpWithIdleKindActive>(player));
+            var id = entities.GetBuffer<TlTimelineSet>(player, true)[0].Id;
+            entities.GetBuffer<TimelineRequest>(player).Add(TimelineRequest.Pause(0, id));
+            live.Step(1);
+            trace[1] = Allowed();
+            Assert.IsFalse(entities.IsComponentEnabled<TimelinePlaying>(player));
+            entities.SetComponentEnabled<AutoKinds.DoubleJumpWithIdleKindEnabled>(player, false);
+            live.Step(1);
+            trace[2] = Allowed();
+            entities.SetComponentEnabled<AutoKinds.DoubleJumpWithIdleKindEnabled>(player, true);
+            live.Step(1);
+            trace[3] = Allowed();
+            entities.GetBuffer<TimelineRequest>(player).Add(TimelineRequest.Stop(0, id));
+            live.Step(1);
+            trace[4] = Allowed();
+
+            CollectionAssert.AreEqual(new[] { true, true, true, true, false }, trace);
+
+            bool Allowed() => entities.GetComponentData<AutoKinds.Abilities>(player).CanDoubleJumpWithIdle;
         }
 
         [Test]

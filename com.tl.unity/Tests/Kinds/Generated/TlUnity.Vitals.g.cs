@@ -28,6 +28,8 @@ public int KindSlot_0;
 public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
 {
 var __count = chunk.Count;
+var __m0 = __count >= 64 ? ~0ul : (1ul << __count) - 1;
+var __m1 = __count <= 64 ? 0ul : (__count >= 128 ? ~0ul : (1ul << (__count - 64)) - 1);
 var __l0 = false;
 var __a0 = default(global::Unity.Burst.Intrinsics.v128);
 var __e0 = default(global::Unity.Burst.Intrinsics.v128);
@@ -36,9 +38,61 @@ if (__kid0 >= 0 && Index.NeedsBufferScan(__kid0) && chunk.Has(ref DamageEntryHan
 {
 __a0 = __Keep(chunk.GetEnableableBits(ref DamageActiveHandle));
 __e0 = __Keep(chunk.GetEnableableBits(ref DamageEnabledHandle));
-var __m0 = __count >= 64 ? ~0ul : (1ul << __count) - 1;
-var __m1 = __count <= 64 ? 0ul : (__count >= 128 ? ~0ul : (1ul << (__count - 64)) - 1);
-if (((__a0.ULong0 & ~__e0.ULong0 & __m0) | (__a0.ULong1 & ~__e0.ULong1 & __m1)) != 0) global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__kid0]);
+if (((__a0.ULong0 & ~__e0.ULong0 & __m0) | (__a0.ULong1 & ~__e0.ULong1 & __m1)) != 0)
+{
+var __disabledKind = __kid0;
+if (__disabledKind >= 0)
+{
+var __disabledRead = chunk.GetBufferAccessorRO(ref DamageEntryHandle);
+var __disabledEntries = default(BufferAccessor<global::KindGame.DamageEntry>);
+var __disabledActive = default(EnabledMask);
+var __disabledProvenance = default(BufferAccessor<global::Tl.Unity.KindEntryProvenance>);
+var __stride = sizeof(global::KindGame.DamageEntry);
+for (var __word = 0; __word < 2; __word++)
+for (var __bits = __word == 0 ? __a0.ULong0 & ~__e0.ULong0 & __m0 : __a0.ULong1 & ~__e0.ULong1 & __m1; __bits != 0; __bits &= __bits - 1)
+{
+var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
+var __read = __disabledRead[__row];
+var __data = (byte*)__read.GetUnsafeReadOnlyPtr();
+var __kept = 0;
+while (__kept < __read.Length)
+{
+var __entry = (global::Tl.KindEntry*)(__data + (long)__kept * __stride);
+if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) break;
+__kept++;
+}
+if (__kept == __read.Length)
+{
+if (__kept == 0) { var __mask = chunk.GetEnabledMask(ref DamageActiveHandle); __mask[__row] = false; }
+else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);
+continue;
+}
+if (__disabledEntries.Length == 0)
+{
+__disabledEntries = chunk.GetBufferAccessor(ref DamageEntryHandle);
+__disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
+__disabledActive = chunk.GetEnabledMask(ref DamageActiveHandle);
+}
+var __buffer = __disabledEntries[__row];
+var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
+var __entries = (byte*)__buffer.GetUnsafePtr();
+for (var __i = __kept; __i < __buffer.Length; __i++)
+{
+var __entry = (global::Tl.KindEntry*)(__entries + (long)__i * __stride);
+if (__entry->Timeline != 0 && (__entry->Flags & global::Tl.KindEntryFlags.Pulse) != 0) { __sides.Drop(__i, __entry->Flags); continue; }
+if (__i != __kept)
+{
+__sides.Move(__i, __kept, __entry->Flags);
+global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(__entries + (long)__kept * __stride, __entry, __stride);
+}
+__kept++;
+}
+__buffer.ResizeUninitialized(__kept);
+if (__kept == 0) __disabledActive[__row] = false;
+else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disabledKind]);
+}
+}
+}
 __l0 = ((__a0.ULong0 & __e0.ULong0 & __m0) | (__a0.ULong1 & __e0.ULong1 & __m1)) != 0;
 }
 if (!__l0) return;
@@ -89,7 +143,7 @@ else if (__batch.Substep != (__sampled ? __side.Read(__j, __en, __stride - 4).Su
 int __v = default;
 if (__en->Timeline == 0 || (__en->Flags & global::Tl.KindEntryFlags.Ready) != 0)
 __v = *(int*)((byte*)__en + 8);
-else if (__en->Owner != 0) continue;
+else if (__en->Owner != 0 || __en->Timeline > Index.TimelineCount) continue;
 else
 {
 var __prov = __side.Read(__j, __en, __stride - 4);
@@ -187,7 +241,7 @@ var lane = Index.PulseLanes + (Kind * Index.ThreadCount + threadIndex);
 var n = lane->Count;
 if (n == 0) return;
 var items = lane->Items;
-var pv = Index.PulseValuesTable + Kind;
+var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
 var vals = (int*)pv->Data;
 if (starts == null || vals == null) return;
@@ -258,7 +312,7 @@ var direct = Index.TickOrderVersion != null && *Index.TickOrderVersion == OrderV
 var spilled = false;
 if (fast && !direct)
 {
-var pv = Index.PulseValuesTable + Kind;
+var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
 if (starts == null || pv->Data == null)
 {
@@ -356,7 +410,7 @@ Index.SpillCount[Kind] = 0;
 }
 else if (Index.SpillCount[Kind] > 0)
 {
-var pv = Index.PulseValuesTable + Kind;
+var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
 if (starts == null || pv->Data == null)
 {

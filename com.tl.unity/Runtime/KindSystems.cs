@@ -233,7 +233,7 @@ namespace Tl.Unity
             var denseForget = dense.Direction != denseStep;
             var walked = index.Dense != null && index.Dense->WalkSequence == dense.Sequence;
             var recoverLanes = index.Dense != null ? (walked ? index.Dense->Lanes & ~index.Dense->Dispatch.WalkedLanes : index.Dense->Lanes) : 0ul;
-            var needRecover = (!walked || recoverLanes != 0) && dense.Space != null && index.Dense != null && index.Dense->Ready &&
+            var needRecover = (!walked || recoverLanes != 0) && dense.Space != null && index.Dense != null && index.Dense->Ready && !index.Dense->DispatchingCarriedPulses &&
                 _spaceIndex == identity && _spaceGeneration == library.Generation;
             var inlineRecover = needRecover && !_spaceStale && _space != null && index.Dense->BuiltEpoch == index.Dense->TableEpoch;
             if (needRecover && !inlineRecover)

@@ -169,6 +169,7 @@ namespace Tl.Unity
         public int BuiltEpoch;
         public uint WalkSequence;
         public bool Ready;
+        internal volatile bool DispatchingCarriedPulses;
         internal DenseDispatch Dispatch;
 
         public static KindDense* Create(global::Tl.LibraryTimeline* timelines, int timelineCount)
@@ -186,7 +187,9 @@ namespace Tl.Unity
             return dense;
         }
 
-        public bool Fits => Half > 0;
+        public bool Fits => FitsLayout && !DispatchingCarriedPulses;
+
+        internal bool FitsLayout => Half > 0;
 
         public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds)
             => Register(dense, spanKinds, laneKinds, 0ul);
@@ -204,11 +207,8 @@ namespace Tl.Unity
             dense->Ready = false;
             Free(dense->Leave);
             dense->Leave = null;
-            if (!dense->Fits || dense->Table == null || dense->SpanKinds == 0) return;
-            var lanes = 0ul;
-            for (var k = 0; k < index.KindCount && k < 64; k++)
-                if ((dense->LaneKinds >> k & 1) != 0 && index.PulseValuesTable[k].Data != null)
-                    lanes |= 1ul << k;
+            if (!dense->FitsLayout || dense->Table == null || dense->SpanKinds == 0) return;
+            var lanes = dense->LaneKinds & *index.TablePulses;
             dense->Lanes = lanes;
             for (var t = 0; t < index.TimelineCount; t++)
             {
