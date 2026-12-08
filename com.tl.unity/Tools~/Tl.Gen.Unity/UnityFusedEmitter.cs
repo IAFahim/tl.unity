@@ -766,7 +766,7 @@ namespace Tl.Gen.Unity
                 if (kind.Lane == "pick") table.Add("(__kid" + g + " < 0 || dense->KeyLanes[__kid" + g + "] >= 0)");
             }
             for (var g = 0; g < kinds.Count; g++)
-                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || index.PulseValuesTable[__kid" + g + "].Data != null)");
+                if (!kinds[g].Span) table.Add("(__kid" + g + " < 0 || index.HasPulseTable(__kid" + g + "))");
             W(writer, "var __fits = " + string.Join(" && ", table) + ";");
             W(writer, "if (!__fits) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             W(writer, "var __spanKinds = 0ul;");
@@ -774,7 +774,7 @@ namespace Tl.Gen.Unity
             for (var g = 0; g < kinds.Count; g++)
             {
                 if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.PerEntity(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
-                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.PulseValuesTable[__kid" + g + "].Data != null) __laneKinds |= 1ul << __kid" + g + ";");
+                else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.HasPulseTable(__kid" + g + ")) __laneKinds |= 1ul << __kid" + g + ";");
             }
             W(writer, "global::Tl.Unity.KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul);");
             W(writer, "var __items = global::Tl.Unity.FusedMixed.Allocate(_query.CalculateChunkCountWithoutFiltering(), out var __mixedCount);");
@@ -847,8 +847,8 @@ namespace Tl.Gen.Unity
                 }
                 else
                 {
-                    W(writer, "Start" + g + " = __fits && __kid" + g + " >= 0 ? index.PulseValuesTable[__kid" + g + "].Start : null,");
-                    W(writer, "Values" + g + " = __fits && __kid" + g + " >= 0 ? index.PulseValuesTable[__kid" + g + "].Data : null,");
+                    W(writer, "Start" + g + " = __fits && __kid" + g + " >= 0 ? index.NativePulseValues[__kid" + g + "].Start : null,");
+                    W(writer, "Values" + g + " = __fits && __kid" + g + " >= 0 ? index.NativePulseValues[__kid" + g + "].Data : null,");
                 }
             }
             W(writer, "};");

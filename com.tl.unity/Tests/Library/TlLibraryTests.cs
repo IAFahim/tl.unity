@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using KindGame;
 using NUnit.Framework;
+using Unity.Collections;
 using Unity.Entities;
 
 namespace Tl.Unity.Library.Tests
@@ -409,22 +410,202 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(3, game.Stamina(0));
         }
 
-        [Test]
-        public void ADeferredPulseFromBeforeAPartialSwapIsDropped()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ADeferredPulseSurvivesAnUnrelatedSwapIfEnabledAtDelivery(bool disable)
         {
             using var blobs = new KindGameBlobs();
             using var replacement = new KindGameBlobs(waltzSpeed: 8);
             using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
             var row = FireStompPulse(game);
             DeferStompPulse(game, row);
-            using var published = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
-            var generation = published.GetSingleton<TimelineLibrary>().Generation;
+
             Register(game, replacement, "waltz");
-            Assert.AreNotEqual(generation, published.GetSingleton<TimelineLibrary>().Generation);
+            Assert.AreEqual(1, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            if (disable) game.Entities.SetComponentEnabled<DamageEnabled>(row, false);
             game.Entities.SetEnabled(row, true);
             game.Step(false);
             Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            Assert.AreEqual(disable ? 1000 : 975, game.Health(0));
+
+            game.Entities.SetComponentEnabled<DamageEnabled>(row, true);
+            game.Step(false);
+            Assert.AreEqual(disable ? 1000 : 975, game.Health(0));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RemovingTheKindDiscardsItsQueuedHits(bool deferred)
+        {
+            using var blobs = new KindGameBlobs();
+            using var noKinds = new KindGameBlobs(omitAllKinds: true);
+            using var replacement = new TlLibrary(noKinds.Settings);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, blobs));
+            var row = FireStompPulse(game);
+            if (deferred) DeferStompPulse(game, row);
+            var errors = new List<string>();
+            Assert.IsTrue(replacement.Add(noKinds.Blobs, errors), string.Join("\n", errors));
+
+            replacement.Publish(game.Entities);
+            Assert.AreEqual(-1, replacement.Component.Kinds.KindOf(DamageKind.Id));
+            Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
+            using var handles = game.Entities.CreateEntityQuery(typeof(TlLibraryHandle));
+            handles.GetSingleton<TlLibraryHandle>().Library.Publish(game.Entities);
+            game.Entities.SetEnabled(row, true);
+            game.Step(false);
             Assert.AreEqual(1000, game.Health(0));
+        }
+
+        [TestCase("tick")]
+        [TestCase("dispatch")]
+        [TestCase("deferred")]
+        public void PendingDamageKeepsItsOldValueWhileNewHitsUseTheReplacement(string delivery)
+        {
+            using var original = new KindGameBlobs();
+            using var changed = new KindGameBlobs(stompDamage: 50);
+            var control = Run(false);
+            var published = Run(true);
+            CollectionAssert.AreEqual(new[] { 975, 950 }, control);
+            CollectionAssert.AreEqual(new[] { control[0], 925 }, published);
+
+            int[] Run(bool publish)
+            {
+                using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+                var row = FireStompPulse(game);
+                if (delivery == "deferred") DeferStompPulse(game, row);
+                if (publish) Register(game, changed, "stomp");
+                game.Entities.SetEnabled(row, true);
+                if (delivery == "dispatch") game.VitalsHandle.Update(game.World.Unmanaged);
+                else game.Step();
+                var admitted = game.Health(0);
+
+                game.StopAll(0);
+                game.Step();
+                game.Start(0, KindWorld.Stomp, 2);
+                game.Step();
+                return new[] { admitted, game.Health(0) };
+            }
+        }
+
+        [Test]
+        public void RestoringASnapshotKeepsThePublishedHitPayload()
+        {
+            using var original = new KindGameBlobs();
+            using var changed = new KindGameBlobs(stompDamage: 50);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+            FireStompPulse(game);
+            Register(game, changed, "stomp");
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(game.Entities, ref snapshot));
+                game.TickHandle.Update(game.World.Unmanaged);
+                game.Entities.CompleteAllTrackedJobs();
+
+                Assert.IsTrue(snapshotter.Restore(game.Entities, in snapshot));
+                game.VitalsHandle.Update(game.World.Unmanaged);
+                Assert.AreEqual(975, game.Health(0));
+            }
+            finally
+            {
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        [Test]
+        public void AManualLibraryDoesNotCarryHitsAcrossWorlds()
+        {
+            using var library = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            Entity first;
+            using (var game = new KindWorld(1, false, Publish))
+                first = FireStompPulse(game);
+
+            using var next = new KindWorld(1, false, Publish);
+            Assert.AreEqual(first, next.Rows[0]);
+            next.Step();
+            Assert.AreEqual(1000, next.Health(0));
+            next.Start(0, KindWorld.Stomp, 2);
+            next.Step();
+            Assert.AreEqual(975, next.Health(0));
+
+            SystemHandle Publish(World world)
+            {
+                library.Publish(world.EntityManager);
+                return default;
+            }
+        }
+
+        [Test]
+        public void DisposingPublicationsDestroysTheirHolderEvenAfterReplacement()
+        {
+            using var world = new World("library holder lifetime");
+            var manager = world.EntityManager;
+            var entities = manager.UniversalQuery;
+            var baseline = entities.CalculateEntityCount();
+            for (var cycle = 0; cycle < 8; cycle++)
+            {
+                using var library = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+                var holder = library.Publish(manager);
+                Assert.AreEqual(baseline + 1, entities.CalculateEntityCount());
+                if ((cycle & 1) == 0)
+                {
+                    using var replacement = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+                    Assert.AreEqual(holder, replacement.Publish(manager));
+                    library.Dispose();
+                    Assert.IsTrue(manager.Exists(holder));
+                    replacement.Dispose();
+                }
+                else library.Dispose();
+
+                Assert.IsFalse(manager.Exists(holder));
+                Assert.AreEqual(baseline, entities.CalculateEntityCount());
+            }
+        }
+
+        [Test]
+        public void DisposingAPublicationKeepsASuppliedHolder()
+        {
+            using var world = new World("supplied library holder");
+            var manager = world.EntityManager;
+            var holder = manager.CreateEntity();
+            using var library = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            library.Publish(manager, holder);
+
+            library.Dispose();
+            Assert.IsTrue(manager.Exists(holder));
+            Assert.IsFalse(manager.HasComponent<TimelineLibrary>(holder));
+            Assert.IsFalse(manager.HasComponent<TimelineStep>(holder));
+            Assert.IsFalse(manager.HasBuffer<ClosedPlayback>(holder));
+        }
+
+        [Test]
+        public unsafe void AlternatingLibrariesCarryOnlyTheCurrentQueuedValue()
+        {
+            using var first = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            using var second = TlLibrary.FromBytes(KindLibraryBytes.Bytes());
+            using var game = new KindWorld(1, false, world => { first.Publish(world.EntityManager); return default; });
+            for (var cycle = 0; cycle < 8; cycle++)
+            {
+                var from = (cycle & 1) == 0 ? first : second;
+                var to = (cycle & 1) == 0 ? second : first;
+                FireStompPulse(game);
+                var kind = to.Component.Kinds.KindOf(DamageKind.Id);
+                var ready = to.Component.Kinds.HasPulseTable(kind);
+                var nativeBytes = to.Component.Kinds.NativePulseValues[kind].Bytes;
+                to.Publish(game.Entities);
+                var index = to.Component.Kinds;
+                Assert.AreEqual(ready, index.HasPulseTable(kind));
+                Assert.AreEqual(nativeBytes, index.NativePulseValues[kind].Bytes);
+                Assert.AreEqual(3 * sizeof(int), index.CarriedPulseValues[kind].Bytes);
+                Assert.AreEqual(0, from.Component.Kinds.CarriedPulseValues[kind].Bytes);
+
+                game.VitalsHandle.Update(game.World.Unmanaged);
+                Assert.AreEqual(1000 - 25 * (cycle + 1), game.Health(0));
+                game.StopAll(0);
+                game.Step();
+            }
         }
 
         [TestCase("add", false, "tick")]
@@ -518,10 +699,12 @@ namespace Tl.Unity.Library.Tests
             using var changed = new KindGameBlobs(jumpStamina: -2);
             using var latest = new KindGameBlobs(jumpStamina: -3);
             var control = Run(false);
-            CollectionAssert.AreEqual(control, Run(true));
-            CollectionAssert.AreEqual(new[] { -1, -3 }, control);
+            var staged = Run(true);
+            Assert.AreEqual(control.Before, staged.Before);
+            Assert.AreEqual(-3, control.After);
+            Assert.AreEqual(control.After, staged.After);
 
-            int[] Run(bool addBeforeTick)
+            (int Before, int After) Run(bool addBeforeTick)
             {
                 using var game = new KindWorld(2, false, world => FromBlobs(world, blobs));
                 var manager = game.Entities;
@@ -552,12 +735,24 @@ namespace Tl.Unity.Library.Tests
                 game.Start(1, KindWorld.Jump);
                 game.Step();
                 var after = game.Stamina(1);
-                library.Dispose();
-                Assert.AreEqual(0, published.CalculateEntityCount());
-                Assert.IsFalse(manager.HasComponent<TimelineStep>(entity));
-                Assert.IsFalse(manager.HasBuffer<ClosedPlayback>(entity));
-                return new[] { before, after };
+                return (before, after);
             }
+        }
+
+        [Test]
+        public void JumpUsesThePublishedValueBeforeStagedChangesArePublished()
+        {
+            using var original = new KindGameBlobs();
+            using var changed = new KindGameBlobs(jumpStamina: -3);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+            using var handles = game.Entities.CreateEntityQuery(typeof(TlLibraryHandle));
+            var library = handles.GetSingleton<TlLibraryHandle>().Library;
+            var errors = new List<string>();
+            Assert.IsTrue(library.Add(new[] { changed.Blobs[changed.Names.IndexOf("jump")] }, errors), string.Join("\n", errors));
+
+            game.Start(0, KindWorld.Jump);
+            game.Step();
+            Assert.AreEqual(-1, game.Stamina(0));
         }
 
         [TestCase(false, false, 975)]

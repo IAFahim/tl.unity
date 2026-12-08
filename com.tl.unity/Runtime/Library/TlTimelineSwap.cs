@@ -21,7 +21,6 @@ namespace Tl.Unity
         public BufferTypeHandle<Playback> PlaybackHandle;
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public BufferTypeHandle<PlaybackCrossing> CrossingHandle;
-        public BufferTypeHandle<DeferredKindPulse> DeferredHandle;
         public BufferTypeHandle<KindEntryProvenance> ProvenanceHandle;
         public ComponentTypeHandle<TimelinePlaying> PlayingHandle;
         [ReadOnly] public ComponentTypeHandle<TimelineClock> ClockHandle;
@@ -51,7 +50,6 @@ namespace Tl.Unity
                 PlayingHandle = manager.GetComponentTypeHandle<TimelinePlaying>(false),
                 SideHandle = manager.GetBufferTypeHandle<PlaybackSideState>(false),
                 CrossingHandle = manager.GetBufferTypeHandle<PlaybackCrossing>(false),
-                DeferredHandle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
                 ProvenanceHandle = manager.GetBufferTypeHandle<KindEntryProvenance>(false),
                 ClockHandle = manager.GetComponentTypeHandle<TimelineClock>(true),
                 Space = dense.Space,
@@ -72,13 +70,11 @@ namespace Tl.Unity
                 Playbacks = playbacks,
                 Sides = chunk.Has(ref SideHandle) ? chunk.GetBufferAccessor(ref SideHandle) : default,
                 Crossings = chunk.Has(ref CrossingHandle) ? chunk.GetBufferAccessor(ref CrossingHandle) : default,
-                Deferred = chunk.Has(ref DeferredHandle) ? chunk.GetBufferAccessor(ref DeferredHandle) : default,
                 Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
             cursor.Bind(in chunk);
             var tables = Index.Tables;
             for (var row = 0; row < chunk.Count; row++)
             {
-                if (cursor.Deferred.Length != 0) cursor.Deferred[row].Clear();
                 var slots = playbacks[row];
                 var cells = (global::Tl.Playback*)slots.GetUnsafePtr();
                 var dense = Space != null && DenseSlots.IsDense(cells, slots.Length);

@@ -100,10 +100,12 @@ namespace Tl.Unity
                     FlushKind(k, baseLane);
                     Index.HeldBufferKinds[k] = 1;
                 }
-                if (AllowFastPulses && Index.TablePulses != null && (*Index.TablePulses >> k & 1) != 0 && Index.HeldBufferKinds[k] == 0)
+                if (Index.DispatchesCarriedPulses(k)) Index.PulseValuesTable[k] = Index.NativePulseValues[k];
+                if (AllowFastPulses && Index.HasPulseTable(k) && Index.HeldBufferKinds[k] == 0)
                     fast |= 1ul << k;
             }
             if (Index.TickFastPulses != null) *Index.TickFastPulses = fast;
+            if (Index.Dense != null && Index.Dense->DispatchingCarriedPulses) Index.Dense->DispatchingCarriedPulses = false;
         }
 
         void FlushKind(int kind, KindPulseLane* baseLane)
@@ -118,6 +120,7 @@ namespace Tl.Unity
                 var activeHandle = KindHandleSet.Active(handleSet, kind);
                 ref var enabled = ref KindEnableHandles.At(ref EnableHandles, kind);
                 var starts = pv->Start;
+                var carried = Index.DispatchesCarriedPulses(kind);
                 var vbytes = pv->Stride;
                 var stride = Index.EntryStride[kind];
                 for (var th = 0; th < Index.ThreadCount; th++)
@@ -143,7 +146,7 @@ namespace Tl.Unity
                         if (Requests.HasBuffer(e) && Requests[e].Length != 0 && Deferred.HasBuffer(e))
                         {
                             provenance.Batch = (int)Generation;
-                            Deferred[e].Add(new DeferredKindPulse { Kind = (byte)kind, Slot = hit.Slot, Cell = c, Timeline = hit.Timeline, Provenance = provenance });
+                            Deferred[e].Add(new DeferredKindPulse { Kind = (byte)kind, Slot = hit.Slot, Cell = carried ? ~c : c, Timeline = hit.Timeline, Provenance = provenance });
                             continue;
                         }
                         var s = starts[c];
@@ -1096,11 +1099,13 @@ namespace Tl.Unity
                     hit.Kind >= Index->KindCount || Index->PulseValuesTable == null) continue;
                 EnsureReach();
                 if ((Reach & (1ul << hit.Kind)) == 0 || !IsEnabled(row, hit.Kind)) continue;
-                var values = Index->PulseValuesTable + hit.Kind;
-                if (values->Data == null || values->Start == null || (uint)hit.Cell >= (uint)values->Cells) continue;
+                var carried = hit.Cell < 0;
+                var values = (carried ? Index->CarriedPulseValues : Index->NativePulseValues) + hit.Kind;
+                var cell = carried ? ~hit.Cell : hit.Cell;
+                if (values->Start == null || (uint)cell >= (uint)values->Cells) continue;
                 hit.Provenance.Batch = 1;
-                var first = values->Start[hit.Cell];
-                var count = values->Start[hit.Cell + 1] - first;
+                var first = values->Start[cell];
+                var count = values->Start[cell + 1] - first;
                 if (count == 0) continue;
                 var buffer = Buffer(hit.Kind);
                 var stride = Index->EntryStride[hit.Kind];

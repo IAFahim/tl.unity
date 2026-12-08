@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using Unity.Entities;
 
 namespace Tl.Unity
 {
+    struct TlOwnedLibraryHolder : IComponentData { }
+
     public sealed class TlLibrary : IDisposable
     {
         const char Later = '～';
@@ -103,22 +106,52 @@ namespace Tl.Unity
             CheckPublisher(manager);
             using var libraries = manager.CreateEntityQuery(typeof(TimelineLibrary));
             var replacing = !libraries.IsEmptyIgnoreFilter;
-            var entity = replacing ? libraries.GetSingletonEntity() : holder == Entity.Null ? manager.CreateEntity() : holder;
+            var entity = replacing ? libraries.GetSingletonEntity() : holder;
             manager.CompleteAllTrackedJobs();
             var previous = replacing ? manager.GetComponentData<TimelineLibrary>(entity) : default;
-            var migrate = previous.Kinds.Publication != 0 && previous.Kinds.Publication == previous.Generation &&
-                previous.Kinds.Stamp != _kinds.Stamp;
-            using var pending = migrate ? KindIndex.PendingPulses.Prepare(in previous.Kinds, in _kinds) : null;
-            if (swapped == null && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
+            var continuing = _publisher == manager.World && previous.Kinds.Stamp == _kinds.Stamp;
+            if (_publisher != null && !continuing)
+                ResetDispatch();
+            var wasPublished = previous.Kinds.Publication != 0 && previous.Kinds.Publication == previous.Generation;
+            var migrate = wasPublished && previous.Kinds.Stamp != _kinds.Stamp;
+            using var deferredQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<DeferredKindPulse>()
+                .WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(manager);
+            using var deferredRows = deferredQuery.ToEntityArray(Allocator.Temp);
+            using var pending = migrate ? new KindIndex.PendingPulses(in previous.Kinds, in _kinds) : null;
+            if (pending != null)
+            {
+                foreach (var row in deferredRows)
+                    foreach (var hit in manager.GetBuffer<DeferredKindPulse>(row, true))
+                        if ((uint)hit.Provenance.Batch == previous.Generation && hit.Timeline != 0)
+                            pending.Capture(in hit);
+                pending.Prepare();
+            }
+            if (swapped == null && _publisher == manager.World && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
                 swapped = SwapsSincePublication();
             TlTimelineSwapJob.Run(manager, _kinds, swapped);
             var component = Component;
             component.Generation = KindStamps.Next();
             component.Kinds.Publication = component.Generation;
+            foreach (var row in deferredRows)
+            {
+                var hits = manager.GetBuffer<DeferredKindPulse>(row);
+                var kept = 0;
+                for (var i = 0; i < hits.Length; i++)
+                {
+                    var hit = hits[i];
+                    if (!wasPublished || (uint)hit.Provenance.Batch != previous.Generation || hit.Timeline == 0 ||
+                        (pending != null && !pending.Remap(ref hit))) continue;
+                    hit.Provenance.Batch = (int)component.Generation;
+                    hits[kept++] = hit;
+                }
+                hits.ResizeUninitialized(kept);
+            }
             if (replacing)
                 manager.SetComponentData(entity, component);
             else
             {
+                if (entity == Entity.Null)
+                    entity = manager.CreateEntity(typeof(TlOwnedLibraryHolder));
                 if (!manager.HasComponent<TimelineStep>(entity))
                     manager.AddComponentData(entity, new TimelineStep { Forward = true });
                 if (!manager.HasBuffer<ClosedPlayback>(entity))
@@ -133,6 +166,8 @@ namespace Tl.Unity
             Generation = component.Generation;
             return entity;
         }
+
+        unsafe void ResetDispatch() => _kinds.ResetDispatch();
 
         void CheckPublisher(EntityManager manager)
         {
@@ -248,9 +283,14 @@ namespace Tl.Unity
             {
                 var manager = _publisher.EntityManager;
                 manager.CompleteAllTrackedJobs();
-                manager.RemoveComponent<TimelineLibrary>(_publishedEntity);
-                manager.RemoveComponent<TimelineStep>(_publishedEntity);
-                manager.RemoveComponent<ClosedPlayback>(_publishedEntity);
+                if (manager.HasComponent<TlOwnedLibraryHolder>(_publishedEntity))
+                    manager.DestroyEntity(_publishedEntity);
+                else
+                {
+                    manager.RemoveComponent<TimelineLibrary>(_publishedEntity);
+                    manager.RemoveComponent<TimelineStep>(_publishedEntity);
+                    manager.RemoveComponent<ClosedPlayback>(_publishedEntity);
+                }
             }
             ReleaseRetired();
             _publisher = null;
