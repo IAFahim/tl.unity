@@ -28,6 +28,8 @@ shows `Each` mode: every pulse applies exactly once, in a fixed merge order.
 A kind is named by its type name (`Damage`). New code writes `[TlKind]`; the test game keeps the older `[TimelineKind]` and
 `[TimelineSystem]` spelling, which still works.
 
+Explicit Unity systems can share an ECS component by declaring the same `[TlState]` type in their span columns. Each column's span type defines whether the system reads or writes the component.
+
 ## Precombined spans (`Associative = true`)
 
 A kind that declares `Associative = true` on `[TimelineKind]`/`[TlKind]` reads one precombined value per playback slot instead of evaluating every live span, when every `[Feeds]` method of the kind in that system takes only the frame and its own fold results and none reads `Synthetic` or `Interrupted` (the same rules as tl, IAFahim/tl#655; `TLGEN115` is an info diagnostic naming why an opted-in kind keeps the per-span walk). Move per-entity inputs into `Apply`.

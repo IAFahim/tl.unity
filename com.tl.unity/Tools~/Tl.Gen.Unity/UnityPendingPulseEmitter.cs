@@ -79,7 +79,12 @@ namespace Tl.Gen.Unity
             W(writer, "public BufferTypeHandle<" + kind.Entry + "> Entry;");
             W(writer, "public int Kind, Owner;");
             foreach (var (c, column, readOnly) in columns)
-                W(writer, (readOnly ? "[ReadOnly] " : "") + "public ComponentTypeHandle<" + ComponentName(model, column) + "> Column" + c + ";");
+            {
+                var access = readOnly ? "[ReadOnly] " : "";
+                W(writer, access + "public ComponentTypeHandle<" + PublicColumnType(model, column) + "> Column" + c + ";");
+                if (HasWrapperFallback(model, column))
+                    W(writer, access + "public ComponentTypeHandle<" + column.ElementTypeName + "> Column" + c + "Direct;");
+            }
             W(writer, "internal static void Run(EntityManager manager, global::Tl.Unity.KindIndex index, ulong kinds, global::Tl.ParamRows parameters)");
             W(writer, "{");
             W(writer, "var kind = index.KindOf(" + kind.Id + ");");
@@ -88,7 +93,8 @@ namespace Tl.Gen.Unity
             if (kind.Foreign) W(writer, "if (owner < 0) return;");
             W(writer, "using var builder = new EntityQueryBuilder(Allocator.Temp).WithAllRW<" + kind.Entry + ">().WithAll<" + kind.Active + ">().WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState);");
             foreach (var (_, column, readOnly) in columns)
-                W(writer, "builder.WithAll" + (readOnly ? "" : "RW") + "<" + ComponentName(model, column) + ">();");
+                if (!HasWrapperFallback(model, column))
+                    W(writer, "builder.WithAll" + (readOnly ? "" : "RW") + "<" + ComponentName(model, column) + ">();");
             W(writer, "using var query = builder.Build(manager);");
             W(writer, "if (query.IsEmptyIgnoreFilter) return;");
             W(writer, "var job = new " + name + " { Index = index, Params = parameters, Kind = kind, Owner = owner,");
@@ -97,7 +103,12 @@ namespace Tl.Gen.Unity
             W(writer, "Active = manager.GetComponentTypeHandle<" + kind.Active + ">(true),");
             W(writer, "Entry = manager.GetBufferTypeHandle<" + kind.Entry + ">(false),");
             foreach (var (c, column, readOnly) in columns)
-                W(writer, "Column" + c + " = manager.GetComponentTypeHandle<" + ComponentName(model, column) + ">(" + (readOnly ? "true" : "false") + "),");
+            {
+                var access = readOnly ? "true" : "false";
+                W(writer, "Column" + c + " = manager.GetComponentTypeHandle<" + PublicColumnType(model, column) + ">(" + access + "),");
+                if (HasWrapperFallback(model, column))
+                    W(writer, "Column" + c + "Direct = manager.GetComponentTypeHandle<" + column.ElementTypeName + ">(" + access + "),");
+            }
             W(writer, "};");
             W(writer, "job.Run(query);");
             W(writer, "}");
@@ -108,6 +119,9 @@ namespace Tl.Gen.Unity
             W(writer, "var low = active.ULong0 & (count >= 64 ? ~0ul : (1ul << count) - 1);");
             W(writer, "var high = active.ULong1 & (count <= 64 ? 0ul : count >= 128 ? ~0ul : (1ul << (count - 64)) - 1);");
             W(writer, "if ((low | high) == 0) return;");
+            foreach (var (c, column, _) in columns)
+                if (HasWrapperFallback(model, column))
+                    W(writer, "if (!chunk.Has(ref Column" + c + ") && !chunk.Has(ref Column" + c + "Direct)) return;");
             W(writer, "var read = chunk.GetBufferAccessorRO(ref Entry);");
             W(writer, "var write = default(BufferAccessor<" + kind.Entry + ">);");
             if (savesFrames) W(writer, "var savedFrames = default(BufferAccessor<global::Tl.Unity.KindEntryProvenance>);");
@@ -129,7 +143,13 @@ namespace Tl.Gen.Unity
                 W(writer, "if (__c" + columns[0].Index + " == null)");
                 W(writer, "{");
                 foreach (var (c, column, readOnly) in columns)
-                    W(writer, "__c" + c + " = (" + column.ElementTypeName + "*)chunk.GetRequiredComponentDataPtr" + (readOnly ? "RO" : "RW") + "(ref Column" + c + ");");
+                {
+                    var pointer = "(" + column.ElementTypeName + "*)chunk.GetRequiredComponentDataPtr" + (readOnly ? "RO" : "RW");
+                    var direct = pointer + "(ref Column" + c + ")";
+                    if (HasWrapperFallback(model, column))
+                        direct = "chunk.Has(ref Column" + c + ") ? " + direct + " : " + pointer + "(ref Column" + c + "Direct)";
+                    W(writer, "__c" + c + " = " + direct + ";");
+                }
                 W(writer, "}");
             }
             if (savesFrames)

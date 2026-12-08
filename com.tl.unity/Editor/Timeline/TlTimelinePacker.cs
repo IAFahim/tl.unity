@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using Tl.Gen.Tlb;
@@ -8,10 +7,7 @@ using Unity.Entities;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Timeline;
-using CompilationPipeline = UnityEditor.Compilation.CompilationPipeline;
 using EntitiesHash = Unity.Entities.Hash128;
-using ProjectInfo = UnityEditor.Compilation.ProjectInfo;
-using ProjectTarget = UnityEditor.Compilation.ProjectTarget;
 
 namespace Tl.Unity.Editor
 {
@@ -328,14 +324,9 @@ namespace Tl.Unity.Editor
 
         static HashSet<string> TestKindAssembliesThatDoNotFit(KindRegistry registry, HashSet<string> kindAssemblies)
         {
-            var tests = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var project in CompilationPipeline.GetProjects(ProjectTarget.Editor))
-            {
-                if (!kindAssemblies.Contains(project.name)) continue;
-                var path = TestAssemblyDefinition(project);
-                if (path != null) tests.Add(project.name, path);
-            }
-            var leftOut = WithWholeFeeds(registry, tests.Where(pair => pair.Value.StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal)).Select(pair => pair.Key));
+            var tests = TestAssemblyPaths(kindAssemblies);
+            var leftOut = WithWholeFeeds(registry, tests.Where(entry => entry.Value.StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal))
+                .Select(entry => entry.Key));
             if (registry.Count - KindsFrom(registry, leftOut) > MostKinds)
                 leftOut = WithWholeFeeds(registry, tests.Keys);
             var testKinds = KindsFrom(registry, leftOut);
@@ -377,30 +368,27 @@ namespace Tl.Unity.Editor
             return count;
         }
 
-        static string TestAssemblyDefinition(ProjectInfo project)
+        static Dictionary<string, string> TestAssemblyPaths(HashSet<string> assemblyNames)
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in project.sourceFileRelativePaths)
-                for (var directory = Path.GetDirectoryName(source); !string.IsNullOrEmpty(directory) && visited.Add(directory); directory = Path.GetDirectoryName(directory))
-                {
-                    var physical = FileUtil.GetPhysicalPath(directory);
-                    if (!Directory.Exists(physical)) continue;
-                    foreach (var file in Directory.EnumerateFiles(physical, "*.asmdef"))
-                    {
-                        var marks = JsonUtility.FromJson<AsmdefTestMarks>(File.ReadAllText(file));
-                        if (marks.name != project.name) continue;
-                        var testOnly = marks.defineConstraints != null && marks.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
-                            || marks.optionalUnityReferences != null && marks.optionalUnityReferences.Contains("TestAssemblies");
-                        return testOnly ? directory.Replace('\\', '/') + "/" + Path.GetFileName(file) : null;
-                    }
-                }
-            return null;
+            var tests = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var asset in AssetDatabase.GetAllAssetPaths())
+            {
+                if (!asset.EndsWith(".asmdef", StringComparison.Ordinal)) continue;
+                var file = FileUtil.GetPhysicalPath(asset);
+                if (!System.IO.File.Exists(file)) continue;
+                var definition = JsonUtility.FromJson<AsmdefTestMarks>(System.IO.File.ReadAllText(file));
+                if (definition == null || !assemblyNames.Contains(definition.name)) continue;
+                if (definition.defineConstraints != null && definition.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
+                    || definition.optionalUnityReferences != null && definition.optionalUnityReferences.Contains("TestAssemblies"))
+                    tests[definition.name] = asset;
+            }
+            return tests;
         }
 
         [Serializable]
         sealed class AsmdefTestMarks
         {
-            public string name;
+            public string name = "";
             public string[] defineConstraints;
             public string[] optionalUnityReferences;
         }

@@ -244,6 +244,7 @@ var items = lane->Items;
 var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
 var vals = (int*)pv->Data;
+if (starts == null || vals == null) return;
 var lastChunk = default(ArchetypeChunk);
 var lastValid = false;
 var lastEn = default(global::Unity.Burst.Intrinsics.v128);
@@ -313,6 +314,12 @@ if (fast && !direct)
 {
 var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
+if (starts == null || pv->Data == null)
+{
+for (var th = 0; th < Index.ThreadCount; th++) (Index.PulseLanes + (Kind * Index.ThreadCount + th))->Count = 0;
+}
+else
+{
 var vbytes = pv->Stride;
 var stride = sizeof(global::KindGame.DamageEntry);
 var vals = (int*)pv->Data;
@@ -398,12 +405,19 @@ i = end;
 }
 lane->Count = 0;
 }
+}
 Index.SpillCount[Kind] = 0;
 }
 else if (Index.SpillCount[Kind] > 0)
 {
 var pv = Index.PulseValuesTable + Index.KindCount + Kind;
 var starts = pv->Start;
+if (starts == null || pv->Data == null)
+{
+for (var th = 0; th < Index.ThreadCount; th++) (Index.PulseLanes + (Kind * Index.ThreadCount + th))->Count = 0;
+}
+else
+{
 var vbytes = pv->Stride;
 var stride = sizeof(global::KindGame.DamageEntry);
 for (var th = 0; th < Index.ThreadCount; th++)
@@ -441,6 +455,7 @@ if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk
 spilled = true;
 }
 lane->Count = 0;
+}
 }
 Index.SpillCount[Kind] = 0;
 }

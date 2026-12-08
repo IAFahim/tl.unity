@@ -46,6 +46,15 @@ namespace Tl.Unity
             Items[Count++] = new KindPulseHit { Chunk = chunk, Entity = entity, Cell = cell, Row = row, Timeline = timeline, Slot = slot, Provenance = provenance };
         }
 
+        internal void Restore(byte* bytes, int count)
+        {
+            Count = 0;
+            while (Capacity < count) Grow();
+            if (count != 0)
+                UnsafeUtility.MemCpy(Items, bytes, (long)count * UnsafeUtility.SizeOf<KindPulseHit>());
+            Count = count;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         void Grow()
         {
@@ -215,7 +224,7 @@ namespace Tl.Unity
         public bool PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
         {
             var pv = NativePulseValues + kind;
-            if (pv->Start[cell] == pv->Start[cell + 1]) return false;
+            if (pv->Start == null || (uint)cell >= (uint)pv->Cells || pv->Start[cell] == pv->Start[cell + 1]) return false;
             if ((uint)threadIndex >= (uint)ThreadCount)
                 throw new InvalidOperationException("Tl: worker thread index exceeded KindIndex.ThreadCount.");
             PulseLanes[kind * ThreadCount + threadIndex].Push(in chunk, entity, row, cell, timeline, slot, provenance);
@@ -241,7 +250,11 @@ namespace Tl.Unity
                 SlowCount[kind] = SpillCount[kind] = HeldSeen[kind] = 0;
             }
             for (var thread = 0; thread < ThreadCount; thread++) WorkerCache[thread].Flags = 0;
-            if (Dense != null) Dense->WalkSequence = 0;
+            if (Dense != null)
+            {
+                Dense->WalkSequence = 0;
+                Dense->Dispatch.WalkedLanes = 0;
+            }
         }
 
         void ReleaseCarriedPulses()

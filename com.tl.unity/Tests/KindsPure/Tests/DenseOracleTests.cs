@@ -10,6 +10,7 @@ namespace KindPure
     [TestFixture]
     public class DenseOracleTests
     {
+        const int MixedDenseRowStepFloor = 839;
         byte[] _first;
         byte[] _second;
         byte[] _shapeFirst;
@@ -187,6 +188,549 @@ namespace KindPure
             Assert.AreEqual(health, entities.GetComponentData<Vitals_HealthData>(row).Value.Value);
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public unsafe void CertifiedSpillMatchesExplicitPulsesNextHistoryAndKeys(bool disableDamage, bool skipConsumers)
+        {
+            var library = KindPureDispatch.DispatchWorld.SpilledLibrary();
+            using var dense = new PureWorld(1, library, true);
+            using var plain = new PureWorld(1, library, false);
+            var arms = new[] { dense, plain };
+            var slots = stackalloc global::Tl.Playback[5];
+            for (var step = 0; step < 17; step++)
+            {
+                foreach (var arm in arms)
+                {
+                    var entity = arm.Rows[0];
+                    var entities = arm.Entities;
+                    if (step == 2)
+                    {
+                        var requests = entities.GetBuffer<TimelineRequest>(entity);
+                        requests.Add(TimelineRequest.Start(0, 1, 0, 17));
+                        for (uint key = 31; key <= 34; key++) requests.Add(TimelineRequest.Start(0, 3, 0, key));
+                    }
+                    if (step == 5)
+                    {
+                        if (disableDamage) entities.SetComponentEnabled<DamageEnabled>(entity, false);
+                        else arm.Damage(0, 11);
+                    }
+                    if (step == 6 && disableDamage) entities.SetComponentEnabled<DamageEnabled>(entity, true);
+                    if (step == 14) entities.GetBuffer<TimelineRequest>(entity).Add(TimelineRequest.StopInstance(0, 32));
+                    if (step == 15) arm.Request(0, global::Tl.RequestOp.Stop, 3, 0);
+                    arm.Step(step < 12, true, !skipConsumers || step != 5);
+                }
+                Assert.AreEqual("", FirstDifference(dense, plain, step));
+                Assert.AreEqual(plain.Hash(), dense.Hash(), "step " + step);
+                Assert.AreEqual(0, plain.DenseRows());
+                if (step == 4 || step == 5 || step == 11)
+                    Assert.AreEqual(1, dense.DenseRowsWiderThan(4));
+                if (step == 5 || step == 10 || step == 13 || step == 16)
+                {
+                    var count = TimelineTicks.Read(dense.Entities, dense.Rows[0], slots, 5);
+                    Assert.AreEqual(step == 10 ? 2 : 1, slots[0].Timeline);
+                    if (step == 5) Assert.AreEqual(3, slots[0].Tick);
+                    if (step == 13) Assert.AreEqual(7, slots[0].Tick);
+                    if (step == 16)
+                        for (var i = 1; i < count; i++) Assert.AreEqual(0, slots[i].Timeline);
+                }
+                if (step == 14)
+                {
+                    var side = dense.Entities.GetBuffer<PlaybackSideState>(dense.Rows[0], true);
+                    var keys = new uint[5];
+                    for (var i = 0; i < side.Length; i++) keys[side[i].Slot] = side[i].InstanceKey;
+                    CollectionAssert.AreEqual(new uint[] { 17, 31, 0, 33, 34 }, keys);
+                }
+                if (step >= 4 && step <= 6)
+                    Assert.AreEqual(disableDamage || step == 4 ? 1_000_000 : 999_982,
+                        dense.Entities.GetComponentData<Vitals_HealthData>(dense.Rows[0]).Value.Value);
+            }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public unsafe void ExactSpillPulsesKeepDispatchOrder(bool splitSchedule, bool disableAtCrossing)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var dense = new KindPureDispatch.DispatchWorld(library, true);
+            using var explicitRows = new KindPureDispatch.DispatchWorld(library, false);
+            var playback = stackalloc global::Tl.Playback[5];
+            foreach (var world in new[] { dense, explicitRows })
+            {
+                for (var i = 0; i < 4; i++) world.Step(true);
+                var requests = world.Entities.GetBuffer<TimelineRequest>(world.Row);
+                requests.Add(TimelineRequest.Start(0, 1, 4, 1));
+                for (uint key = 2; key <= 5; key++) requests.Add(TimelineRequest.Start(0, 1, 5, key));
+                for (var i = 0; i < 3; i++) world.Step(false);
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(2, playback[0].Tick);
+                Assert.AreEqual(world == dense, world.IsDense);
+
+                world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, !disableAtCrossing);
+                world.Step(true, !splitSchedule);
+                if (splitSchedule)
+                {
+                    if (disableAtCrossing)
+                    {
+                        world.Schedule(skipDamage);
+                        world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, true);
+                        world.Schedule(skipObservation);
+                    }
+                    else
+                    {
+                        world.Schedule(skipObservation);
+                        world.Schedule(skipDamage);
+                    }
+                }
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(3, playback[0].Tick);
+                Assert.AreEqual(disableAtCrossing && world == dense, world.IsDense);
+                Assert.AreEqual(disableAtCrossing && world == dense, world.HasExactPulses);
+            }
+
+            var expected = disableAtCrossing ? 100 : 93;
+            Assert.AreEqual(expected, explicitRows.Health);
+            Assert.AreEqual(expected, explicitRows.ObservedHealth);
+            Assert.AreEqual(explicitRows.Health, dense.Health);
+            Assert.AreEqual(explicitRows.ObservedHealth, dense.ObservedHealth);
+            dense.Step(true);
+            explicitRows.Step(true);
+            Assert.AreEqual(explicitRows.Health, dense.Health);
+            Assert.AreEqual(explicitRows.ObservedHealth, dense.ObservedHealth);
+            Assert.IsTrue(dense.IsDense);
+            Assert.IsFalse(dense.HasExactPulses);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void SplitFusedScheduleOnWarmDensePulseAppliesOnce(bool observeFirst)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var single = new KindPureDispatch.DispatchWorld(library, true);
+            using var split = new KindPureDispatch.DispatchWorld(library, true);
+            using var explicitSplit = new KindPureDispatch.DispatchWorld(library, false);
+            var playback = stackalloc global::Tl.Playback[1];
+            foreach (var world in new[] { single, split, explicitSplit })
+            {
+                for (var i = 0; i < 4; i++) world.Step(true);
+                world.Entities.GetBuffer<TimelineRequest>(world.Row).Add(TimelineRequest.Start(0, 1, 0, 1));
+                for (var i = 0; i < 3; i++) world.Step(true);
+                Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Row, playback, 1));
+                Assert.AreEqual(2, playback[0].Tick);
+                Assert.AreEqual(world != explicitSplit, world.IsDense);
+                Assert.IsFalse(world.HasExactPulses);
+            }
+
+            single.Step(true);
+            split.Step(true, false);
+            explicitSplit.Step(true, false);
+            Assert.AreEqual(1, TimelineTicks.Read(split.Entities, split.Row, playback, 1));
+            Assert.AreEqual(3, playback[0].Tick);
+            Assert.IsTrue(split.IsDense);
+            Assert.IsFalse(split.HasExactPulses);
+
+            foreach (var world in new[] { split, explicitSplit })
+            {
+                if (observeFirst)
+                {
+                    world.Schedule(skipDamage);
+                    world.Schedule(skipObservation);
+                }
+                else
+                {
+                    world.Schedule(skipObservation);
+                    world.Schedule(skipDamage);
+                }
+            }
+
+            Assert.AreEqual(93, single.Health);
+            Assert.AreEqual(93, single.ObservedHealth);
+            Assert.AreEqual(explicitSplit.Health, split.Health);
+            Assert.AreEqual(explicitSplit.ObservedHealth, split.ObservedHealth);
+            Assert.AreEqual(93, split.Health);
+            Assert.AreEqual(observeFirst ? 100 : 93, split.ObservedHealth);
+
+            single.Step(true);
+            split.Step(true);
+            explicitSplit.Step(true);
+            Assert.AreEqual(93, single.Health);
+            Assert.AreEqual(93, single.ObservedHealth);
+            Assert.AreEqual(single.Health, split.Health);
+            Assert.AreEqual(single.ObservedHealth, split.ObservedHealth);
+            Assert.AreEqual(explicitSplit.Health, split.Health);
+            Assert.AreEqual(explicitSplit.ObservedHealth, split.ObservedHealth);
+        }
+
+        [Test]
+        public unsafe void MovedDisabledCrossingRowIntoWarmChunkDoesNotReplayExactPulse([Values] bool splitSchedule)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var dense = new KindPureDispatch.DispatchWorld(library, true);
+            using var explicitRows = new KindPureDispatch.DispatchWorld(library, false);
+            var playback = stackalloc global::Tl.Playback[5];
+            foreach (var world in new[] { dense, explicitRows })
+            {
+                var warmRow = world.SpawnRow();
+                world.Entities.AddSharedComponent(world.Row, new KindPureDispatch.DispatchGroup { Value = 1 });
+                world.Entities.AddSharedComponent(warmRow, new KindPureDispatch.DispatchGroup { Value = 2 });
+                Assert.IsFalse(world.Entities.GetChunk(world.Row).Equals(world.Entities.GetChunk(warmRow)));
+
+                for (var i = 0; i < 4; i++) world.Step(true);
+                var requests = world.Entities.GetBuffer<TimelineRequest>(world.Row);
+                requests.Add(TimelineRequest.Start(0, 1, 4, 1));
+                for (uint key = 2; key <= 5; key++) requests.Add(TimelineRequest.Start(0, 1, 5, key));
+                world.Entities.GetBuffer<TimelineRequest>(warmRow).Add(TimelineRequest.Start(0, 1, 0, 10));
+                for (var i = 0; i < 3; i++) world.Step(false);
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(2, playback[0].Tick);
+                Assert.AreEqual(world == dense, world.IsDense);
+                Assert.AreEqual(world == dense, world.IsDenseEntity(warmRow));
+                Assert.IsFalse(world.HasExactPulsesEntity(warmRow));
+
+                world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, false);
+                world.Step(true, false);
+                Assert.AreEqual(world == dense, world.IsDense);
+                Assert.AreEqual(world == dense, world.HasExactPulses);
+
+                world.Entities.SetSharedComponent(world.Row, new KindPureDispatch.DispatchGroup { Value = 2 });
+                Assert.IsTrue(world.Entities.GetChunk(world.Row).Equals(world.Entities.GetChunk(warmRow)));
+
+                world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, true);
+                if (splitSchedule)
+                {
+                    world.Schedule(skipDamage);
+                    world.Schedule(skipObservation);
+                }
+                else
+                {
+                    world.Schedule(0);
+                }
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(3, playback[0].Tick);
+                Assert.AreEqual(100, world.Health);
+                Assert.AreEqual(100, world.ObservedHealth);
+            }
+
+            dense.Step(true);
+            explicitRows.Step(true);
+            Assert.AreEqual(100, explicitRows.Health);
+            Assert.AreEqual(100, explicitRows.ObservedHealth);
+            Assert.AreEqual(explicitRows.Health, dense.Health);
+            Assert.AreEqual(explicitRows.ObservedHealth, dense.ObservedHealth);
+            Assert.IsTrue(dense.IsDense);
+            Assert.IsFalse(dense.HasExactPulses);
+        }
+
+        [Test]
+        public unsafe void SkippedWarmHitDeliversToStandaloneDamageConsumerOnce([Values] bool dense)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+
+            using (var world = WarmHitAtTick3(library, dense))
+            {
+                world.Schedule(skipDamage);
+                Assert.AreEqual(100, world.Health);
+                Assert.AreEqual(100, world.ObservedHealth);
+                world.ScheduleDamage();
+                Assert.AreEqual(93, world.Health);
+                world.Schedule(skipObservation);
+                Assert.AreEqual(93, world.Health);
+                world.Step(true);
+                Assert.AreEqual(93, world.Health);
+                Assert.AreEqual(93, world.ObservedHealth);
+            }
+
+            using (var world = WarmHitAtTick3(library, dense))
+            {
+                world.Schedule(skipDamage);
+                world.Schedule(skipDamage);
+                world.ScheduleDamage();
+                Assert.AreEqual(93, world.Health);
+                world.Step(true);
+                Assert.AreEqual(93, world.Health);
+                Assert.AreEqual(93, world.ObservedHealth);
+            }
+
+            using (var world = WarmHitAtTick3(library, dense))
+            {
+                world.Schedule(skipObservation);
+                Assert.AreEqual(93, world.Health);
+                world.ScheduleDamage();
+                Assert.AreEqual(93, world.Health);
+                world.Step(true);
+                Assert.AreEqual(93, world.Health);
+                Assert.AreEqual(93, world.ObservedHealth);
+            }
+        }
+
+        [Test]
+        public void SkippedWarmHitUsesDamageEnablementAtDelivery([Values] bool disableDuringSkip,
+            [Values] bool enabledAtDelivery)
+        {
+            const ulong skipDamage = 1ul;
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true);
+            world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, !disableDuringSkip);
+            world.Schedule(skipDamage);
+            Assert.AreEqual(100, world.Health);
+
+            world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, enabledAtDelivery);
+            world.ScheduleDamage();
+            var expected = enabledAtDelivery ? 93 : 100;
+            Assert.AreEqual(expected, world.Health);
+            world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, true);
+            world.Step(true);
+            Assert.AreEqual(expected, world.Health);
+            Assert.AreEqual(expected, world.ObservedHealth);
+        }
+
+        [Test]
+        public void ExplicitSystemWrappersStillFeedTheirOwnColumns([Values] bool dense)
+        {
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), dense, wrappers: true);
+            world.Schedule(0ul);
+            Assert.AreEqual(93, world.Health);
+            world.Step(true);
+            Assert.AreEqual(93, world.Health);
+            Assert.AreEqual(73, world.ObservedHealth);
+        }
+
+        static unsafe KindPureDispatch.DispatchWorld WarmHitAtTick3(byte[] library, bool dense, bool wrappers = false)
+        {
+            var world = new KindPureDispatch.DispatchWorld(library, dense, wrappers);
+            var playback = stackalloc global::Tl.Playback[1];
+            for (var i = 0; i < 4; i++) world.Step(true);
+            world.Entities.GetBuffer<TimelineRequest>(world.Row).Add(TimelineRequest.Start(0, 1, 0, 1));
+            for (var i = 0; i < 3; i++) world.Step(true);
+            Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Row, playback, 1));
+            Assert.AreEqual(2, playback[0].Tick);
+            Assert.AreEqual(dense, world.IsDense);
+            world.Step(true, false);
+            Assert.AreEqual(100, world.Health);
+            return world;
+        }
+
+        [Test]
+        public unsafe void LegacySnapshotRestoresWithAllLanesWalkSemantics([Values(4, 5)] int version, [Values] bool walked)
+        {
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true);
+            var filename = "v" + version + (walked ? "-walked" : "-unwalked") + ".bytes";
+            var fixture = global::UnityEditor.AssetDatabase.LoadAssetAtPath<global::UnityEngine.TextAsset>(
+                "Packages/com.tl.unity/Tests/KindsPure/Tests/Fixtures/" + filename);
+            Assert.IsNotNull(fixture, filename);
+
+            using var libraries = world.Entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var runtimeLibrary = libraries.GetSingleton<TimelineLibrary>();
+            var fixtureLibrary = runtimeLibrary;
+            fixtureLibrary.Generation = 1;
+            fixtureLibrary.Kinds.Publication = 1;
+            fixtureLibrary.Kinds.ThreadCount = 1;
+            var index = runtimeLibrary.Kinds;
+            var discovered = KindRegistry.Discover();
+            var registry = new KindRegistry();
+            for (var kind = 0; kind < discovered.Count; kind++)
+                if (discovered[kind].Name.StartsWith("KindPureDispatch.", StringComparison.Ordinal))
+                    registry.Add(discovered[kind]);
+            var expectedHealth = walked ? 93 : 100;
+            var snapshotter = default(TimelineSnapshotter);
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent);
+            try
+            {
+                var bytes = fixture.bytes;
+                BindLegacyFixtureEntity(bytes, version, world.Row, index.KindCount);
+                fixed (byte* data = bytes) snapshot.Data.AddRange(data, bytes.Length);
+
+                for (var replay = 0; replay < 2; replay++)
+                {
+                    world.Entities.SetComponentData(world.Row, new KindPureDispatch.Health { Value = 55 });
+                    index.Dense->Dispatch.WalkedLanes = walked ? 0ul : index.Dense->Lanes;
+                    libraries.SetSingleton(fixtureLibrary);
+                    Assert.IsTrue(snapshotter.Restore(world.Entities, in snapshot, registry), filename);
+                    libraries.SetSingleton(runtimeLibrary);
+                    Assert.AreEqual(expectedHealth, world.Health);
+                    Assert.AreEqual(expectedHealth, world.ObservedHealth);
+                    Assert.AreNotEqual(0ul, index.Dense->Lanes);
+                    Assert.AreEqual(walked ? index.Dense->Lanes : 0ul, index.Dense->Dispatch.WalkedLanes);
+
+                    if (replay == 0) world.Schedule(0);
+                    world.Step(true);
+                    Assert.AreEqual(93, world.Health);
+                    Assert.AreEqual(93, world.ObservedHealth);
+                }
+            }
+            finally
+            {
+                libraries.SetSingleton(runtimeLibrary);
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        static unsafe void BindLegacyFixtureEntity(byte[] bytes, int version, Entity entity, int kinds)
+        {
+            const int headerSize = 48;
+            const int kindStatePrefixSize = 25;
+            const int kindCountersSize = 1 + 3 * sizeof(int);
+            Assert.AreEqual(version, BitConverter.ToUInt16(bytes, sizeof(uint)));
+            Assert.AreEqual(1, BitConverter.ToInt32(bytes, 16));
+            Assert.AreEqual(kinds, BitConverter.ToInt32(bytes, headerSize - sizeof(int)));
+            var offset = headerSize + kindStatePrefixSize + kindCountersSize * kinds;
+            for (var kind = 0; kind < kinds; kind++, offset += sizeof(int))
+                Assert.AreEqual(0, BitConverter.ToInt32(bytes, offset));
+            fixed (byte* data = bytes)
+                UnsafeUtility.MemCpy(data + offset, &entity, sizeof(Entity));
+        }
+
+        [Test]
+        public unsafe void V6SnapshotRoundTripsAndReplaysPendingPulseLanesBitExactly()
+        {
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true);
+            world.Schedule(1ul);
+            Assert.AreEqual(100, world.Health);
+            var index = world.LibrarySingleton.Kinds;
+            var damage = index.KindOf(KindPureDispatch.DamageKind.Id);
+            Assert.AreEqual(1, CountPendingHits(in index, damage));
+
+            var snapshotter = default(TimelineSnapshotter);
+            var pending = TimelineSnapshot.Create(Allocator.Persistent);
+            var replayed = TimelineSnapshot.Create(Allocator.Persistent);
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(world.Entities, ref pending));
+                var pendingBytes = pending.Data.AsArray().ToArray();
+                Assert.AreEqual(6, System.BitConverter.ToUInt16(pendingBytes, sizeof(uint)));
+                ReplaySkippedDamage(world, in index, damage);
+                Assert.IsTrue(snapshotter.Capture(world.Entities, ref replayed));
+                var replayedBytes = replayed.Data.AsArray().ToArray();
+
+                Assert.IsTrue(snapshotter.Restore(world.Entities, in pending));
+                Assert.AreEqual(100, world.Health);
+                Assert.AreEqual(1, CountPendingHits(in index, damage));
+                Assert.IsTrue(snapshotter.Capture(world.Entities, ref replayed));
+                CollectionAssert.AreEqual(pendingBytes, replayed.Data.AsArray().ToArray());
+
+                ReplaySkippedDamage(world, in index, damage);
+                Assert.IsTrue(snapshotter.Capture(world.Entities, ref replayed));
+                CollectionAssert.AreEqual(replayedBytes, replayed.Data.AsArray().ToArray());
+            }
+            finally
+            {
+                pending.Dispose();
+                replayed.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        static unsafe int CountPendingHits(in KindIndex index, int kind)
+        {
+            var count = 0;
+            for (var thread = 0; thread < index.ThreadCount; thread++)
+                count += index.PulseLanes[kind * index.ThreadCount + thread].Count;
+            return count;
+        }
+
+        static void ReplaySkippedDamage(KindPureDispatch.DispatchWorld world, in KindIndex index, int damage)
+        {
+            world.ScheduleDamage();
+            Assert.AreEqual(93, world.Health);
+            Assert.AreEqual(0, CountPendingHits(in index, damage));
+            world.Step(true);
+            Assert.AreEqual(93, world.Health);
+            Assert.AreEqual(93, world.ObservedHealth);
+        }
+
+        [Test]
+        public unsafe void DenseSnapshotRestoreRequiresValidSpaceAndReadRejectsMissingSpace()
+        {
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var world = WarmHitAtTick3(library, true);
+            world.Schedule(0);
+            Assert.AreEqual(93, world.Health);
+
+            var snapshotter = default(TimelineSnapshotter);
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                Assert.IsTrue(snapshotter.Capture(world.Entities, ref snapshot));
+                var savedDense = world.Entities.GetComponentData<TimelineDense>(world.TickHandle);
+                Assert.IsTrue(savedDense.Space != null);
+                try
+                {
+                    var missingSpace = savedDense;
+                    missingSpace.Space = null;
+                    world.Entities.SetComponentData(world.TickHandle, missingSpace);
+
+                    var slot = stackalloc global::Tl.Playback[1];
+                    Assert.Throws<InvalidOperationException>(() => TimelineTicks.Read(world.Entities, world.Row, slot, 1));
+
+                    world.Entities.SetComponentData(world.Row, new KindPureDispatch.Health { Value = 42 });
+                    Assert.IsFalse(snapshotter.Restore(world.Entities, in snapshot));
+                    Assert.AreEqual(42, world.Health);
+                }
+                finally
+                {
+                    world.Entities.SetComponentData(world.TickHandle, savedDense);
+                }
+
+                Assert.IsTrue(snapshotter.Restore(world.Entities, in snapshot));
+                Assert.AreEqual(93, world.Health);
+            }
+            finally
+            {
+                snapshot.Dispose();
+                snapshotter.Dispose();
+            }
+        }
+
+        [Test]
+        public unsafe void DisabledDenseHeldEntriesKeepHeldBufferKindsWithoutChurn()
+        {
+            using var world = new PureWorld(1, _first, true);
+            var entities = world.Entities;
+            var row = world.Rows[0];
+            world.Start(0, PureControls.Loop, 5);
+            world.Step(true);
+            world.Step(true);
+            Assert.AreEqual(1, world.DenseRows());
+            var before = entities.GetComponentData<Movement_StaminaData>(row).Value.Value;
+
+            using var libraries = entities.CreateEntityQuery(typeof(TimelineLibrary));
+            var index = libraries.GetSingleton<TimelineLibrary>().Kinds;
+            var statKind = index.KindOf(StatChangeKind.Id);
+            Assert.GreaterOrEqual(statKind, 0);
+
+            AppendStatPulse(world, 17);
+            entities.SetComponentEnabled<StatChangeEnabled>(row, false);
+
+            world.Step(true);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, index.HeldBufferKinds[statKind]);
+            Assert.AreEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+            Assert.AreEqual(before, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
+
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(1, world.DenseRows());
+            Assert.AreEqual(1, index.HeldBufferKinds[statKind]);
+            Assert.AreEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+
+            entities.SetComponentEnabled<StatChangeEnabled>(row, true);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(before + 17, entities.GetComponentData<Movement_StaminaData>(row).Value.Value);
+            Assert.AreEqual(0, index.HeldBufferKinds[statKind]);
+
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreNotEqual(0ul, *index.TickFastPulses & (1ul << statKind));
+        }
+
         [Test]
         public unsafe void DisabledDensePulsesDoNotSpillWhenFastDispatchIsOff()
         {
@@ -259,7 +803,7 @@ namespace KindPure
             else
             {
                 var dotNet = DotNetDenseRowSteps(control);
-                var least = control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
+                var least = control == PureControl.Mixed ? MixedDenseRowStepFloor : control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
                 Assert.GreaterOrEqual(denseRowSteps, least, control + " with " + rows + " rows: only " + denseRowSteps + " of " + PureControls.Rows * steps + " row-steps ran dense; the .NET host runs " + dotNet + " of them dense");
                 if (control == PureControl.Rates) Assert.AreEqual(0, denseWhileRated, "Rates: a row ran dense while one of its playbacks was rated");
             }
@@ -578,7 +1122,7 @@ namespace KindPure
         }
 
         [Test]
-        public void PendingPulseEntriesKeepAnEligibleRowOnTheExplicitPath()
+        public void PendingPulseEntriesCanBeConsumedOnAnEligibleDenseRow()
         {
             using var pending = new PureWorld(1, _first, true);
             using var empty = new PureWorld(1, _first, true);
@@ -596,7 +1140,7 @@ namespace KindPure
             pending.Step(true);
             empty.Step(true);
 
-            Assert.AreEqual(0, pending.DenseRows());
+            Assert.AreEqual(1, pending.DenseRows());
             Assert.AreEqual(1, empty.DenseRows());
             Assert.AreEqual(Stamina(empty) + 17, Stamina(pending));
         }

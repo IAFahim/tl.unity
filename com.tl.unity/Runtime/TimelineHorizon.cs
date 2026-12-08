@@ -132,6 +132,8 @@ namespace Tl.Unity
             if (DenseSlots.IsDense(raw, count))
             {
                 var dense = Dense(manager);
+                if (dense.Space == null)
+                    throw new global::System.InvalidOperationException("Tl: dense playback slots require an initialized dense space before reading.");
                 DenseSlots.Read(dense.Space, dense.Clock, raw, count, into);
                 return count;
             }

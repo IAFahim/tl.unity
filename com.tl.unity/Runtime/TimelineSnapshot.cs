@@ -33,9 +33,18 @@ namespace Tl.Unity
     public unsafe struct TimelineSnapshotter : IDisposable
     {
         private const uint Magic = 0x544C534Eu;
-        private const ushort FormatVersion = 5, LegacyFormatVersion = 4;
+        private const ushort FormatVersion = 6, Version5 = 5, LegacyFormatVersion = 4;
         private const byte FlagZeroSized = 1;
         private const byte FlagEnableable = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DenseChunkSnapshot
+        {
+            public ulong Dense0;
+            public ulong Dense1;
+            public uint WalkSequence;
+            public byte State;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Header
@@ -193,7 +202,16 @@ namespace Tl.Unity
 
                     WriteByte(ref data, hasDenseChunk ? (byte)1 : (byte)0);
                     if (hasDenseChunk)
-                        WriteStruct(ref data, in denseChunk);
+                    {
+                        var chunkSnapshot = new DenseChunkSnapshot
+                        {
+                            Dense0 = denseChunk.Dense0,
+                            Dense1 = denseChunk.Dense1,
+                            WalkSequence = denseChunk.WalkSequence,
+                            State = (byte)(denseChunk.State & unchecked((byte)~DenseDispatch.OrderValid)),
+                        };
+                        WriteStruct(ref data, in chunkSnapshot);
+                    }
 
                     var pb = playbacks[row];
                     WriteValue(ref data, pb.Length);
@@ -319,15 +337,19 @@ namespace Tl.Unity
         }
 
         public bool Restore(EntityManager manager, in TimelineSnapshot from)
+            => Restore(manager, in from, null);
+
+        internal bool Restore(EntityManager manager, in TimelineSnapshot from, KindRegistry registry)
         {
             if (!from.IsCreated || from.Length < sizeof(Header))
                 return false;
 
             manager.CompleteAllTrackedJobs();
-            EnsureSchema(manager);
+            EnsureSchema(manager, registry);
 
             var reader = new SnapshotReader((byte*)from.Data.GetUnsafeReadOnlyPtr(), from.Length);
-            if (!reader.TryRead(out Header header) || header.Magic != Magic || header.Version is not (FormatVersion or LegacyFormatVersion))
+            if (!reader.TryRead(out Header header) || header.Magic != Magic ||
+                header.Version is not (FormatVersion or Version5 or LegacyFormatVersion))
                 return false;
             if (header.Generation != _builtGeneration)
                 return false;
@@ -340,17 +362,19 @@ namespace Tl.Unity
                 (header.HasDense != 0 && _dense.CalculateEntityCount() != 1))
                 return false;
 
+            var currentDense = header.HasDense != 0 ? _dense.GetSingleton<TimelineDense>() : default;
+            var denseSpace = currentDense.Space;
             var index = _library.IsEmptyIgnoreFilter ? default : _library.GetSingleton<TimelineLibrary>().Kinds;
             var kindReader = reader;
             if (header.HasKind != 0 &&
                 (index.KindCount <= 0 || index.KindCount != header.IndexKindCount ||
                  index.HeldBufferKinds == null || index.SlowCount == null || index.SpillCount == null || index.HeldSeen == null ||
-                 !ReadKindState(ref reader, in index, apply: false)))
+                 !ReadKindState(ref reader, in index, header.Version, header.HasDense, header.DenseSequence, apply: false)))
                 return false;
-            if (!ReadEntities(manager, reader, header.EntityCount, header.Version == LegacyFormatVersion, apply: false))
+            if (!ReadEntities(manager, reader, header.EntityCount, header.Version, denseSpace, apply: false))
                 return false;
 
-            if (header.HasKind != 0 && !ReadKindState(ref kindReader, in index, apply: true))
+            if (header.HasKind != 0 && !ReadKindState(ref kindReader, in index, header.Version, header.HasDense, header.DenseSequence, apply: true))
                 return false;
 
             if (header.HasStep != 0)
@@ -361,13 +385,12 @@ namespace Tl.Unity
 
             if (header.HasDense != 0)
             {
-                var currentDense = _dense.GetSingleton<TimelineDense>();
                 _dense.SetSingleton(new TimelineDense
                 {
                     Clock = header.DenseClock,
                     Direction = header.DenseDirection,
                     Sequence = header.DenseSequence,
-                    Space = currentDense.Space,
+                    Space = denseSpace,
                 });
             }
 
@@ -380,11 +403,12 @@ namespace Tl.Unity
                     manager.GetBuffer<ClosedPlayback>(closedEntities[i]).Clear();
             }
 
-            return ReadEntities(manager, reader, header.EntityCount, header.Version == LegacyFormatVersion, apply: true);
+            return ReadEntities(manager, reader, header.EntityCount, header.Version, denseSpace, apply: true);
         }
 
-        private bool ReadEntities(EntityManager manager, SnapshotReader reader, int entityCount, bool legacy, bool apply)
+        private bool ReadEntities(EntityManager manager, SnapshotReader reader, int entityCount, ushort version, DenseSpace* denseSpace, bool apply)
         {
+            var legacy = version == LegacyFormatVersion;
             var denseChunkHandle = manager.GetComponentTypeHandle<TimelineDenseChunk>(!apply);
             var entityHandle = manager.GetEntityTypeHandle();
             var playbackHandle = manager.GetBufferTypeHandle<Playback>(!apply);
@@ -420,13 +444,23 @@ namespace Tl.Unity
                     return false;
                 if (hasDenseChunk)
                 {
-                    if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out TimelineDenseChunk denseChunk))
+                    if (!chunk.HasChunkComponent(ref denseChunkHandle) || !reader.TryRead(out DenseChunkSnapshot chunkSnapshot))
+                        return false;
+                    var denseChunk = new TimelineDenseChunk
+                    {
+                        Dense0 = chunkSnapshot.Dense0,
+                        Dense1 = chunkSnapshot.Dense1,
+                        WalkSequence = chunkSnapshot.WalkSequence,
+                        OrderVersion = 0,
+                        State = (byte)(chunkSnapshot.State & unchecked((byte)~DenseDispatch.OrderValid)),
+                    };
+                    if (denseSpace == null && (denseChunk.Dense0 != 0 || denseChunk.Dense1 != 0))
                         return false;
                     if (apply)
                         chunk.GetChunkComponentDataRW(ref denseChunkHandle) = denseChunk;
                 }
 
-                if (!ReadBuffer(in chunk, row, ref playbackHandle, ref reader, apply) ||
+                if (!ReadPlayback(in chunk, row, ref playbackHandle, ref reader, denseSpace, apply) ||
                     !ReadOptionalBuffer(in chunk, row, ref requestHandle, ref reader, apply))
                     return false;
 
@@ -509,6 +543,22 @@ namespace Tl.Unity
             return true;
         }
 
+        private static bool ReadPlayback(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<Playback> handle, ref SnapshotReader reader, DenseSpace* denseSpace, bool apply)
+        {
+            if (!chunk.Has(ref handle) || !reader.TryRead(out int count) || !reader.TryTake(count, sizeof(Playback), out var bytes))
+                return false;
+            if (denseSpace == null && count > 0 && DenseSlots.IsDense((global::Tl.Playback*)bytes, count))
+                return false;
+            if (apply)
+            {
+                var buffer = chunk.GetBufferAccessor(ref handle)[row];
+                buffer.ResizeUninitialized(count);
+                if (count > 0)
+                    UnsafeUtility.MemCpy(buffer.GetUnsafePtr(), bytes, (long)count * sizeof(Playback));
+            }
+            return true;
+        }
+
         private static bool ReadBuffer<T>(in ArchetypeChunk chunk, int row, ref BufferTypeHandle<T> handle, ref SnapshotReader reader, bool apply)
             where T : unmanaged, IBufferElementData
         {
@@ -545,7 +595,7 @@ namespace Tl.Unity
             this = default;
         }
 
-        private void EnsureSchema(EntityManager manager)
+        private void EnsureSchema(EntityManager manager, KindRegistry registry = null)
         {
             if (_queriesCreated == 0)
             {
@@ -567,10 +617,10 @@ namespace Tl.Unity
             var library = _library.IsEmptyIgnoreFilter ? default : _library.GetSingleton<TimelineLibrary>();
             library.Validate();
             var currentGen = library.Generation;
-            if (_schemaBuilt != 0 && currentGen == _builtGeneration)
+            if (registry == null && _schemaBuilt != 0 && currentGen == _builtGeneration)
                 return;
 
-            _schemaBuilt = 1;
+            _schemaBuilt = registry == null ? (byte)1 : (byte)0;
             _builtGeneration = currentGen;
 
             _entries.Clear();
@@ -580,7 +630,7 @@ namespace Tl.Unity
             _columns.Clear();
             _events.Clear();
 
-            var registry = KindRegistry.Discover();
+            registry ??= KindRegistry.Discover();
             for (var k = 0; k < registry.Count; k++)
             {
                 var d = registry[k];
@@ -649,6 +699,8 @@ namespace Tl.Unity
             var kinds = index.KindCount;
             WriteByte(ref data, index.Dense != null ? (byte)1 : (byte)0);
             WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkSequence : 0);
+            WriteValue(ref data, index.Dense != null ? (int)index.Dense->Dispatch.WalkedLanes : 0);
+            WriteValue(ref data, index.Dense != null ? (int)(index.Dense->Dispatch.WalkedLanes >> 32) : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)*index.TickFastPulses : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)(*index.TickFastPulses >> 32) : 0);
             WriteValue(ref data, index.TickOrderVersion != null ? *index.TickOrderVersion : 0);
@@ -677,11 +729,14 @@ namespace Tl.Unity
             }
         }
 
-        private static bool ReadKindState(ref SnapshotReader reader, in KindIndex index, bool apply)
+        private static bool ReadKindState(ref SnapshotReader reader, in KindIndex index, ushort version, byte hasHeaderDense, uint headerDenseSequence, bool apply)
         {
             var kinds = index.KindCount;
+            uint walkedLo = 0, walkedHi = 0;
             if (!reader.TryReadFlag(out var hasDense) || (hasDense && index.Dense == null) ||
-                !reader.TryRead(out uint walk) || !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
+                !reader.TryRead(out uint walk) ||
+                (version >= FormatVersion && (!reader.TryRead(out walkedLo) || !reader.TryRead(out walkedHi))) ||
+                !reader.TryRead(out uint fastLo) || !reader.TryRead(out uint fastHi) ||
                 !reader.TryRead(out int orderVersion) || !reader.TryRead(out int sampled) || !reader.TryRead(out int prevSampled) ||
                 !reader.TryTake(kinds, 1, out var heldKinds) ||
                 !reader.TryTake(kinds, sizeof(int), out var slowCounts) ||
@@ -699,17 +754,13 @@ namespace Tl.Unity
                 if (carried && index.CarriedPulseValues[kind].Start == null) return false;
                 if (!apply) continue;
                 var lane = index.PulseLanes + i;
-                lane->Count = 0;
+                lane->Restore(bytes, count);
                 if (i % index.ThreadCount == 0) index.DispatchPulseValues[kind] = index.NativePulseValues[kind];
                 if (carried)
                 {
                     index.DispatchPulseValues[kind] = index.CarriedPulseValues[kind];
                     dispatchingCarried = true;
-                }
-                for (var h = 0; h < count; h++)
-                {
-                    var hit = items[h];
-                    lane->Push(in hit.Chunk, hit.Entity, hit.Row, hit.Cell < 0 ? ~hit.Cell : hit.Cell, hit.Timeline, hit.Slot, hit.Provenance);
+                    for (var h = 0; h < count; h++) lane->Items[h].Cell = ~lane->Items[h].Cell;
                 }
             }
             if (!apply) return true;
@@ -717,6 +768,9 @@ namespace Tl.Unity
             if (hasDense)
             {
                 index.Dense->WalkSequence = walk;
+                index.Dense->Dispatch.WalkedLanes = version >= FormatVersion
+                    ? ((ulong)walkedHi << 32) | walkedLo
+                    : hasHeaderDense != 0 && walk == headerDenseSequence ? index.Dense->Lanes : 0ul;
                 index.Dense->DispatchingCarriedPulses = dispatchingCarried;
             }
             if (index.TickFastPulses != null)

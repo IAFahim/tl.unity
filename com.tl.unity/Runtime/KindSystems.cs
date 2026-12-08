@@ -232,8 +232,11 @@ namespace Tl.Unity
             var denseStep = SystemAPI.GetSingleton<TimelineStep>().Forward ? 1 : -1;
             var denseForget = dense.Direction != denseStep;
             var walked = index.Dense != null && index.Dense->WalkSequence == dense.Sequence;
-            if (!walked && dense.Space != null && index.Dense != null && index.Dense->Ready && !index.Dense->DispatchingCarriedPulses &&
-                _spaceIndex == identity && _spaceGeneration == library.Generation)
+            var recoverLanes = index.Dense != null ? (walked ? index.Dense->Lanes & ~index.Dense->Dispatch.WalkedLanes : index.Dense->Lanes) : 0ul;
+            var needRecover = (!walked || recoverLanes != 0) && dense.Space != null && index.Dense != null && index.Dense->Ready && !index.Dense->DispatchingCarriedPulses &&
+                _spaceIndex == identity && _spaceGeneration == library.Generation;
+            var inlineRecover = needRecover && !_spaceStale && _space != null && index.Dense->BuiltEpoch == index.Dense->TableEpoch;
+            if (needRecover && !inlineRecover)
                 state.Dependency = new KindRecoverDensePulsesJob
                 {
                     Index = index,
@@ -241,6 +244,8 @@ namespace Tl.Unity
                     EntityHandle = _entityHandle,
                     Clock = dense.Clock,
                     Step = dense.Direction,
+                    Lanes = recoverLanes,
+                    Wrap = !walked,
                 }.ScheduleParallel(_query, state.Dependency);
             if (_spaceStale)
             {
@@ -292,7 +297,8 @@ namespace Tl.Unity
             var sweep = (now & 63) == 0 || orderVer != _requestOrderVersion;
             _requestOrderVersion = orderVer;
             dependency = new KindPulseClearJob { Index = index, AllowFastPulses = senders->Length == 0, OrderVersion = orderVer, Storage = _storage, Handles = handles,
-                Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation, EnableHandles = _enableHandles }.Schedule(dependency);
+                Requests = _requests, Deferred = _deferred, Provenance = _provenance, Generation = library.Generation, EnableHandles = _enableHandles,
+                RecoverLanes = inlineRecover ? recoverLanes : 0ul }.Schedule(dependency);
             var tick = new KindTickJob
             {
                 Index = index,
@@ -325,6 +331,9 @@ namespace Tl.Unity
                 DenseReady = !_spaceStale && _space != null,
                 DenseForget = denseForget,
                 Walked = walked,
+                RecoverDense = inlineRecover,
+                RecoverLanes = inlineRecover ? recoverLanes : 0ul,
+                RecoverStep = dense.Direction,
                 DenseChunkHandle = _denseChunkHandle,
                 ParamRowHandle = _paramRowHandle,
                 Params = TimelineParams.Of(_params, index),
