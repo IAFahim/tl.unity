@@ -410,6 +410,26 @@ namespace Tl.Unity.Library.Tests
         }
 
         [Test]
+        public void RegisterRebindsEveryTimelineChangedByStagedAdds()
+        {
+            using var original = new KindGameBlobs(vaultDuration: 12);
+            using var shorter = new KindGameBlobs(vaultDuration: 4);
+            using var changed = new KindGameBlobs(waltzSpeed: 8);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+            game.Start(0, KindWorld.Vault, 8);
+            game.Step();
+            using var handles = game.Entities.CreateEntityQuery(typeof(TlLibraryHandle));
+            var library = handles.GetSingleton<TlLibraryHandle>().Library;
+            var errors = new List<string>();
+            Assert.IsTrue(library.Add(new[] { shorter.Blobs[shorter.Names.IndexOf("vault")] }, errors), string.Join("\n", errors));
+            Assert.AreEqual(8, game.Slots(0)[0].Tick);
+
+            Register(game, changed, "waltz");
+
+            Assert.AreEqual(3, game.Slots(0)[0].Tick);
+        }
+
+        [Test]
         public void ACloneCannotUseHistoryFromBeforeItsLibraryWasPublished()
         {
             using var blobs = new KindGameBlobs(vaultStamina: 3);
@@ -480,16 +500,17 @@ namespace Tl.Unity.Library.Tests
         [TestCase("deferred", false)]
         [TestCase("param row", false)]
         [TestCase("param row", true)]
+        [TestCase("deferred param row", false)]
         [TestCase("catalog", false)]
         public unsafe void PendingDamageKeepsItsOldValueWhileNewHitsUseTheReplacement(string delivery, bool disable)
         {
             var catalog = delivery == "catalog";
-            var paramRow = delivery == "param row" || catalog;
+            var paramRow = delivery == "param row" || delivery == "deferred param row" || catalog;
             using var original = new KindGameBlobs(bindStompDamage: paramRow);
             using var changed = new KindGameBlobs(shiftCatalog: catalog, bindStompDamage: paramRow, stompDamage: 50);
             var control = Run(false);
             var published = Run(true);
-            var admittedHealth = disable ? 1000 : 975;
+            var admittedHealth = 1000 - (disable ? 0 : paramRow ? 19 : 25);
             CollectionAssert.AreEqual(new[] { admittedHealth, admittedHealth - 25 }, control);
             CollectionAssert.AreEqual(new[] { control[0], admittedHealth - 50 }, published);
 
@@ -497,7 +518,7 @@ namespace Tl.Unity.Library.Tests
             {
                 using var replacement = catalog && publish ? new TlLibrary(changed.Settings) : null;
                 using var game = new KindWorld(1, false, world => FromBlobs(world, original));
-                var row = FireStompPulse(game);
+                var row = game.Rows[0];
                 using var parameters = paramRow ? new ParamTable(1, 1, 1) : null;
                 var holder = Entity.Null;
                 if (paramRow)
@@ -505,14 +526,17 @@ namespace Tl.Unity.Library.Tests
                     using var publishedLibrary = game.Entities.CreateEntityQuery(typeof(TimelineLibrary));
                     var index = publishedLibrary.GetSingleton<TimelineLibrary>().Kinds;
                     parameters.SetLayout(0, parameters.AddLayout(new ushort[] { 0 }));
-                    parameters.ValuesOf(0)[0] = 7;
+                    parameters.ValuesOf(0)[0] = 19;
                     holder = game.Entities.CreateEntity(typeof(TimelineParams));
                     game.Entities.SetComponentData(holder, TimelineParams.For(index, parameters.Rows));
                     game.Entities.AddComponentData(row, new TimelineParamRow { Value = 0 });
+                }
+                FireStompPulse(game, buffered: paramRow);
+                if (delivery == "deferred param row")
+                {
                     game.TickHandle.Update(game.World.Unmanaged);
                     var entries = game.Entities.GetBuffer<DamageEntry>(row, true);
-                    Assert.AreEqual(1, entries.Length);
-                    Assert.AreNotEqual(0, (int)(entries[0].Flags & KindEntryFlags.Ready));
+                    Assert.AreEqual(KindEntryFlags.Deferred, entries[0].Flags & (KindEntryFlags.Ready | KindEntryFlags.Deferred));
                 }
                 if (delivery == "deferred") DeferStompPulse(game, row);
                 if (replacement != null)
@@ -536,6 +560,38 @@ namespace Tl.Unity.Library.Tests
                 game.Step();
                 return new[] { admitted, game.Health(0) };
             }
+        }
+
+        [Test]
+        public unsafe void ASlowPulseSurvivesWhenItsWindowIsRemoved()
+        {
+            using var original = new KindGameBlobs(bindStompDamage: true);
+            using var shorter = new KindGameBlobs(bindStompDamage: true, omitSecondStompClip: true);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+            var manager = game.Entities;
+            var row = game.Rows[0];
+            using var published = manager.CreateEntityQuery(typeof(TimelineLibrary));
+            var previous = published.GetSingleton<TimelineLibrary>().Kinds;
+            using var parameters = new ParamTable(1, 1, 1);
+            var paramHolder = manager.CreateEntity(typeof(TimelineParams));
+            manager.SetComponentData(paramHolder, TimelineParams.For(previous, parameters.Rows));
+            manager.AddComponentData(row, new TimelineParamRow { Value = 0 });
+            game.Step();
+            game.Start(0, KindWorld.Stomp, 5);
+            game.TickHandle.Update(game.World.Unmanaged);
+            var oldEntries = manager.GetBuffer<DamageEntry>(row, true);
+            Assert.AreEqual(1, oldEntries.Length);
+            Assert.AreEqual(KindEntryFlags.Pulse, oldEntries[0].Flags & (KindEntryFlags.Pulse | KindEntryFlags.Ready));
+            var firedWindow = oldEntries[0].Step;
+            Assert.IsTrue(previous.StepInWindow(KindWorld.Stomp, firedWindow, 5) != null);
+
+            Register(game, shorter, "stomp");
+
+            var replacement = published.GetSingleton<TimelineLibrary>().Kinds;
+            Assert.IsTrue(replacement.StepInWindow(KindWorld.Stomp, firedWindow, 5) == null);
+            Assert.IsTrue(replacement.StepOf(KindWorld.Stomp, firedWindow, 5) == null);
+            game.VitalsHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(990, game.Health(0));
         }
 
         [Test]
@@ -887,7 +943,7 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(0, game.Entities.GetBuffer<DeferredKindPulse>(row, true).Length);
         }
 
-        static unsafe Entity FireStompPulse(KindWorld game)
+        static unsafe Entity FireStompPulse(KindWorld game, bool buffered = false)
         {
             game.Step();
             game.Step();
@@ -902,8 +958,15 @@ namespace Tl.Unity.Library.Tests
             var hits = 0;
             for (var thread = 0; thread < index.ThreadCount; thread++)
                 hits += index.PulseLanes[damage * index.ThreadCount + thread].Count;
-            Assert.AreEqual(1, hits);
-            return game.Rows[0];
+            Assert.AreEqual(buffered ? 0 : 1, hits);
+            var row = game.Rows[0];
+            if (buffered)
+            {
+                var entries = game.Entities.GetBuffer<DamageEntry>(row, true);
+                Assert.AreEqual(1, entries.Length);
+                Assert.AreEqual(KindEntryFlags.Pulse, entries[0].Flags & (KindEntryFlags.Pulse | KindEntryFlags.Ready | KindEntryFlags.Deferred));
+            }
+            return row;
         }
 
         static void DeferStompPulse(KindWorld game, Entity row, int expected = 1)

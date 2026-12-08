@@ -29,7 +29,7 @@ namespace Tl.Gen.Unity
             return feeders;
         }
 
-        static Shape FeedShapeOf(UnitySystemModel model, SystemAssignment assignment, IReadOnlyList<UnityKindInfo> kinds)
+        static Shape FeedShapeOf(UnitySystemModel model, SystemAssignment assignment, IReadOnlyList<UnityKindInfo> kinds, bool pulsesOnly = false)
         {
             var shape = new Shape();
             shape.Columns.AddRange(model.Columns);
@@ -38,6 +38,8 @@ namespace Tl.Gen.Unity
             shape.UsedContexts = new bool[shape.Contexts.Count];
             foreach (var kind in kinds)
                 foreach (var (_, feeder) in FeedersOf(assignment, kind.Key))
+                {
+                    if (pulsesOnly && feeder.Trigger == FeederTrigger.Span) continue;
                     foreach (var parameter in feeder.Method.Params)
                     {
                         if (parameter.Kind != ConsumerParamKind.Column && parameter.Kind != ConsumerParamKind.ColumnReadOnly && parameter.Kind != ConsumerParamKind.Context)
@@ -52,6 +54,7 @@ namespace Tl.Gen.Unity
                                 shape.UsedContexts[ctx] = true;
                         }
                     }
+                }
             return shape;
         }
 
@@ -220,15 +223,8 @@ namespace Tl.Gen.Unity
             W(writer, "for (var __j = 0; __j < __len; __j++)");
             W(writer, "{");
             W(writer, "var __en = (global::Tl.KindEntry*)(__data + (long)__j * __stride);");
-            W(writer, "if (__en->Timeline == 0 || __en->Owner != __owner || (__en->Flags & global::Tl.KindEntryFlags.Span) != 0) continue;");
-            W(writer, "var __tl = Index.Timelines + (__en->Timeline - 1);");
-            W(writer, "var __prov = __side.Read(__j, __en, Index.FiringOffset(__kid));");
-            W(writer, "var __tick = __prov.Tick; var __backward = __prov.Direction < 0;");
-            W(writer, "var __kflags = (__backward ? global::Tl.FrameFlags.Reverse : global::Tl.FrameFlags.None)");
-            W(writer, "| ((__en->Flags & global::Tl.KindEntryFlags.Synthetic) != 0 ? global::Tl.FrameFlags.Synthetic : global::Tl.FrameFlags.None)");
-            W(writer, "| ((__en->Flags & global::Tl.KindEntryFlags.Interrupted) != 0 ? global::Tl.FrameFlags.Interrupted : global::Tl.FrameFlags.None);");
-            W(writer, "if (__tick == 0) __kflags |= global::Tl.FrameFlags.TimelineStart;");
-            W(writer, "if (__tick == (ushort)(__tl->Duration - 1)) __kflags |= global::Tl.FrameFlags.TimelineEnd;");
+            W(writer, "if (__en->Timeline == 0 || __en->Timeline > Index.TimelineCount || __en->Owner != __owner || (__en->Flags & (global::Tl.KindEntryFlags.Span | global::Tl.KindEntryFlags.Ready)) != 0) continue;");
+            EmitEntryFrame(writer, "Index.FiringOffset(__kid)");
             W(writer, value + " __v = default;");
             W(writer, "var __ok = false;");
             EmitCases(writer, shape, assignment, assignmentIndex, feeders, "__en->Feeder", false);

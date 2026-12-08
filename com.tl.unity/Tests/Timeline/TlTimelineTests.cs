@@ -313,6 +313,46 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void APausedBothKindKeepsItsLastValueWhenReenabledAsInDotNet()
+        {
+            var timeline = Timeline("PausedDoubleJump");
+            var track = timeline.CreateTrack<TlTrack>(null, "DoubleJump");
+            track.Template = new AutoKinds_DoubleJumpClip_TlData();
+            var window = track.CreateClip<TlClip>();
+            window.start = 0;
+            window.duration = 1;
+            ((AutoKinds_DoubleJumpClip_TlData)((TlClip)window.asset).Data).Allowed = true;
+            using var baked = new Baked(Director("Player", timeline).gameObject);
+            var entities = baked.World.EntityManager;
+            var player = baked.Single<TlTimelineSet>();
+            var live = new LiveWorld(baked.World, false, typeof(TlKindSystem<>).MakeGenericType(Type.GetType("Tl.Generated.TlAuto_Tl_Unity_AutoKinds_Jobs, Tl.Unity.AutoKinds", true)));
+            var trace = new bool[5];
+
+            live.Step(1);
+            trace[0] = Allowed();
+            Assert.AreEqual(0, entities.GetBuffer<AutoKinds.DoubleJumpWithIdleKindEntry>(player, true).Length);
+            Assert.IsTrue(entities.IsComponentEnabled<AutoKinds.DoubleJumpWithIdleKindActive>(player));
+            var id = entities.GetBuffer<TlTimelineSet>(player, true)[0].Id;
+            entities.GetBuffer<TimelineRequest>(player).Add(TimelineRequest.Pause(0, id));
+            live.Step(1);
+            trace[1] = Allowed();
+            Assert.IsFalse(entities.IsComponentEnabled<TimelinePlaying>(player));
+            entities.SetComponentEnabled<AutoKinds.DoubleJumpWithIdleKindEnabled>(player, false);
+            live.Step(1);
+            trace[2] = Allowed();
+            entities.SetComponentEnabled<AutoKinds.DoubleJumpWithIdleKindEnabled>(player, true);
+            live.Step(1);
+            trace[3] = Allowed();
+            entities.GetBuffer<TimelineRequest>(player).Add(TimelineRequest.Stop(0, id));
+            live.Step(1);
+            trace[4] = Allowed();
+
+            CollectionAssert.AreEqual(new[] { true, true, true, true, false }, trace);
+
+            bool Allowed() => entities.GetComponentData<AutoKinds.Abilities>(player).CanDoubleJumpWithIdle;
+        }
+
+        [Test]
         public void AKindsIdleRunsOnTicksNoClipFeedsItAndAKindWithoutOneKeepsItsLastValue()
         {
             var timeline = Timeline("DoubleJump");

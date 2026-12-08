@@ -70,7 +70,7 @@ public static global::Tl.Unity.KindPulses<int> Pulses(global::Tl.Unity.KindPulse
 }
 namespace TlUnityGenerated
 {
-public sealed class TlUnityModule_Tl_Unity_Kinds : global::Tl.ITlModule, global::Tl.Unity.IKindModule
+public sealed partial class TlUnityModule_Tl_Unity_Kinds : global::Tl.ITlModule, global::Tl.Unity.IKindModule
 {
 public int PairCount { get { return 1; } }
 public ulong PairKey(int index)

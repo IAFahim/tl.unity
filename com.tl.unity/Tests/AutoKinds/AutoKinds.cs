@@ -110,7 +110,7 @@ namespace AutoKinds
         public bool Allowed;
     }
 
-    [TlKind]
+    [TlKind(Accepts = KindEntries.Both)]
     public struct DoubleJumpWithIdleKind
     {
         public static void Combine(ref bool total, in bool next) => total |= next;

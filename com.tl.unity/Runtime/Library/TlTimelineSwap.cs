@@ -21,6 +21,7 @@ namespace Tl.Unity
         public BufferTypeHandle<Playback> PlaybackHandle;
         public BufferTypeHandle<PlaybackSideState> SideHandle;
         public BufferTypeHandle<PlaybackCrossing> CrossingHandle;
+        public BufferTypeHandle<DeferredKindPulse> DeferredHandle;
         public BufferTypeHandle<KindEntryProvenance> ProvenanceHandle;
         public ComponentTypeHandle<TimelinePlaying> PlayingHandle;
         [ReadOnly] public ComponentTypeHandle<TimelineClock> ClockHandle;
@@ -28,8 +29,6 @@ namespace Tl.Unity
         public ushort DenseClock;
         [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
         [ReadOnly] public NativeArray<ushort> Swapped;
-        [NativeDisableContainerSafetyRestriction] internal KindHandleSet RemovedHandles;
-        internal ulong RemovedKinds;
         internal FixedList512Bytes<int> NextKinds;
 
         internal static void Run(EntityManager manager, KindIndex index, IReadOnlyList<ushort> swapped, in KindIndex previous,
@@ -47,7 +46,6 @@ namespace Tl.Unity
                 if ((index.Bound & (1ul << k)) != 0)
                     KindHandleSet.Put(ref handles, k, manager.GetDynamicComponentTypeHandle(index.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(index.ActiveTypes[k]));
             var remap = false;
-            var removed = default(KindHandleSet);
             var removedKinds = 0ul;
             for (var k = 0; k < nextKinds.Length; k++)
             {
@@ -56,8 +54,8 @@ namespace Tl.Unity
                 remap = true;
                 if (nextKinds[k] >= 0) continue;
                 removedKinds |= bit;
-                KindHandleSet.Put(ref removed, k, manager.GetDynamicComponentTypeHandle(previous.EntryTypes[k]), manager.GetDynamicComponentTypeHandle(previous.ActiveTypes[k]));
             }
+            if (removedKinds != 0) ClearRemovedKinds.Run(manager, targets, in previous, removedKinds);
             var dense = TimelineTicks.Dense(manager);
             new TlTimelineSwapJob
             {
@@ -66,14 +64,13 @@ namespace Tl.Unity
                 PlayingHandle = manager.GetComponentTypeHandle<TimelinePlaying>(false),
                 SideHandle = manager.GetBufferTypeHandle<PlaybackSideState>(false),
                 CrossingHandle = manager.GetBufferTypeHandle<PlaybackCrossing>(false),
+                DeferredHandle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
                 ProvenanceHandle = manager.GetBufferTypeHandle<KindEntryProvenance>(false),
                 ClockHandle = manager.GetComponentTypeHandle<TimelineClock>(true),
                 Space = dense.Space,
                 DenseClock = dense.Clock,
                 Handles = handles,
                 Swapped = ids,
-                RemovedHandles = removed,
-                RemovedKinds = removedKinds,
                 NextKinds = remap ? nextKinds : default,
             }.Run(targets);
         }
@@ -93,7 +90,6 @@ namespace Tl.Unity
                 Provenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default };
             cursor.Bind(in chunk);
             var tables = Index.Tables;
-            if (RemovedKinds != 0) ClearRemovedKinds(in chunk);
             for (var row = 0; row < chunk.Count; row++)
             {
                 if (NextKinds.Length != 0 && cursor.Provenance.Length != 0)
@@ -121,20 +117,39 @@ namespace Tl.Unity
             }
         }
 
-        void ClearRemovedKinds(in ArchetypeChunk chunk)
+        [BurstCompile]
+        struct ClearRemovedKinds : IJobChunk
         {
-            var handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref RemovedHandles);
-            for (var kinds = RemovedKinds; kinds != 0; kinds &= kinds - 1)
+            [NativeDisableContainerSafetyRestriction] public KindHandleSet Handles;
+            public ulong Kinds;
+
+            internal static void Run(EntityManager manager, EntityQuery targets, in KindIndex previous, ulong removed)
             {
-                var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
-                ref var entry = ref *KindHandleSet.Entry(handles, kind);
-                ref var active = ref *KindHandleSet.Active(handles, kind);
-                if (!chunk.Has(ref entry) || !chunk.Has(ref active)) continue;
-                var rows = chunk.GetUntypedBufferAccessor(ref entry);
-                for (var row = 0; row < chunk.Count; row++)
+                var job = new ClearRemovedKinds { Kinds = removed };
+                for (var kinds = removed; kinds != 0; kinds &= kinds - 1)
                 {
-                    if (rows.GetBufferLength(row) != 0) rows.ResizeUninitialized(row, 0);
-                    chunk.SetComponentEnabled(ref active, row, false);
+                    var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                    KindHandleSet.Put(ref job.Handles, kind, manager.GetDynamicComponentTypeHandle(previous.EntryTypes[kind]),
+                        manager.GetDynamicComponentTypeHandle(previous.ActiveTypes[kind]));
+                }
+                job.Run(targets);
+            }
+
+            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
+            {
+                var handles = (KindHandleSet*)UnsafeUtility.AddressOf(ref Handles);
+                for (var kinds = Kinds; kinds != 0; kinds &= kinds - 1)
+                {
+                    var kind = (int)global::Unity.Mathematics.math.tzcnt(kinds);
+                    ref var entry = ref *KindHandleSet.Entry(handles, kind);
+                    ref var active = ref *KindHandleSet.Active(handles, kind);
+                    if (!chunk.Has(ref entry) || !chunk.Has(ref active)) continue;
+                    var rows = chunk.GetUntypedBufferAccessor(ref entry);
+                    for (var row = 0; row < chunk.Count; row++)
+                    {
+                        if (rows.GetBufferLength(row) != 0) rows.ResizeUninitialized(row, 0);
+                        chunk.SetComponentEnabled(ref active, row, false);
+                    }
                 }
             }
         }

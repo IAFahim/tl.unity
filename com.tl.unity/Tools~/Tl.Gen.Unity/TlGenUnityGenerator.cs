@@ -235,8 +235,17 @@ namespace Tl.Gen.Unity
             }
             foreach (var model in models)
                 if (model is not null)
+                {
                     foreach (var column in UnityKindJobEmitter.OwnedColumnsOf(model))
                         components.Add(column);
+                    var index = UnityKindPlan.AssignmentOf(assignments, model);
+                    if (index >= 0)
+                    {
+                        var own = kinds.Where(info => !info.Foreign && assignments[index].Kinds.Any(kind => kind.Id == info.Key)).ToList();
+                        var pulseContext = UnityKindJobEmitter.PulseContextType(model, assignments[index], own);
+                        if (pulseContext.Length != 0) components.Add(pulseContext);
+                    }
+                }
             if (components.Count != 0)
                 context.AddSource(UnityRegistrationEmitter.FileName, SourceText.From(UnityRegistrationEmitter.Emit(components, id), System.Text.Encoding.UTF8));
             if (kinds.Count != 0 || events.Count != 0)
@@ -263,6 +272,7 @@ namespace Tl.Gen.Unity
             }
             if (fusable && fused.Count != 0)
                 context.AddSource(UnityKindJobEmitter.FusedFileName, SourceText.From(UnityKindJobEmitter.EmitFused(fused), System.Text.Encoding.UTF8));
+            var pulseModels = new List<(UnitySystemModel model, SystemAssignment assignment, int index, List<UnityKindInfo> kinds)>();
             foreach (var model in models)
             {
                 if (model is null)
@@ -301,7 +311,14 @@ namespace Tl.Gen.Unity
                     }
                     context.AddSource(UnityFeedJobEmitter.FileName, SourceText.From(UnityFeedJobEmitter.Emit(model, assignments[index], index, fed, key), System.Text.Encoding.UTF8));
                 }
+                if (own.Count != 0)
+                    pulseModels.Add((model, assignments[index], index, own));
+                if (fed.Count != 0)
+                    pulseModels.Add((model, assignments[index], index, fed));
             }
+            var pendingPulses = UnityKindJobEmitter.EmitPendingPulses(id, key, pulseModels);
+            if (pendingPulses.Length != 0)
+                context.AddSource("TlUnity.PendingPulses.g.cs", SourceText.From(pendingPulses, System.Text.Encoding.UTF8));
         }
 
         static string Sanitize(string name)

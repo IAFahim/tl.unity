@@ -46,6 +46,8 @@ public int KindSlot_2;
 public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
 {
 var __count = chunk.Count;
+var __m0 = __count >= 64 ? ~0ul : (1ul << __count) - 1;
+var __m1 = __count <= 64 ? 0ul : (__count >= 128 ? ~0ul : (1ul << (__count - 64)) - 1);
 var __epl = __Keep(chunk.GetEnableableBits(ref PlayingHandle));
 var __l0 = false;
 if (chunk.Has(ref LiftEntryHandle))
@@ -68,7 +70,7 @@ if (chunk.Has(ref StatChangeEntryHandle))
 {
 __a2 = __Keep(chunk.GetEnableableBits(ref StatChangeActiveHandle));
 __e2 = __Keep(chunk.GetEnableableBits(ref StatChangeEnabledHandle));
-if (((__a2.ULong0 & ~__e2.ULong0) | (__a2.ULong1 & ~__e2.ULong1)) != 0)
+if (((__a2.ULong0 & ~__e2.ULong0 & __m0) | (__a2.ULong1 & ~__e2.ULong1 & __m1)) != 0)
 {
 var __disabledKind = KindSlot_2 != 0 ? KindSlot_2 - 2 : Index.KindOf(-1931731205);
 if (__disabledKind >= 0)
@@ -77,10 +79,9 @@ var __disabledEntries = chunk.GetBufferAccessor(ref StatChangeEntryHandle);
 var __disabledActive = chunk.GetEnabledMask(ref StatChangeActiveHandle);
 var __disabledProvenance = chunk.Has(ref ProvenanceHandle) ? chunk.GetBufferAccessor(ref ProvenanceHandle) : default;
 for (var __word = 0; __word < 2; __word++)
-for (var __bits = __word == 0 ? __a2.ULong0 & ~__e2.ULong0 : __a2.ULong1 & ~__e2.ULong1; __bits != 0; __bits &= __bits - 1)
+for (var __bits = __word == 0 ? __a2.ULong0 & ~__e2.ULong0 & __m0 : __a2.ULong1 & ~__e2.ULong1 & __m1; __bits != 0; __bits &= __bits - 1)
 {
 var __row = (__word << 6) + (int)global::Unity.Mathematics.math.tzcnt(__bits);
-if (__row >= __count) break;
 var __buffer = __disabledEntries[__row];
 var __sides = new global::Tl.Unity.KindEntrySides(__disabledProvenance.Length == 0 ? default : __disabledProvenance[__row], __disabledKind);
 __sides.Clear();

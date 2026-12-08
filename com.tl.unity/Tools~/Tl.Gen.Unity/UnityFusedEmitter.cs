@@ -240,8 +240,11 @@ namespace Tl.Gen.Unity
                 W(writer, "var __a" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Active" + g + ") : default;");
                 W(writer, "var __e" + g + " = __h" + g + " ? chunk.GetEnableableBits(ref Enabled" + g + ") : default;");
                 if (!kinds[g].Span)
+                {
                     EmitDropDisabledPulses(writer, kinds[g].Info, "Kid" + g, "__a" + g, "__e" + g, "Entry" + g, "Active" + g,
                         "(Skip >> " + kinds[g].System + " & 1) == 0 && ");
+                    W(writer, "if ((Skip >> " + kinds[g].System + " & 1) == 0) __a" + g + " = new global::Unity.Burst.Intrinsics.v128(__a" + g + ".ULong0 & __e" + g + ".ULong0, __a" + g + ".ULong1 & __e" + g + ".ULong1);");
+                }
                 W(writer, "__l0 |= __a" + g + ".ULong0;");
                 W(writer, "__l1 |= __a" + g + ".ULong1;");
             }
@@ -529,7 +532,7 @@ namespace Tl.Gen.Unity
                     EmitLanePush(writer, g);
                     W(writer, "}");
                     W(writer, "}");
-                    W(writer, "else if (!__on)");
+                    W(writer, "else if (!__ok" + g + " && " + BitOf("__e" + g) + ")");
                     W(writer, "{");
                     EmitLaneSpill(writer, kind, g);
                     W(writer, "}");

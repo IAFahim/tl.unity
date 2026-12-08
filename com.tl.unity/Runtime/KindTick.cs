@@ -1091,8 +1091,8 @@ namespace Tl.Unity
         }
 
         static bool IsPendingPulse(global::Tl.KindEntryFlags flags)
-            => (flags & global::Tl.KindEntryFlags.Pulse) != 0 &&
-                (flags & (global::Tl.KindEntryFlags.Ready | global::Tl.KindEntryFlags.Deferred)) != 0;
+            => (flags & (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready | global::Tl.KindEntryFlags.Span)) ==
+                (global::Tl.KindEntryFlags.Pulse | global::Tl.KindEntryFlags.Ready);
 
         internal void FlushDeferred(int row)
         {
@@ -1130,6 +1130,7 @@ namespace Tl.Unity
                     UnsafeUtility.MemCpy(dst + Index->ValueOffset(hit.Kind), values->Data + (long)(first + i) * values->Stride, values->Stride);
                 }
                 if (old == 0) SetActive(row, hit.Kind, true);
+                MarkSlow(hit.Kind);
             }
             pending.Clear();
         }

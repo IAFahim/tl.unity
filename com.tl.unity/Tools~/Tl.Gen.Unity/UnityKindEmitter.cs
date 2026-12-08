@@ -189,7 +189,7 @@ namespace Tl.Gen.Unity
                 for (var c = 0; c < assignments[a].Consumers.Count; c++)
                     if (FoldOf(assignments[a].Consumers[c]) != null && !assignments[a].Consumers[c].IsMarker)
                         folds.Add((assignments[a].Consumers[c], a, c));
-            W(writer, "public sealed class TlUnityModule_" + id + " : global::Tl.ITlModule, global::Tl.Unity.IKindModule");
+            W(writer, "public sealed partial class TlUnityModule_" + id + " : global::Tl.ITlModule, global::Tl.Unity.IKindModule");
             W(writer, "{");
             W(writer, "public int PairCount { get { return " + folds.Count + "; } }");
             W(writer, "public ulong PairKey(int index)");

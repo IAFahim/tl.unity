@@ -38,6 +38,7 @@ namespace Tl.Unity
         readonly global::Tl.LibrarySettings _settings;
         global::Tl.TimelineWorld _world;
         KindIndex _kinds;
+        IReadOnlyList<Action<EntityManager, KindIndex, ulong, global::Tl.ParamRows>> _pulseMaterializers;
         PublishedTables _retired;
         World _publisher;
         Entity _publishedEntity;
@@ -61,6 +62,8 @@ namespace Tl.Unity
 
         public bool IsLoaded => _world != null;
 
+        internal bool HasUnpublishedRevision => IsLoaded && _kinds.Stamp != _publishedStamp;
+
         public byte[] Bytes { get; private set; }
 
         public TimelineLibrary Component => new TimelineLibrary { View = _world.View, Kinds = _kinds, Generation = Generation };
@@ -79,7 +82,6 @@ namespace Tl.Unity
 
         public IEnumerable<KeyValuePair<Hash128, ushort>> Ids => _ids;
 
-        internal uint PublishedStamp => _publishedStamp;
         public List<ushort> Swapped { get; } = new List<ushort>();
 
         public static TlLibrary FromBytes(byte[] library)
@@ -115,47 +117,55 @@ namespace Tl.Unity
                 ResetDispatch();
             var wasPublished = previous.Kinds.Publication != 0 && previous.Kinds.Publication == previous.Generation;
             var migrate = wasPublished && previous.Kinds.Stamp != _kinds.Stamp;
-            using var deferredQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<DeferredKindPulse>()
+            using var deferredQuery = new EntityQueryBuilder(Allocator.Temp).WithAll<DeferredKindPulse>()
                 .WithOptions(EntityQueryOptions.IncludeDisabledEntities).Build(manager);
-            using var cells = new NativeHashMap<long, int>(0, Allocator.TempJob);
-            using var pending = migrate ? new KindIndex.PendingPulses(in previous.Kinds, in _kinds, cells) : null;
-            pending?.Prepare(manager, deferredQuery, previous.Generation);
-            if (swapped == null && _publisher == manager.World && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
-                swapped = SwapsSincePublication();
-            var nextKinds = pending?.NextKinds ?? default;
-            TlTimelineSwapJob.Run(manager, _kinds, swapped, in previous.Kinds, nextKinds);
-            var component = Component;
-            component.Generation = KindStamps.Next();
-            component.Kinds.Publication = component.Generation;
-            if (!deferredQuery.IsEmptyIgnoreFilter)
-                new KindIndex.RemapDeferredPulses
-                {
-                    Handle = manager.GetBufferTypeHandle<DeferredKindPulse>(false),
-                    Cells = cells,
-                    NextKinds = nextKinds,
-                    PreviousGeneration = wasPublished ? previous.Generation : 0,
-                    Generation = component.Generation,
-                    Migrate = migrate,
-                }.ScheduleParallel(deferredQuery, default).Complete();
-            if (replacing)
-                manager.SetComponentData(entity, component);
-            else
+            var pending = new KindIndex.PendingPulses(in previous.Kinds, in _kinds, migrate);
+            try
             {
-                if (entity == Entity.Null)
-                    entity = manager.CreateEntity(typeof(TlOwnedLibraryHolder));
-                if (!manager.HasComponent<TimelineStep>(entity))
-                    manager.AddComponentData(entity, new TimelineStep { Forward = true });
-                if (!manager.HasBuffer<ClosedPlayback>(entity))
-                    manager.AddBuffer<ClosedPlayback>(entity);
-                manager.AddComponentData(entity, component);
+                pending.Prepare(manager, deferredQuery, previous.Generation);
+                if (swapped == null && _publisher == manager.World && _publishedStamp != 0 && previous.Kinds.Stamp == _publishedStamp)
+                    swapped = SwapsSincePublication();
+                if (migrate)
+                    MaterializePendingPulses(manager, in previous.Kinds, pending.NextKinds);
+                TlTimelineSwapJob.Run(manager, _kinds, swapped, in previous.Kinds, pending.NextKinds);
+                var component = Component;
+                component.Generation = KindStamps.Next();
+                component.Kinds.Publication = component.Generation;
+                pending.RemapDeferred(manager, deferredQuery, wasPublished ? previous.Generation : 0, component.Generation, migrate);
+                if (replacing)
+                    manager.SetComponentData(entity, component);
+                else
+                {
+                    if (entity == Entity.Null)
+                        entity = manager.CreateEntity(typeof(TlOwnedLibraryHolder));
+                    if (!manager.HasComponent<TimelineStep>(entity))
+                        manager.AddComponentData(entity, new TimelineStep { Forward = true });
+                    if (!manager.HasBuffer<ClosedPlayback>(entity))
+                        manager.AddBuffer<ClosedPlayback>(entity);
+                    manager.AddComponentData(entity, component);
+                }
+                pending.Commit();
+                ReleaseRetired();
+                _publisher = manager.World;
+                _publishedEntity = entity;
+                _publishedStamp = _kinds.Stamp;
+                Generation = component.Generation;
+                return entity;
             }
-            pending?.Commit();
-            ReleaseRetired();
-            _publisher = manager.World;
-            _publishedEntity = entity;
-            _publishedStamp = _kinds.Stamp;
-            Generation = component.Generation;
-            return entity;
+            finally { pending.Dispose(); }
+        }
+
+        void MaterializePendingPulses(EntityManager manager, in KindIndex previous, FixedList512Bytes<int> nextKinds)
+        {
+            var kinds = 0ul;
+            for (var kind = 0; kind < nextKinds.Length; kind++)
+                if (nextKinds[kind] >= 0 && (previous.Bound >> kind & 1) != 0 && previous.NeedsBufferScan(kind))
+                    kinds |= 1ul << kind;
+            if (kinds == 0) return;
+            using var query = manager.CreateEntityQuery(typeof(TimelineParams));
+            var parameters = TimelineParams.Of(query, in previous);
+            foreach (var materialize in _pulseMaterializers)
+                materialize(manager, previous, kinds, parameters);
         }
 
         unsafe void ResetDispatch() => _kinds.ResetDispatch();
@@ -421,7 +431,9 @@ namespace Tl.Unity
                 world = new global::Tl.TimelineWorld(bytes);
                 kinds = KindIndex.Build(world.View, world);
                 built = true;
-                kinds.Bind(KindRegistry.Discover());
+                var registry = KindRegistry.Discover();
+                kinds.Bind(registry);
+                _pulseMaterializers = registry.PulseMaterializers;
             }
             catch (Exception e) when (e is ArgumentException || e is InvalidOperationException)
             {

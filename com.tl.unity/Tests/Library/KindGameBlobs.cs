@@ -20,7 +20,8 @@ namespace Tl.Unity.Library.Tests
 
         public KindGameBlobs(uint tickRate = 0, uint vaultDuration = 4, int vaultStamina = 0,
             uint staminaAt = 0, bool shiftCatalog = false, float waltzSpeed = 7f, int jumpStamina = -1,
-            bool omitVaultKinds = false, bool omitAllKinds = false, bool bindVaultStamina = false, int vaultMarker = 0, bool bindStompDamage = false, int stompDamage = 25)
+            bool omitVaultKinds = false, bool omitAllKinds = false, bool bindVaultStamina = false, int vaultMarker = 0, bool bindStompDamage = false,
+            int stompDamage = 25, bool omitSecondStompClip = false)
         {
             var fixture = KindGameFixture.Load();
             Names = fixture.Names;
@@ -57,6 +58,8 @@ namespace Tl.Unity.Library.Tests
                 }
                 if (Names[i] == "stomp")
                 {
+                    if (omitSecondStompClip)
+                        timeline.Tracks[0].Clips.RemoveAt(1);
                     if (bindStompDamage)
                         bindings = new[] { new TlTimelineParam { Name = "delta", Type = ParamType.Int, Track = 0, ClipStart = 2, Width = 4 } };
                     if (stompDamage != 25)

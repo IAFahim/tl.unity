@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Tl.Gen.Tlb;
 using Unity.Entities;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 using UnityEngine.Timeline;
 using EntitiesHash = Unity.Entities.Hash128;
@@ -324,10 +326,16 @@ namespace Tl.Unity.Editor
 
         static HashSet<string> TestKindAssembliesThatDoNotFit(KindRegistry registry, HashSet<string> kindAssemblies)
         {
-            var tests = kindAssemblies.Where(TestOnly).ToList();
-            var leftOut = WithWholeFeeds(registry, tests.Where(OfThisPackage));
+            var tests = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var project in CompilationPipeline.GetProjects(ProjectTarget.Editor))
+            {
+                if (!kindAssemblies.Contains(project.name)) continue;
+                var path = TestAssemblyDefinition(project);
+                if (path != null) tests.Add(project.name, path);
+            }
+            var leftOut = WithWholeFeeds(registry, tests.Where(pair => pair.Value.StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal)).Select(pair => pair.Key));
             if (registry.Count - KindsFrom(registry, leftOut) > MostKinds)
-                leftOut = WithWholeFeeds(registry, tests);
+                leftOut = WithWholeFeeds(registry, tests.Keys);
             var testKinds = KindsFrom(registry, leftOut);
             if (testKinds > 0)
                 Debug.Log("Tl: " + testKinds + " test-only kinds from " + string.Join(", ", leftOut.OrderBy(a => a, StringComparer.Ordinal)) + " are left out of the timeline kinds, because with them this project has " + registry.Count + " kinds and Tl allows " + MostKinds + ". Timelines that use them play without those kinds; tests that need them are skipped.");
@@ -367,25 +375,30 @@ namespace Tl.Unity.Editor
             return count;
         }
 
-        static bool OfThisPackage(string assembly) =>
-            (UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly) ?? "").StartsWith("Packages/com.tl.unity/", StringComparison.Ordinal);
-
-        static bool TestOnly(string assembly)
+        static string TestAssemblyDefinition(ProjectInfo project)
         {
-            var asmdef = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly);
-            if (string.IsNullOrEmpty(asmdef))
-                return false;
-            var file = FileUtil.GetPhysicalPath(asmdef);
-            if (!System.IO.File.Exists(file))
-                return false;
-            var constraints = JsonUtility.FromJson<AsmdefTestMarks>(System.IO.File.ReadAllText(file));
-            return constraints.defineConstraints != null && constraints.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
-                || constraints.optionalUnityReferences != null && constraints.optionalUnityReferences.Contains("TestAssemblies");
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in project.sourceFileRelativePaths)
+                for (var directory = Path.GetDirectoryName(source); !string.IsNullOrEmpty(directory) && visited.Add(directory); directory = Path.GetDirectoryName(directory))
+                {
+                    var physical = FileUtil.GetPhysicalPath(directory);
+                    if (!Directory.Exists(physical)) continue;
+                    foreach (var file in Directory.EnumerateFiles(physical, "*.asmdef"))
+                    {
+                        var marks = JsonUtility.FromJson<AsmdefTestMarks>(File.ReadAllText(file));
+                        if (marks.name != project.name) continue;
+                        var testOnly = marks.defineConstraints != null && marks.defineConstraints.Contains("UNITY_INCLUDE_TESTS")
+                            || marks.optionalUnityReferences != null && marks.optionalUnityReferences.Contains("TestAssemblies");
+                        return testOnly ? directory.Replace('\\', '/') + "/" + Path.GetFileName(file) : null;
+                    }
+                }
+            return null;
         }
 
         [Serializable]
         sealed class AsmdefTestMarks
         {
+            public string name;
             public string[] defineConstraints;
             public string[] optionalUnityReferences;
         }
