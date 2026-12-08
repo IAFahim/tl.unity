@@ -161,6 +161,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             EmitFusedFill(writer, systems, kinds);
             EmitFusedJob(writer, systems, shapes, kinds, columns, sourceColumns);
+            EmitFusedSettle(writer);
             EmitFusedEntry(writer, systems, kinds, columns);
             W(writer, "}");
             return writer.ToString().Replace("\r\n", "\n");
@@ -434,6 +435,47 @@ namespace Tl.Gen.Unity
                 W(writer, "}");
                 W(writer, "}");
             }
+            W(writer, "}");
+            W(writer, "}");
+        }
+
+        static void EmitFusedSettle(StringBuilder writer)
+        {
+            W(writer, "[BurstCompile]");
+            W(writer, "internal unsafe struct TlFusedSettleJob : IJobChunk");
+            W(writer, "{");
+            W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.DenseSpace* Space;");
+            W(writer, "public ushort Clock;");
+            W(writer, "public BufferTypeHandle<global::Tl.Unity.Playback> PlaybackHandle;");
+            W(writer, "public ComponentTypeHandle<global::Tl.Unity.TimelineHorizon> HorizonHandle;");
+            W(writer, "public ComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk> SettleChunkHandle;");
+            W(writer, "public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)");
+            W(writer, "{");
+            W(writer, "var __pbro = chunk.GetBufferAccessorRO(ref PlaybackHandle);");
+            W(writer, "var __count = chunk.Count;");
+            W(writer, "ulong __s0 = 0, __s1 = 0;");
+            W(writer, "for (var __row = 0; __row < __count; __row++)");
+            W(writer, "{");
+            W(writer, "var __b = __pbro[__row];");
+            W(writer, "if (!global::Tl.Unity.DenseSlots.IsDense((global::Tl.Playback*)__b.GetUnsafeReadOnlyPtr(), __b.Length)) continue;");
+            W(writer, "if (__row < 64) __s0 |= 1ul << __row; else __s1 |= 1ul << (__row - 64);");
+            W(writer, "}");
+            W(writer, "if ((__s0 | __s1) == 0) return;");
+            W(writer, "var __pb = chunk.GetBufferAccessor(ref PlaybackHandle);");
+            W(writer, "for (var __b = __s0; __b != 0; __b &= __b - 1) { var __row = (int)global::Unity.Mathematics.math.tzcnt(__b); var __buf = __pb[__row]; global::Tl.Unity.DenseSlots.Settle(Space, (global::Tl.Playback*)__buf.GetUnsafePtr(), __buf.Length, Clock); }");
+            W(writer, "for (var __b = __s1; __b != 0; __b &= __b - 1) { var __row = 64 + (int)global::Unity.Mathematics.math.tzcnt(__b); var __buf = __pb[__row]; global::Tl.Unity.DenseSlots.Settle(Space, (global::Tl.Playback*)__buf.GetUnsafePtr(), __buf.Length, Clock); }");
+            W(writer, "if (chunk.Has(ref HorizonHandle))");
+            W(writer, "{");
+            W(writer, "var __h = (byte*)chunk.GetComponentDataPtrRW(ref HorizonHandle);");
+            W(writer, "for (var __b = __s0; __b != 0; __b &= __b - 1) __h[(int)global::Unity.Mathematics.math.tzcnt(__b)] = 0;");
+            W(writer, "for (var __b = __s1; __b != 0; __b &= __b - 1) __h[64 + (int)global::Unity.Mathematics.math.tzcnt(__b)] = 0;");
+            W(writer, "}");
+            W(writer, "if (chunk.HasChunkComponent(ref SettleChunkHandle))");
+            W(writer, "{");
+            W(writer, "ref var __info = ref chunk.GetChunkComponentDataRW(ref SettleChunkHandle);");
+            W(writer, "__info.Dense0 = 0;");
+            W(writer, "__info.Dense1 = 0;");
+            W(writer, "}");
             W(writer, "}");
             W(writer, "}");
         }
@@ -811,10 +853,12 @@ namespace Tl.Gen.Unity
             W(writer, "EntityQuery _query;");
             W(writer, "EntityQuery _dense;");
             W(writer, "DynamicComponentTypeHandle _playback;");
+            W(writer, "BufferTypeHandle<global::Tl.Unity.Playback> _playbackRW;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying> _playing;");
             W(writer, "EntityTypeHandle _entities;");
             W(writer, "BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> _provenance;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk> _denseChunk;");
+            W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelineHorizon> _horizon;");
             foreach (var column in columns)
                 W(writer, "ComponentTypeHandle<" + column.Type + "> _" + column.Handle + ";");
             for (var g = 0; g < kinds.Count; g++)
@@ -839,10 +883,12 @@ namespace Tl.Gen.Unity
             W(writer, "builder.Dispose();");
             W(writer, "_dense = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.TimelineDense>().WithOptions(EntityQueryOptions.IncludeSystems).Build(ref state);");
             W(writer, "_playback = state.GetDynamicComponentTypeHandle(ComponentType.ReadOnly<global::Tl.Unity.Playback>());");
+            W(writer, "_playbackRW = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(false);");
             W(writer, "_playing = state.GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>(true);");
             W(writer, "_entities = state.GetEntityTypeHandle();");
             W(writer, "_provenance = state.GetBufferTypeHandle<global::Tl.Unity.KindEntryProvenance>(false);");
             W(writer, "_denseChunk = state.GetComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk>(false);");
+            W(writer, "_horizon = state.GetComponentTypeHandle<global::Tl.Unity.TimelineHorizon>(false);");
             foreach (var column in columns)
                 W(writer, "_" + column.Handle + " = state.GetComponentTypeHandle<" + column.Type + ">(" + (column.Writable ? "false" : "true") + ");");
             for (var g = 0; g < kinds.Count; g++)
@@ -858,6 +904,8 @@ namespace Tl.Gen.Unity
             W(writer, "var dense = index.Dense;");
             W(writer, "if (dense == null || !dense->Fits || (!DenseEnabled && !dense->Ready) || _dense.IsEmptyIgnoreFilter)");
             W(writer, "return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
+            W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
+            W(writer, "if (Skip == 0 && dense->WalkSequence == __dense.Sequence && (dense->Lanes & ~global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense)->WalkedLanes) == 0) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             for (var g = 0; g < kinds.Count; g++)
                 W(writer, "var __kid" + g + " = index.KindOf(" + KindId(kinds[g].Info.Key) + ");");
             var spans = kinds.FindAll(k => k.Span);
@@ -913,7 +961,6 @@ namespace Tl.Gen.Unity
                 if (kinds[g].Lane == "int") W(writer, "if (__fits && __kid" + g + " >= 0) ((uint*)&__ints)[index.Values[__kid" + g + "].Front >> 2] = ~0u;");
             }
             var hasPulses = kinds.Exists(k => !k.Span);
-            W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
             W(writer, "var __clock = __dense.Clock;");
             W(writer, "var __step = forward ? 1 : -1;");
             if (hasPulses) W(writer, "var __handledLanes = 0ul;");
@@ -997,6 +1044,14 @@ namespace Tl.Gen.Unity
             W(writer, "}");
             W(writer, "JobHandle ScheduleUnfused(ref SystemState state, global::Tl.LibraryView view, global::Tl.Unity.KindIndex index, bool forward, JobHandle dependsOn)");
             W(writer, "{");
+            W(writer, "var __space = _dense.IsEmptyIgnoreFilter ? default : _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
+            W(writer, "if (__space.Space != null)");
+            W(writer, "{");
+            W(writer, "_playbackRW.Update(ref state);");
+            W(writer, "_horizon.Update(ref state);");
+            W(writer, "_denseChunk.Update(ref state);");
+            W(writer, "dependsOn = new TlFusedSettleJob { Space = __space.Space, Clock = __space.Clock, PlaybackHandle = _playbackRW, HorizonHandle = _horizon, SettleChunkHandle = _denseChunk }.ScheduleParallel(_query, dependsOn);");
+            W(writer, "}");
             for (var s = 0; s < systems.Count; s++)
                 W(writer, "if ((Skip >> " + s + " & 1) == 0) dependsOn = _system" + s + ".Schedule(ref state, view, index, forward, dependsOn);");
             W(writer, "return dependsOn;");

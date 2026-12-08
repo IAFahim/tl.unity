@@ -37,7 +37,7 @@ namespace Tl.Unity
             FixedList512Bytes<int> nextKinds)
         {
             using var targets = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>()
-                .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
+                .WithOptions(EntityQueryOptions.IncludePrefab | EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IgnoreComponentEnabledState).Build(manager);
             if (targets.IsEmptyIgnoreFilter) return;
             using var ids = new NativeArray<ushort>(swapped?.Count ?? 1, Allocator.TempJob);
             var values = (ushort*)ids.GetUnsafePtr();
@@ -110,7 +110,20 @@ namespace Tl.Unity
                     var side = (s.Flags & global::Tl.PlaybackFlags.HasSideState) != 0;
                     if (!dense && !swapped && !side) continue;
                     if (!dense) TimelineTicks.Decode(cells + i, clock);
-                    if (swapped) touched |= global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i);
+                    if (swapped)
+                    {
+                        var sides = cursor.Side(row);
+                        var key = side ? sides.Read(i).InstanceKey : 0u;
+                        if (global::Tl.KindRules.Rebind(in tables, ref cursor, row, ref s, i))
+                        {
+                            touched = true;
+                            if (key != 0)
+                            {
+                                sides.SetKey(i, key);
+                                s.Flags |= global::Tl.PlaybackFlags.HasSideState;
+                            }
+                        }
+                    }
                     else if (side) cursor.SetHistory(row, i, default);
                     TimelineTicks.Encode(cells + i, clock);
                 }

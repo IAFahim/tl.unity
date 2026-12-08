@@ -14,11 +14,25 @@ namespace Tl.Unity
     }
 
     [InternalBufferCapacity(0)]
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 80)]
     public struct PlaybackSideState : IBufferElementData
     {
-        public global::Tl.MotionHistory History;
-        public uint InstanceKey;
-        public byte Slot;
+        [System.Runtime.InteropServices.FieldOffset(0)] public global::Tl.MotionHistory History;
+        [System.Runtime.InteropServices.FieldOffset(20)] int _ownerIndex;
+        [System.Runtime.InteropServices.FieldOffset(36)] int _ownerVersion;
+        [System.Runtime.InteropServices.FieldOffset(72)] public uint InstanceKey;
+        [System.Runtime.InteropServices.FieldOffset(76)] public byte Slot;
+
+        internal readonly bool BelongsTo(Entity entity) => _ownerIndex == entity.Index && _ownerVersion == entity.Version;
+
+        internal readonly global::Tl.MotionHistory HistoryFor(Entity entity)
+            => BelongsTo(entity) ? History : default;
+
+        internal void Stamp(Entity entity)
+        {
+            _ownerIndex = entity.Index;
+            _ownerVersion = entity.Version;
+        }
     }
 
     [InternalBufferCapacity(0)]
@@ -140,6 +154,7 @@ namespace Tl.Unity
 
         public void Insert(int index, int length)
         {
+            if (!_items.IsCreated) return;
             for (var i = 1; i < _items.Length; i++)
             {
                 var item = _items[i];

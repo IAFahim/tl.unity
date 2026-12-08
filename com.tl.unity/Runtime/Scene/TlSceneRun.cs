@@ -53,10 +53,11 @@ namespace Tl.Unity
                         manager.GetBuffer<TimelineRequest>(rows[request.Entity]).Add(new TimelineRequest { Slot = -1, Timeline = request.Target, At = request.Value, Op = request.Op });
                 group.Update();
                 manager.CompleteAllTrackedJobs();
+                var generation = TimelineSlots.PublishedGeneration(manager);
                 for (var e = 0; e < rows.Length; e++)
                 {
                     var count = TimelineTicks.Read(manager, rows[e], real, KindSlots.MaxSlots);
-                    TimelineSlots.Hash(ref hash, manager, rows[e], real, count);
+                    TimelineSlots.Hash(ref hash, manager, rows[e], real, count, generation);
                     foreach (var type in columns)
                     {
                         var size = UnsafeUtility.SizeOf(type);

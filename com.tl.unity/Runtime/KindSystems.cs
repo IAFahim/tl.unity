@@ -104,18 +104,15 @@ namespace Tl.Unity
         int _requestOrderVersion;
         uint _glideGeneration;
         ulong _glideIndex;
-        DenseSpace* _space;
-        EntityQuery _bare, _noSide, _noCrossings, _noDeferred, _noProvenance;
+        SystemHandle _denseHandle;
+        TimelineDenseStateSystem* _denseState;
+        EntityQuery _leaving, _bare, _noSide, _noCrossings, _noDeferred, _noProvenance;
         ComponentTypeHandle<TimelineDenseChunk> _denseChunkHandle;
         ComponentTypeHandle<TimelineParamRow> _paramRowHandle;
         EntityQuery _params;
-        ulong _spaceIndex;
-        uint _spaceGeneration;
-        bool _spaceStale;
         NativeQueue<Entity> _resets;
         NativeHashSet<Entity> _resetSet;
 
-        [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
             _tick = TimelineKindTick.Create();
@@ -124,13 +121,29 @@ namespace Tl.Unity
             state.EntityManager.AddComponentData(state.SystemHandle, _tick);
             state.EntityManager.AddComponentData(state.SystemHandle, new TimelineKindClock());
             state.EntityManager.AddComponentData(state.SystemHandle, TimelineGlide.Default);
-            state.EntityManager.AddComponentData(state.SystemHandle, new TimelineDense());
+            _denseHandle = state.World.GetOrCreateSystem<TimelineDenseStateSystem>();
+            _denseState = (TimelineDenseStateSystem*)UnsafeUtility.AddressOf(ref state.WorldUnmanaged.GetUnsafeSystemRef<TimelineDenseStateSystem>(_denseHandle));
             _query = new EntityQueryBuilder(Allocator.Temp)
                 .WithAllRW<Playback>()
                 .WithAllRW<TimelineRequest>()
                 .WithAllRW<TimelinePlaying>()
                 .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(ref state);
+            _leaving = new EntityQueryBuilder(Allocator.Temp)
+                .WithAllRW<Playback>()
+                .WithAny<Disabled, Prefab>()
+                .WithOptions(EntityQueryOptions.IncludeDisabledEntities | EntityQueryOptions.IncludePrefab | EntityQueryOptions.IgnoreComponentEnabledState)
+                .AddAdditionalQuery()
+                .WithAllRW<Playback>()
+                .WithAbsent<TimelinePlaying>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
+                .AddAdditionalQuery()
+                .WithAllRW<Playback>()
+                .WithAbsent<TimelineRequest>()
+                .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
+                .Build(ref state);
+            _leaving.SetChangedVersionFilter(ComponentType.ReadOnly<Playback>());
+            _leaving.AddOrderVersionFilter();
             _bare = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<Playback, TimelineRequest, TimelinePlaying>()
                 .WithNoneChunkComponent<TimelineDenseChunk>()
@@ -172,8 +185,6 @@ namespace Tl.Unity
             _tick.Dispose();
             _resets.Dispose();
             _resetSet.Dispose();
-            DenseSpace.Release(_space);
-            _space = null;
         }
 
         void Bind(ref SystemState state, in KindIndex index)
@@ -228,14 +239,14 @@ namespace Tl.Unity
             _entityHandle.Update(ref state);
             var clock = state.EntityManager.GetComponentData<TimelineKindClock>(state.SystemHandle);
             var now = (ushort)((clock.Now + 1) & TimelineTicks.Mask);
-            var dense = state.EntityManager.GetComponentData<TimelineDense>(state.SystemHandle);
+            var dense = state.EntityManager.GetComponentData<TimelineDense>(_denseHandle);
             var denseStep = SystemAPI.GetSingleton<TimelineStep>().Forward ? 1 : -1;
             var denseForget = dense.Direction != denseStep;
             var walked = index.Dense != null && index.Dense->WalkSequence == dense.Sequence;
             var recoverLanes = index.Dense != null ? (walked ? index.Dense->Lanes & ~index.Dense->Dispatch.WalkedLanes : index.Dense->Lanes) : 0ul;
             var needRecover = (!walked || recoverLanes != 0) && dense.Space != null && index.Dense != null && index.Dense->Ready && !index.Dense->DispatchingCarriedPulses &&
-                _spaceIndex == identity && _spaceGeneration == library.Generation;
-            var inlineRecover = needRecover && !_spaceStale && _space != null && index.Dense->BuiltEpoch == index.Dense->TableEpoch;
+                _denseState->Index == identity && _denseState->Generation == library.Generation;
+            var inlineRecover = needRecover && !_denseState->Stale && _denseState->Space != null && index.Dense->BuiltEpoch == index.Dense->TableEpoch;
             if (needRecover && !inlineRecover)
                 state.Dependency = new KindRecoverDensePulsesJob
                 {
@@ -247,12 +258,38 @@ namespace Tl.Unity
                     Lanes = recoverLanes,
                     Wrap = !walked,
                 }.ScheduleParallel(_query, state.Dependency);
-            if (_spaceStale)
+            if (dense.Space != null && !_leaving.IsEmptyIgnoreFilter)
+            {
+                if (needRecover)
+                    state.Dependency = new KindDenseLeaveRecoverJob
+                    {
+                        Index = index,
+                        Space = dense.Space,
+                        PlaybackHandle = _playbackHandle,
+                        HorizonHandle = _horizonHandle,
+                        EntityHandle = _entityHandle,
+                        Clock = dense.Clock,
+                        Step = dense.Direction,
+                        Lanes = recoverLanes,
+                        Wrap = !walked,
+                    }.ScheduleParallel(_leaving, state.Dependency);
+                else
+                    state.Dependency = new KindDenseLeaveJob
+                    {
+                        Space = dense.Space,
+                        PlaybackHandle = _playbackHandle,
+                        HorizonHandle = _horizonHandle,
+                        Clock = dense.Clock,
+                    }.ScheduleParallel(_leaving, state.Dependency);
+            }
+            if (_denseState->Stale)
             {
                 state.CompleteDependency();
-                DenseSpace.Release(_space);
-                _space = null;
-                _spaceStale = false;
+                dense.Space = null;
+                state.EntityManager.SetComponentData(_denseHandle, dense);
+                DenseSpace.Release(_denseState->Space);
+                _denseState->Space = null;
+                _denseState->Stale = false;
             }
             if (index.Dense != null && index.Dense->BuiltEpoch != index.Dense->TableEpoch)
             {
@@ -260,16 +297,16 @@ namespace Tl.Unity
                 KindDense.Refresh(ref index);
                 denseForget = true;
             }
-            if (_space != null && (_spaceIndex != identity || _spaceGeneration != library.Generation))
+            if (_denseState->Space != null && (_denseState->Index != identity || _denseState->Generation != library.Generation))
             {
                 denseForget = true;
-                _spaceStale = true;
+                _denseState->Stale = true;
             }
-            else if (_space == null && index.Dense != null && index.Dense->Ready)
+            else if (_denseState->Space == null && index.Dense != null && index.Dense->Ready)
             {
-                _space = DenseSpace.Of(index.Dense, index.Timelines, index.TimelineCount);
-                _spaceIndex = identity;
-                _spaceGeneration = library.Generation;
+                _denseState->Space = DenseSpace.Of(index.Dense, index.Timelines, index.TimelineCount);
+                _denseState->Index = identity;
+                _denseState->Generation = library.Generation;
             }
             var stepDir = SystemAPI.GetSingleton<TimelineStep>().Forward ? 1 : -1;
             var limit = (int)state.EntityManager.GetComponentData<TimelineGlide>(state.SystemHandle).Limit;
@@ -325,10 +362,10 @@ namespace Tl.Unity
                 HorizonLimit = limit,
                 ForgetHorizons = forget,
                 Dense = index.Dense,
-                Space = _space,
+                Space = _denseState->Space,
                 DenseFrom = dense.Clock,
                 DenseSequence = dense.Sequence,
-                DenseReady = !_spaceStale && _space != null,
+                DenseReady = !_denseState->Stale && _denseState->Space != null,
                 DenseForget = denseForget,
                 Walked = walked,
                 RecoverDense = inlineRecover,
@@ -366,7 +403,11 @@ namespace Tl.Unity
                 }
                 senders->Clear();
             }
-            state.EntityManager.SetComponentData(state.SystemHandle, new TimelineDense { Clock = (ushort)(dense.Clock + denseStep), Direction = (sbyte)denseStep, Sequence = dense.Sequence + 1, Space = _space });
+            dense.Clock = (ushort)(dense.Clock + denseStep);
+            dense.Direction = (sbyte)denseStep;
+            dense.Sequence++;
+            dense.Space = _denseState->Space;
+            state.EntityManager.SetComponentData(_denseHandle, dense);
             *_tick.Last = dependency;
             state.Dependency = dependency;
         }

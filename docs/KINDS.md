@@ -274,3 +274,6 @@ every entity's cues per step: `11390137040212972464`, equal to the plain C#
 host (the .NET `Tl.Core` host) running the same script on the plain sample.
 That script exercises `OnClipStart`; the `OnClipEnd` and `ExecuteActive`
 paths follow the same rules but have no Unity test yet.
+
+
+Unity snapshots now write format 7. Readers still accept released formats 4, 5, and 6. Format 7 stores both the dense lane mask and portable return-point side records. Old readers cannot restore a format 7 snapshot; update snapshot producers and consumers together.

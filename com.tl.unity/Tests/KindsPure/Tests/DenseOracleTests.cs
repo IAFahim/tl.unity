@@ -7,6 +7,22 @@ using Unity.Entities;
 
 namespace KindPure
 {
+    [DisableAutoCreation]
+    public unsafe partial struct DenseReadOnDestroy : ISystem
+    {
+        public Entity Row;
+        public NativeArray<int> Observed;
+
+        public void OnDestroy(ref SystemState state)
+        {
+            if (!Observed.IsCreated) return;
+            var playback = new global::Tl.Playback { Tick = ushort.MaxValue };
+            Observed[0] = TimelineTicks.Read(state.EntityManager, Row, &playback, 1);
+            Observed[1] = playback.Tick;
+            Observed[2] = TimelineTicks.Dense(state.EntityManager).Space == null ? 0 : 1;
+        }
+    }
+
     [TestFixture]
     public class DenseOracleTests
     {
@@ -499,12 +515,12 @@ namespace KindPure
             Assert.AreEqual(73, world.ObservedHealth);
         }
 
-        static unsafe KindPureDispatch.DispatchWorld WarmHitAtTick3(byte[] library, bool dense, bool wrappers = false)
+        static unsafe KindPureDispatch.DispatchWorld WarmHitAtTick3(byte[] library, bool dense, bool wrappers = false, uint key = 1)
         {
             var world = new KindPureDispatch.DispatchWorld(library, dense, wrappers);
             var playback = stackalloc global::Tl.Playback[1];
             for (var i = 0; i < 4; i++) world.Step(true);
-            world.Entities.GetBuffer<TimelineRequest>(world.Row).Add(TimelineRequest.Start(0, 1, 0, 1));
+            world.Entities.GetBuffer<TimelineRequest>(world.Row).Add(TimelineRequest.Start(0, 1, 0, key));
             for (var i = 0; i < 3; i++) world.Step(true);
             Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Row, playback, 1));
             Assert.AreEqual(2, playback[0].Tick);
@@ -585,10 +601,12 @@ namespace KindPure
                 UnsafeUtility.MemCpy(data + offset, &entity, sizeof(Entity));
         }
 
-        [Test]
-        public unsafe void V6SnapshotRoundTripsAndReplaysPendingPulseLanesBitExactly()
+        [TestCase(6)]
+        [TestCase(7)]
+        public unsafe void SnapshotRoundTripsAndReplaysPendingPulseLanesBitExactly(int format)
         {
-            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true);
+            const uint key = 0x73355a61u;
+            using var world = WarmHitAtTick3(KindPureDispatch.DispatchWorld.Library(), true, key: key);
             world.Schedule(1ul);
             Assert.AreEqual(100, world.Health);
             var index = world.LibrarySingleton.Kinds;
@@ -602,7 +620,11 @@ namespace KindPure
             {
                 Assert.IsTrue(snapshotter.Capture(world.Entities, ref pending));
                 var pendingBytes = pending.Data.AsArray().ToArray();
-                Assert.AreEqual(6, System.BitConverter.ToUInt16(pendingBytes, sizeof(uint)));
+                Assert.AreEqual(7, System.BitConverter.ToUInt16(pendingBytes, sizeof(uint)));
+                var sides = world.Entities.GetBuffer<PlaybackSideState>(world.Row, true);
+                Assert.AreEqual(1, sides.Length);
+                Assert.AreEqual(key, sides[0].InstanceKey);
+                if (format == 6) WriteReleasedFormatSix(ref pending, key, sides[0]);
                 ReplaySkippedDamage(world, in index, damage);
                 Assert.IsTrue(snapshotter.Capture(world.Entities, ref replayed));
                 var replayedBytes = replayed.Data.AsArray().ToArray();
@@ -623,6 +645,29 @@ namespace KindPure
                 replayed.Dispose();
                 snapshotter.Dispose();
             }
+        }
+
+        static unsafe void WriteReleasedFormatSix(ref TimelineSnapshot snapshot, uint key, PlaybackSideState raw)
+        {
+            const int imageSize = 59;
+            var source = (byte*)snapshot.Data.GetUnsafeReadOnlyPtr();
+            var offset = -1;
+            for (var i = 5; i + imageSize <= snapshot.Length; i++)
+            {
+                if (*(uint*)(source + i) != key || source[i - 5] != 1 || *(int*)(source + i - 4) != 1)
+                    continue;
+                Assert.AreEqual(-1, offset);
+                offset = i;
+            }
+            Assert.GreaterOrEqual(offset, 0);
+            var copy = TimelineSnapshot.Create(Allocator.Persistent, snapshot.Length + sizeof(PlaybackSideState) - imageSize);
+            copy.Data.AddRange(source, offset);
+            copy.Data.AddRange((byte*)&raw, sizeof(PlaybackSideState));
+            var tail = offset + imageSize;
+            copy.Data.AddRange(source + tail, snapshot.Length - tail);
+            *(ushort*)((byte*)copy.Data.GetUnsafePtr() + sizeof(uint)) = 6;
+            snapshot.Dispose();
+            snapshot = copy;
         }
 
         static unsafe int CountPendingHits(in KindIndex index, int kind)
@@ -656,13 +701,14 @@ namespace KindPure
             try
             {
                 Assert.IsTrue(snapshotter.Capture(world.Entities, ref snapshot));
-                var savedDense = world.Entities.GetComponentData<TimelineDense>(world.TickHandle);
+                using var denseQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<TimelineDense>().WithOptions(EntityQueryOptions.IncludeSystems).Build(world.Entities);
+                var savedDense = denseQuery.GetSingleton<TimelineDense>();
                 Assert.IsTrue(savedDense.Space != null);
                 try
                 {
                     var missingSpace = savedDense;
                     missingSpace.Space = null;
-                    world.Entities.SetComponentData(world.TickHandle, missingSpace);
+                    denseQuery.SetSingleton(missingSpace);
 
                     var slot = stackalloc global::Tl.Playback[1];
                     Assert.Throws<InvalidOperationException>(() => TimelineTicks.Read(world.Entities, world.Row, slot, 1));
@@ -673,7 +719,7 @@ namespace KindPure
                 }
                 finally
                 {
-                    world.Entities.SetComponentData(world.TickHandle, savedDense);
+                    denseQuery.SetSingleton(savedDense);
                 }
 
                 Assert.IsTrue(snapshotter.Restore(world.Entities, in snapshot));
@@ -1013,6 +1059,504 @@ namespace KindPure
         }
 
         [Test]
+        public unsafe void RecreatingTheTickSystemKeepsDenseTicksAcrossANextReturn()
+        {
+            using var uninterrupted = new PureWorld(1, _first, true);
+            using var recreated = new PureWorld(1, _first, true);
+            foreach (var world in new[] { uninterrupted, recreated })
+            {
+                world.Start(0, PureControls.Arc, 17);
+                for (var step = 0; step < 8; step++) world.Step(true);
+                Assert.AreEqual(1, world.DenseRows());
+                Assert.AreEqual(8, TimelineTicks.Dense(world.Entities).Clock);
+                var slot = default(global::Tl.Playback);
+                Assert.AreEqual(1, TimelineTicks.Read(world.Entities, world.Rows[0], &slot, 1));
+                Assert.AreEqual(PureControls.Walk, slot.Timeline);
+                Assert.AreEqual(4, slot.Tick);
+                Assert.AreEqual(PureControls.Arc, world.Entities.GetBuffer<PlaybackSideState>(world.Rows[0], true)[0].History.Predecessor);
+            }
+
+            recreated.RecreateTickSystem();
+            var dense = TimelineTicks.Dense(recreated.Entities);
+            Assert.AreEqual(8, dense.Clock);
+            Assert.AreEqual(8u, dense.Sequence);
+            Assert.AreEqual("", FirstDifference(recreated, uninterrupted, 0));
+            var expectedTicks = new[] { 5, 4, 3, 2, 1, 0, 19, 18 };
+            var actual = default(global::Tl.Playback);
+            for (var step = 0; step < expectedTicks.Length; step++)
+            {
+                uninterrupted.Step(step == 0);
+                recreated.Step(step == 0);
+                Assert.AreEqual("", FirstDifference(recreated, uninterrupted, step + 1));
+                Assert.AreEqual(uninterrupted.Hash(), recreated.Hash());
+                Assert.AreEqual(1, TimelineTicks.Read(recreated.Entities, recreated.Rows[0], &actual, 1));
+                Assert.AreEqual(step < 6 ? PureControls.Walk : PureControls.Arc, actual.Timeline);
+                Assert.AreEqual(expectedTicks[step], actual.Tick);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void ATeardownReaderSeesSettledTicksOrAnEmptyResult(bool createdBeforeTick)
+        {
+            var world = new World("Dense teardown");
+            var reader = createdBeforeTick ? world.CreateSystem<DenseReadOnDestroy>() : default;
+            using var game = new PureWorld(1, _first, null, false, PureRows.Eager, true, world);
+            if (!createdBeforeTick) reader = world.CreateSystem<DenseReadOnDestroy>();
+            game.Start(0, PureControls.Arc, 17);
+            for (var step = 0; step < 8; step++) game.Step(true);
+            Assert.AreEqual(1, game.DenseRows());
+            game.World.DestroySystem(game.TickHandle);
+            var expected = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(game.Entities, game.Rows[0], &expected, 1));
+            Assert.AreEqual(4, expected.Tick);
+
+            using var observed = new NativeArray<int>(3, Allocator.Persistent);
+            ref var system = ref world.Unmanaged.GetUnsafeSystemRef<DenseReadOnDestroy>(reader);
+            system.Row = game.Rows[0];
+            system.Observed = observed;
+            world.Dispose();
+
+            Assert.AreEqual(createdBeforeTick ? 0 : 1, observed[2]);
+            Assert.AreEqual(createdBeforeTick ? 0 : 1, observed[0]);
+            Assert.AreEqual(createdBeforeTick ? ushort.MaxValue : expected.Tick, observed[1]);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void FusedUpdatesWithoutAFreshTickMatchTheExplicitConsumer(bool destroyTick)
+        {
+            using var dense = new PureWorld(1, _first, true);
+            using var plain = new PureWorld(1, _first, false);
+            foreach (var game in new[] { dense, plain })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 4; step++) game.Step(true);
+            }
+            Assert.AreEqual("", FirstDifference(dense, plain, 4));
+            Assert.AreEqual(1, dense.DenseRows());
+            var pulse = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(dense.Entities, dense.Rows[0], &pulse, 1));
+            Assert.AreEqual(12, pulse.Tick);
+            var stamina = dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value;
+            Assert.AreEqual(3, stamina);
+
+            if (destroyTick)
+            {
+                dense.World.DestroySystem(dense.TickHandle);
+                plain.World.DestroySystem(plain.TickHandle);
+            }
+            for (var update = 0; update < 2; update++)
+            {
+                dense.MovementHandle.Update(dense.World.Unmanaged);
+                plain.MovementHandle.Update(plain.World.Unmanaged);
+                Assert.AreEqual("", FirstDifference(dense, plain, update));
+                Assert.AreEqual(stamina, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+                Assert.AreEqual(stamina, plain.Entities.GetComponentData<Movement_StaminaData>(plain.Rows[0]).Value.Value);
+                var actual = default(global::Tl.Playback);
+                Assert.AreEqual(1, TimelineTicks.Read(dense.Entities, dense.Rows[0], &actual, 1));
+                Assert.AreEqual(pulse, actual);
+            }
+        }
+
+        [Test]
+        public unsafe void RepeatedConsumerUpdatesAfterSkippedKindsMatchPlain()
+        {
+            using var dense = new PureWorld(1, _first, true);
+            using var plain = new PureWorld(1, _first, false);
+            foreach (var game in new[] { dense, plain })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            for (var update = 0; update < 3; update++)
+            {
+                dense.MovementHandle.Update(dense.World.Unmanaged);
+                plain.MovementHandle.Update(plain.World.Unmanaged);
+                Assert.AreEqual("", FirstDifference(dense, plain, update));
+                Assert.AreEqual(3, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            }
+            Assert.AreEqual(0, dense.DenseRows());
+            for (var step = 0; step < 4; step++)
+            {
+                dense.Step(true);
+                plain.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, 10 + step));
+            }
+        }
+
+        [Test]
+        public unsafe void ConsumerUpdateWithoutFreshTickAtClockThirtyReadsInBounds()
+        {
+            using var dense = new PureWorld(1, _first, true);
+            using var plain = new PureWorld(1, _first, false);
+            for (var step = 0; step < 30; step++)
+            {
+                dense.Step(true);
+                plain.Step(true);
+            }
+            Assert.AreEqual(30, TimelineTicks.Dense(dense.Entities).Clock);
+            foreach (var game in new[] { dense, plain })
+            {
+                game.Start(0, PureControls.Arc, 10);
+                game.Step(true);
+                game.Step(true);
+            }
+            Assert.AreEqual(32, TimelineTicks.Dense(dense.Entities).Clock);
+            Assert.AreEqual(1, dense.DenseRows());
+            for (var update = 0; update < 2; update++)
+            {
+                dense.MovementHandle.Update(dense.World.Unmanaged);
+                plain.MovementHandle.Update(plain.World.Unmanaged);
+                Assert.AreEqual("", FirstDifference(dense, plain, update));
+            }
+            for (var step = 0; step < 4; step++)
+            {
+                dense.Step(true);
+                plain.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, 10 + step));
+            }
+        }
+
+        [Test]
+        public void DenseSnapshotRollbackOneStepReplaysTheOwedPulse()
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, control, dense })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            Assert.AreEqual(0, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                dense.Entities.CompleteAllTrackedJobs();
+                Assert.IsTrue(snapshotter.Capture(dense.Entities, ref snapshot));
+                dense.Step(true);
+                Assert.AreEqual(3, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+                Assert.IsTrue(snapshotter.Restore(dense.Entities, in snapshot));
+                Assert.AreEqual(0, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            }
+            finally
+            {
+                snapshotter.Dispose();
+                snapshot.Dispose();
+            }
+            for (var step = 0; step < 7; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                dense.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, step));
+                Assert.AreEqual("", FirstDifference(dense, control, step));
+                if (step == 0) Assert.AreEqual(3, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            }
+        }
+
+        [Test]
+        public void DenseSnapshotRestoreAfterConsumingAnOwedPulseReplaysIt()
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, control, dense })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                dense.Entities.CompleteAllTrackedJobs();
+                Assert.IsTrue(snapshotter.Capture(dense.Entities, ref snapshot));
+                dense.MovementHandle.Update(dense.World.Unmanaged);
+                Assert.AreEqual(3, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+                Assert.IsTrue(snapshotter.Restore(dense.Entities, in snapshot));
+                Assert.AreEqual(0, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            }
+            finally
+            {
+                snapshotter.Dispose();
+                snapshot.Dispose();
+            }
+            foreach (var game in new[] { plain, control, dense })
+                game.MovementHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(3, dense.Entities.GetComponentData<Movement_StaminaData>(dense.Rows[0]).Value.Value);
+            Assert.AreEqual("", FirstDifference(dense, plain, 0));
+            Assert.AreEqual("", FirstDifference(dense, control, 0));
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                dense.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, step + 1));
+                Assert.AreEqual("", FirstDifference(dense, control, step + 1));
+            }
+        }
+
+        static Entity MovedRow(PureWorld destination, NativeArray<Entity> moved)
+        {
+            var found = Entity.Null;
+            var rows = 0;
+            foreach (var entity in moved)
+                if (destination.Entities.HasBuffer<Playback>(entity))
+                {
+                    found = entity;
+                    rows++;
+                }
+            Assert.AreEqual(1, rows);
+            return found;
+        }
+
+        static unsafe string Describe(PureWorld game, Entity row)
+        {
+            game.Entities.CompleteAllTrackedJobs();
+            var motion = game.Entities.GetComponentData<Movement_MotionData>(row).Value;
+            var slot = default(global::Tl.Playback);
+            var count = TimelineTicks.Read(game.Entities, row, &slot, 1);
+            return "stamina " + game.Entities.GetComponentData<Movement_StaminaData>(row).Value.Value +
+                " health " + game.Entities.GetComponentData<Vitals_HealthData>(row).Value.Value +
+                " motion " + motion.X + "," + motion.Y +
+                " slots " + count + " timeline " + slot.Timeline + " tick " + slot.Tick + " flags " + slot.Flags;
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void ATransferAfterATickWithoutTheKindWalkAppliesTheOwedPulseOnce(bool copy)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var source = new PureWorld(1, _first, true);
+            using var destination = new PureWorld(0, _first, true);
+            foreach (var game in new[] { plain, control, source })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+            }
+            Assert.AreEqual(1, source.DenseRows());
+            var owed = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(source.Entities, source.Rows[0], &owed, 1));
+            Assert.AreEqual(12, owed.Tick);
+            var before = Describe(source, source.Rows[0]);
+
+            Entity transferred;
+            if (copy)
+            {
+                using var originals = new NativeArray<Entity>(source.Rows, Allocator.Temp);
+                using var copies = new NativeArray<Entity>(1, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(destination.Entities, source.Entities, originals, copies);
+                Assert.AreEqual(1, source.DenseRows());
+                transferred = copies[0];
+            }
+            else
+            {
+                using var rows = source.Entities.CreateEntityQuery(typeof(Playback));
+                TimelineTicks.MoveEntitiesFrom(destination.Entities, out var moved, source.Entities, rows);
+                using var movedRows = moved;
+                transferred = MovedRow(destination, movedRows);
+            }
+
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                destination.Step(true);
+                if (copy) source.Step(true);
+                var expected = Describe(plain, plain.Rows[0]);
+                if (step == 0) Assert.AreNotEqual(before, expected);
+                Assert.AreEqual(expected, Describe(control, control.Rows[0]), "control, step " + step);
+                Assert.AreEqual(expected, Describe(destination, transferred), "transferred row, step " + step);
+                if (copy) Assert.AreEqual(expected, Describe(source, source.Rows[0]), "source row, step " + step);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void ARestoreBetweenTheTickAndTheConsumerAppliesTheOwedPulseOnce(bool consumedBeforeCapture)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, dense })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            if (consumedBeforeCapture)
+                foreach (var game in new[] { plain, dense })
+                    game.MovementHandle.Update(game.World.Unmanaged);
+
+            var snapshotter = new TimelineSnapshotter();
+            var snapshot = TimelineSnapshot.Create(Allocator.Persistent, 4096);
+            try
+            {
+                dense.Entities.CompleteAllTrackedJobs();
+                Assert.IsTrue(snapshotter.Capture(dense.Entities, ref snapshot));
+                Assert.IsTrue(snapshotter.Restore(dense.Entities, in snapshot));
+            }
+            finally
+            {
+                snapshotter.Dispose();
+                snapshot.Dispose();
+            }
+
+            if (!consumedBeforeCapture)
+                foreach (var game in new[] { plain, dense })
+                    game.MovementHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(Describe(plain, plain.Rows[0]), Describe(dense, dense.Rows[0]));
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual(Describe(plain, plain.Rows[0]), Describe(dense, dense.Rows[0]), "step " + step);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void DenseRowsThatLeaveTheTickQueryStayAtTheirTick(bool prefab)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, dense })
+            {
+                for (var step = 0; step < 8; step++)
+                {
+                    if (step == 3) game.Start(0, PureControls.Walk, 0);
+                    game.Step(true);
+                }
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            var type = prefab ? ComponentType.ReadWrite<Prefab>() : ComponentType.ReadWrite<Disabled>();
+            var frozen = Describe(plain, plain.Rows[0]);
+            foreach (var game in new[] { plain, dense }) game.Entities.AddComponent(game.Rows[0], type);
+            for (var step = 0; step < 45; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual(frozen, Describe(plain, plain.Rows[0]));
+                Assert.AreEqual(frozen, Describe(dense, dense.Rows[0]), "step " + step);
+            }
+            Assert.AreEqual(0, dense.DenseRows());
+            if (prefab) return;
+            foreach (var game in new[] { plain, dense }) game.Entities.RemoveComponent(game.Rows[0], type);
+            for (var step = 0; step < 30; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, step));
+            }
+        }
+
+        [Test]
+        public unsafe void ADenseRowThatLeavesTheQueryBeforeItsConsumerStillReceivesTheOwedPulse()
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, dense })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+                game.Entities.AddComponent<Disabled>(game.Rows[0]);
+                game.Step(true);
+                game.Step(true);
+                game.Entities.RemoveComponent<Disabled>(game.Rows[0]);
+            }
+            Assert.AreEqual("", FirstDifference(dense, plain, 0));
+            for (var step = 0; step < 8; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, step + 1));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DenseTransfersUseTheSourceClockIncludingPrefabsAtPublish(bool prefab)
+            => CompareDenseTransfer(prefab, prefab);
+
+        [Test]
+        public void ANoOpPrefabRepublishKeepsTheCopiedTickAdvancing()
+            => CompareDenseTransfer(true, false);
+
+        unsafe void CompareDenseTransfer(bool prefab, bool replaceLibrary)
+        {
+            using var controlReplacement = replaceLibrary ? TlLibrary.FromBytes(_first) : null;
+            using var destinationReplacement = replaceLibrary ? TlLibrary.FromBytes(_first) : null;
+            using var control = new PureWorld(1, _first, true);
+            using var source = new PureWorld(1, _first, true);
+            using var destination = new PureWorld(0, _first, true);
+            foreach (var game in new[] { control, source })
+            {
+                for (var step = 0; step < 8; step++)
+                {
+                    if (step == (prefab ? 0 : 3)) game.Start(0, prefab ? PureControls.Arc : PureControls.Walk, prefab ? (ushort)17 : (ushort)0);
+                    game.Step(true);
+                }
+                Assert.AreEqual(1, game.DenseRows());
+                if (prefab) game.Entities.AddComponent<Prefab>(game.Rows[0]);
+            }
+            for (var step = 0; step < 12; step++) destination.Step(true);
+            Assert.AreEqual(8, TimelineTicks.Dense(source.Entities).Clock);
+            Assert.AreEqual(12, TimelineTicks.Dense(destination.Entities).Clock);
+            Entity transferred;
+            if (prefab)
+            {
+                using var originals = new NativeArray<Entity>(source.Rows, Allocator.Temp);
+                using var copies = new NativeArray<Entity>(1, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(destination.Entities, source.Entities, originals, copies);
+                Assert.IsTrue(destination.Entities.HasComponent<Prefab>(copies[0]));
+                if (replaceLibrary)
+                {
+                    controlReplacement.Publish(control.Entities);
+                    destinationReplacement.Publish(destination.Entities);
+                }
+                else
+                {
+                    control.HotSwapLibrary(false);
+                    destination.HotSwapLibrary(false);
+                }
+                control.Rows[0] = control.Entities.Instantiate(control.Rows[0]);
+                transferred = destination.Entities.Instantiate(copies[0]);
+            }
+            else
+            {
+                using var rows = source.Entities.CreateEntityQuery(typeof(Playback));
+                TimelineTicks.MoveEntitiesFrom(destination.Entities, out var moved, source.Entities, rows);
+                using var movedRows = moved;
+                transferred = MovedRow(destination, movedRows);
+            }
+
+            var expected = default(global::Tl.Playback);
+            var actual = default(global::Tl.Playback);
+            for (var step = 0; step < 4; step++)
+            {
+                Assert.AreEqual(1, TimelineTicks.Read(control.Entities, control.Rows[0], &expected, 1));
+                Assert.AreEqual(1, TimelineTicks.Read(destination.Entities, transferred, &actual, 1));
+                Assert.AreEqual(PureControls.Walk, actual.Timeline);
+                Assert.AreEqual(replaceLibrary && step > 0 ? 3 + step : 4 + step, actual.Tick,
+                    "step " + step + ", control tick " + expected.Tick);
+                Assert.AreEqual(expected, actual);
+                control.Step(true);
+                destination.Step(true);
+            }
+        }
+
+        [Test]
         public unsafe void DenseRewindAppliesTheAuthoredPulseOnArrivalAtTickZero()
         {
             using var dense = new PureWorld(1, PureControls.TickZeroLibrary(), true);
@@ -1221,6 +1765,237 @@ namespace KindPure
             }
             UnityEngine.Debug.Log("TlDenseOracle: equalPriorities denseRowSteps=" + denseRowSteps + " of " + Rows * Steps);
             Assert.Greater(denseRowSteps * 2, Rows * Steps, "only " + denseRowSteps + " of " + Rows * Steps + " row-steps ran dense, so the vector Pick never met a tie");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void AWarmDestinationAppliesTransferredOwedPulsesOnImmediateConsumerUpdate(bool copy)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var source = new PureWorld(1, _first, true);
+            using var destination = new PureWorld(0, _first, true);
+            destination.Step(true);
+            destination.Step(true);
+            using (var libraries = destination.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
+            {
+                var dstIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
+                Assert.IsFalse(dstIndex.NeedsBufferScan(dstIndex.KindOf(StatChangeKind.Id)));
+            }
+            foreach (var game in new[] { plain, control, source })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+            }
+            Assert.AreEqual(1, source.DenseRows());
+            Entity transferred;
+            if (copy)
+            {
+                using var originals = new NativeArray<Entity>(source.Rows, Allocator.Temp);
+                using var copies = new NativeArray<Entity>(1, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(destination.Entities, source.Entities, originals, copies);
+                transferred = copies[0];
+            }
+            else
+            {
+                using var rows = source.Entities.CreateEntityQuery(typeof(Playback));
+                TimelineTicks.MoveEntitiesFrom(destination.Entities, out var moved, source.Entities, rows);
+                using var movedRows = moved;
+                transferred = MovedRow(destination, movedRows);
+            }
+            foreach (var game in new[] { plain, control, destination })
+                game.MovementHandle.Update(game.World.Unmanaged);
+            if (copy) source.MovementHandle.Update(source.World.Unmanaged);
+            var expectedImmediate = Describe(plain, plain.Rows[0]);
+            Assert.AreEqual(3, destination.Entities.GetComponentData<Movement_StaminaData>(transferred).Value.Value);
+            Assert.AreEqual(expectedImmediate, Describe(control, control.Rows[0]));
+            Assert.AreEqual(expectedImmediate, Describe(destination, transferred));
+            if (copy) Assert.AreEqual(expectedImmediate, Describe(source, source.Rows[0]));
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                destination.Step(true);
+                if (copy) source.Step(true);
+                var expected = Describe(plain, plain.Rows[0]);
+                Assert.AreEqual(expected, Describe(control, control.Rows[0]), "control, step " + step);
+                Assert.AreEqual(expected, Describe(destination, transferred), "destination, step " + step);
+                if (copy) Assert.AreEqual(expected, Describe(source, source.Rows[0]), "source, step " + step);
+            }
+        }
+
+        [Test]
+        public unsafe void SettleForTransferOnAWarmWorldAppliesOwedPulsesOnNextConsumerUpdate()
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var source = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, control, source })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+            }
+            using (var libraries = source.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
+            {
+                var srcIndex = libraries.GetSingleton<TimelineLibrary>().Kinds;
+                Assert.IsFalse(srcIndex.NeedsBufferScan(srcIndex.KindOf(StatChangeKind.Id)));
+            }
+            foreach (var game in new[] { plain, control, source })
+                game.Step(true, true, runKinds: false);
+            using (var rows = new NativeArray<Entity>(source.Rows, Allocator.Temp))
+                TimelineTicks.SettleForTransfer(source.Entities, rows);
+            Assert.AreEqual(0, source.DenseRows());
+            foreach (var game in new[] { plain, control, source })
+                game.MovementHandle.Update(game.World.Unmanaged);
+            Assert.AreEqual(3, source.Entities.GetComponentData<Movement_StaminaData>(source.Rows[0]).Value.Value);
+            Assert.AreEqual("", FirstDifference(source, plain, 0));
+            Assert.AreEqual("", FirstDifference(source, control, 0));
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                source.Step(true);
+                Assert.AreEqual("", FirstDifference(source, plain, step + 1));
+                Assert.AreEqual("", FirstDifference(source, control, step + 1));
+            }
+        }
+
+        [TestCase(false, 0)]
+        [TestCase(true, 0)]
+        [TestCase(false, 1)]
+        [TestCase(true, 1)]
+        [TestCase(false, 2)]
+        [TestCase(true, 2)]
+        public unsafe void ATransferWithAQueuedRequestHandlesOwedPulsesLikePlain(bool copy, int variant)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var control = new PureWorld(1, _first, true);
+            using var source = new PureWorld(1, _first, true);
+            using var destination = new PureWorld(0, _first, true);
+            destination.Step(true);
+            destination.Step(true);
+            using (var srcLib = source.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
+            using (var dstLib = destination.Entities.CreateEntityQuery(typeof(TimelineLibrary)))
+                Assert.AreNotEqual(srcLib.GetSingleton<TimelineLibrary>().Generation, dstLib.GetSingleton<TimelineLibrary>().Generation);
+            foreach (var game in new[] { plain, control, source })
+            {
+                game.Start(0, PureControls.Loop, 9);
+                for (var step = 0; step < 3; step++) game.Step(true);
+                game.Step(true, true, runKinds: false);
+                if (variant == 0) game.Request(0, global::Tl.RequestOp.Start, PureControls.Walk, 0);
+                else if (variant == 1) game.Request(0, global::Tl.RequestOp.Seek, PureControls.Loop, 5);
+                else game.Request(0, global::Tl.RequestOp.Reset, 0, 0);
+            }
+            Entity transferred;
+            if (copy)
+            {
+                using var originals = new NativeArray<Entity>(source.Rows, Allocator.Temp);
+                using var copies = new NativeArray<Entity>(1, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(destination.Entities, source.Entities, originals, copies);
+                transferred = copies[0];
+            }
+            else
+            {
+                using var rows = source.Entities.CreateEntityQuery(typeof(Playback));
+                TimelineTicks.MoveEntitiesFrom(destination.Entities, out var moved, source.Entities, rows);
+                using var movedRows = moved;
+                transferred = MovedRow(destination, movedRows);
+            }
+            for (var step = 0; step < 6; step++)
+            {
+                plain.Step(true);
+                control.Step(true);
+                destination.Step(true);
+                if (copy) source.Step(true);
+                var expected = Describe(plain, plain.Rows[0]);
+                if (step == 0)
+                    Assert.AreEqual(variant == 0 ? 3 : 0, destination.Entities.GetComponentData<Movement_StaminaData>(transferred).Value.Value);
+                Assert.AreEqual(expected, Describe(control, control.Rows[0]), "control, step " + step);
+                Assert.AreEqual(expected, Describe(destination, transferred), "destination, step " + step);
+                if (copy) Assert.AreEqual(expected, Describe(source, source.Rows[0]), "source, step " + step);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LeavingChunksKeepUnchangedPlaybackAndHorizonVersionsAcrossTicks(bool prefab)
+        {
+            using var world = new PureWorld(1, _first, null, false, PureRows.Glide, true);
+            var entities = world.Entities;
+            var leaveTag = prefab ? ComponentType.ReadWrite<Prefab>() : ComponentType.ReadWrite<Disabled>();
+            var untouched = entities.CreateEntity(typeof(Playback), typeof(TimelineHorizon), leaveTag);
+            entities.CompleteAllTrackedJobs();
+            var pbHandle = entities.GetBufferTypeHandle<Playback>(true);
+            var hzHandle = entities.GetComponentTypeHandle<TimelineHorizon>(true);
+            var untouchedChunk = entities.GetChunk(untouched);
+            var untouchedPbVer = untouchedChunk.GetChangeVersion(ref pbHandle);
+            var untouchedHzVer = untouchedChunk.GetChangeVersion(ref hzHandle);
+
+            for (var step = 0; step < 8; step++)
+            {
+                if (step == 3) world.Start(0, PureControls.Walk, 0);
+                world.Step(true);
+            }
+            Assert.AreEqual(1, world.DenseRows());
+            entities.AddComponent(world.Rows[0], leaveTag);
+            world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(0, world.DenseRows());
+            Assert.AreEqual(0, entities.GetComponentData<TimelineHorizon>(world.Rows[0]).Steps);
+            var settledChunk = entities.GetChunk(world.Rows[0]);
+            var settledPbVer = settledChunk.GetChangeVersion(ref pbHandle);
+            var settledHzVer = settledChunk.GetChangeVersion(ref hzHandle);
+
+            for (var step = 0; step < 10; step++) world.Step(true);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(untouchedPbVer, untouchedChunk.GetChangeVersion(ref pbHandle));
+            Assert.AreEqual(untouchedHzVer, untouchedChunk.GetChangeVersion(ref hzHandle));
+            Assert.AreEqual(settledPbVer, settledChunk.GetChangeVersion(ref pbHandle));
+            Assert.AreEqual(settledHzVer, settledChunk.GetChangeVersion(ref hzHandle));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void DenseRowsLosingPlayingOrRequestLeaveTheDensePath(bool removePlaying)
+        {
+            using var plain = new PureWorld(1, _first, false);
+            using var dense = new PureWorld(1, _first, true);
+            foreach (var game in new[] { plain, dense })
+            {
+                for (var step = 0; step < 8; step++)
+                {
+                    if (step == 3) game.Start(0, PureControls.Walk, 0);
+                    game.Step(true);
+                }
+            }
+            Assert.AreEqual(1, dense.DenseRows());
+            var frozen = default(global::Tl.Playback);
+            Assert.AreEqual(1, TimelineTicks.Read(plain.Entities, plain.Rows[0], &frozen, 1));
+            var removedType = removePlaying ? ComponentType.ReadWrite<TimelinePlaying>() : ComponentType.ReadWrite<TimelineRequest>();
+            foreach (var game in new[] { plain, dense }) game.Entities.RemoveComponent(game.Rows[0], removedType);
+
+            var expected = default(global::Tl.Playback);
+            var actual = default(global::Tl.Playback);
+            for (var step = 0; step < 10; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual(0, dense.DenseRows());
+                Assert.AreEqual(1, TimelineTicks.Read(plain.Entities, plain.Rows[0], &expected, 1));
+                Assert.AreEqual(1, TimelineTicks.Read(dense.Entities, dense.Rows[0], &actual, 1));
+                Assert.AreEqual(frozen.Tick, actual.Tick, "step " + step);
+                Assert.AreEqual(expected, actual, "step " + step);
+                Assert.AreEqual(Describe(plain, plain.Rows[0]), Describe(dense, dense.Rows[0]), "describe step " + step);
+            }
+
+            foreach (var game in new[] { plain, dense }) game.Entities.AddComponent(game.Rows[0], removedType);
+            for (var step = 0; step < 10; step++)
+            {
+                plain.Step(true);
+                dense.Step(true);
+                Assert.AreEqual("", FirstDifference(dense, plain, 10 + step));
+            }
         }
 
         static int Health(PureWorld world, int row) => world.Entities.GetComponentData<Vitals_HealthData>(world.Rows[row]).Value.Value;

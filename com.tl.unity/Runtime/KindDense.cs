@@ -10,6 +10,7 @@ namespace Tl.Unity
     {
         public ushort Clock;
         public sbyte Direction;
+        internal bool Retired;
         public uint Sequence;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
     }
@@ -73,7 +74,9 @@ namespace Tl.Unity
             var duration = Duration[t];
             var tick = reverse ? duration - 1 - j : j;
             if (tick == duration) return 0;
-            return (ushort)(tick == -1 ? duration - 1 : tick);
+            if (tick == -1) return (ushort)(duration - 1);
+            if (tick < 0) return 0;
+            return (ushort)(tick >= duration ? Math.Max(0, duration - 1) : tick);
         }
     }
 
@@ -123,6 +126,19 @@ namespace Tl.Unity
             SetDue(slot, (ushort)(to + step * (int)(record & GapMask)), ExactEnd(record, slot->Flags));
         }
 
+        internal static void Recovery(KindDense* dense, int step, out uint* leave, out byte* table)
+        {
+            var reverseOffset = step > 0 ? 0 : dense->Rows;
+            leave = dense->Leave + reverseOffset;
+            table = dense->Table + (long)reverseOffset * dense->Stride + dense->CellLane;
+        }
+
+        internal static uint OwedCell(KindDense* dense, global::Tl.Playback* slot, uint* leave, byte* table, ushort from, ushort clock, int step, ulong lanes, bool wrap)
+        {
+            if (wrap && DueOf(slot) == clock) Wrap(slot, leave, from, clock, step);
+            return lanes == 0 ? 0u : *(uint*)(table + (long)(ushort)(slot->Tick + clock) * dense->Stride);
+        }
+
         public static void Settle(DenseSpace* space, global::Tl.Playback* slots, int count, ushort clock)
         {
             for (var i = 0; i < count; i++)
@@ -144,6 +160,35 @@ namespace Tl.Unity
         {
             UnsafeUtility.MemCpy(into, slots, (long)count * sizeof(global::Tl.Playback));
             if (space != null && IsDense(into, count)) Settle(space, into, count, clock);
+        }
+    }
+
+    [DisableAutoCreation]
+    [global::Unity.Burst.BurstCompile]
+    internal unsafe partial struct TimelineDenseStateSystem : ISystem
+    {
+        internal DenseSpace* Space;
+        internal ulong Index;
+        internal uint Generation;
+        internal bool Stale;
+
+        [global::Unity.Burst.BurstCompile]
+        public void OnCreate(ref SystemState state)
+        {
+            state.EntityManager.AddComponentData(state.SystemHandle, new TimelineDense());
+        }
+
+        [global::Unity.Burst.BurstCompile]
+        public void OnDestroy(ref SystemState state)
+        {
+            if (Space == null) return;
+            state.EntityManager.CompleteAllTrackedJobs();
+            var dense = state.EntityManager.GetComponentData<TimelineDense>(state.SystemHandle);
+            dense.Space = null;
+            dense.Retired = true;
+            state.EntityManager.SetComponentData(state.SystemHandle, dense);
+            DenseSpace.Release(Space);
+            Space = null;
         }
     }
 
