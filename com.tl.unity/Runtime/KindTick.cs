@@ -40,7 +40,7 @@ namespace Tl.Unity
             {
                 var buffer = playbacks[row];
                 var slots = (global::Tl.Playback*)buffer.GetUnsafePtr();
-                if (!DenseSlots.IsDense(slots, buffer.Length) || DenseSlots.TakeExactPulses(slots)) continue;
+                if (!DenseSlots.IsDense(slots, buffer.Length) || DenseSlots.HasExactPulses(slots)) continue;
                 for (var i = 0; i < buffer.Length; i++)
                 {
                     var slot = slots + i;
@@ -573,6 +573,7 @@ namespace Tl.Unity
                     var checkCells = (admittedWord >> bit & 1) == 0 ? cells : null;
                     if (DenseSlots.IsDense(raw, n))
                     {
+                        DenseSlots.TakeExactPulses(raw);
                         if (!settleAll && !pending && StepDense(raw, n, leave, from, to, checkCells)) continue;
                         if (DenseSlots.IsDense(raw, n)) DenseSlots.Settle(Space, raw, n, from);
                         if (horizons != null) horizons[row] = 0;
@@ -592,6 +593,7 @@ namespace Tl.Unity
                             continue;
                         }
                     }
+                    sink.QueuedKinds = 0;
                     if (!global::Tl.KindRules.TickEntity(in tables, raw, n, ref ctx, row, StepDir, ref sink))
                     {
                         ctx.SetPlaying(ref PlayingHandle, row, false);
@@ -601,7 +603,7 @@ namespace Tl.Unity
                     raw = (global::Tl.Playback*)buffer.GetUnsafePtr();
                     n = buffer.Length;
                     var sampled = ctx.Copies != null && ctx.Copies[row].Copies != 0;
-                    if (ready && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells))
+                    if (ready && sink.QueuedKinds == 0 && !sampled && !ctx.HasEntries(row, ~Dense->Lanes) && Densify(raw, n, leave, to, cells))
                     {
                         if (horizons != null) horizons[row] = 0;
                     }
@@ -1212,6 +1214,7 @@ namespace Tl.Unity
         public Entity* Entities;
         public int ThreadIndex;
         public bool IsActive;
+        public ulong QueuedKinds;
 
         public bool Active => IsActive;
 
@@ -1222,7 +1225,9 @@ namespace Tl.Unity
             if ((Cursor->Reach & (1ul << kind)) == 0 || !Cursor->IsEnabled(row, kind)) return false;
             if (Entities == null) Entities = (Entity*)Cursor->Chunk.GetNativeArray(EntityHandle).GetUnsafeReadOnlyPtr();
             var timeline = ((global::Tl.Playback*)Cursor->Playbacks[row].GetUnsafeReadOnlyPtr())[slot].Timeline;
-            return Cursor->Index->PushPulse(kind, ThreadIndex, in Cursor->Chunk, Entities[row], row, cell, timeline, (byte)slot, provenance);
+            if (!Cursor->Index->PushPulse(kind, ThreadIndex, in Cursor->Chunk, Entities[row], row, cell, timeline, (byte)slot, provenance)) return false;
+            QueuedKinds |= 1ul << kind;
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1230,6 +1235,7 @@ namespace Tl.Unity
         {
             if (Entities == null) return;
             Cursor->Index->RewindPulse(kind, ThreadIndex, Entities[row]);
+            QueuedKinds &= ~(1ul << kind);
         }
     }
 }

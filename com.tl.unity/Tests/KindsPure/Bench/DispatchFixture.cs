@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using Tl;
+using Tl.Gen.Tlb;
+using Tl.Unity;
+using Unity.Burst;
+using Unity.Collections.LowLevel.Unsafe;
+using Unity.Entities;
+using Playback = Tl.Unity.Playback;
+
+namespace KindPureDispatch
+{
+    [TlState]
+    public partial struct Health { public int Value; }
+
+    [TlState]
+    public partial struct ObservedHealth { public int Value; }
+
+    [TimelineKind(Accepts = KindEntries.Pulses)]
+    public struct Damage
+    {
+        public static void Combine(ref int total, in int next) => total += next;
+        public static void Apply(in int total, ref Health health) => health.Value -= total;
+    }
+
+    [TimelineKind(Combine = KindCombine.Sum)]
+    public struct Observe
+    {
+        public static void Combine(ref int total, in int next) => total += next;
+        public static void Apply(in int total, in Health health, ref ObservedHealth observed) => observed.Value = health.Value;
+    }
+
+    public struct DamageClip { public int Amount; }
+    public struct DamageTrack : IBlend<DamageClip>
+    {
+        public void Blend(in DamageClip first, in DamageClip second, float factor, out DamageClip result) => result = first;
+    }
+
+    public struct ObserveClip { }
+    public struct ObserveTrack : IBlend<ObserveClip>
+    {
+        public void Blend(in ObserveClip first, in ObserveClip second, float factor, out ObserveClip result) => result = first;
+    }
+
+    [TimelineSystemMember(typeof(ApplyDamage))]
+    public struct Hit : ITrack<DamageTrack, DamageClip>
+    {
+        [Pulse(typeof(Damage), On = ClipEvent.Start)]
+        public static int Start(in Frame<DamageTrack, DamageClip> frame) => frame.Direction > 0 ? frame.Clip.Amount : 0;
+    }
+
+    [TimelineSystemMember(typeof(ReadHealth))]
+    public struct Sample : ITrack<ObserveTrack, ObserveClip>
+    {
+        [Feeds(typeof(Observe))]
+        public static int Evaluate(in Frame<ObserveTrack, ObserveClip> frame) => frame.Direction;
+    }
+
+    [TimelineSystem]
+    public ref partial struct ApplyDamage
+    {
+        public Span<Health> Health;
+    }
+
+    [TimelineSystem]
+    public ref partial struct ReadHealth
+    {
+        public ReadOnlySpan<Health> Health;
+        public Span<ObservedHealth> Observed;
+    }
+
+    [BurstCompile]
+    [DisableAutoCreation]
+    public partial struct DispatchSystem : ISystem
+    {
+        public TimelineJobs.Fused Jobs;
+
+        [BurstCompile]
+        public void OnCreate(ref SystemState state) => Jobs.Create(ref state);
+
+        [BurstCompile]
+        public void OnUpdate(ref SystemState state)
+        {
+            var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            var step = SystemAPI.GetSingleton<TimelineStep>();
+            state.Dependency = Jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, state.Dependency);
+        }
+    }
+
+    public sealed unsafe class DispatchWorld : IDisposable
+    {
+        readonly World _world = new World("TlExactSpillDispatch");
+        readonly TlLibrary _library;
+        readonly Entity _published;
+        readonly SystemHandle _tick;
+        readonly SystemHandle _dispatch;
+        bool _forward = true;
+
+        public EntityManager Entities => _world.EntityManager;
+        public Entity Row { get; }
+        public int Health => Entities.GetComponentData<Health>(Row).Value;
+        public int ObservedHealth => Entities.GetComponentData<ObservedHealth>(Row).Value;
+
+        public DispatchWorld(byte[] library, bool dense)
+        {
+            _library = TlLibrary.FromBytes(library);
+            _published = _library.Publish(Entities);
+            _tick = _world.CreateSystem<TimelineKindTickSystem>();
+            _dispatch = _world.CreateSystem<DispatchSystem>();
+            _world.Unmanaged.GetUnsafeSystemRef<DispatchSystem>(_dispatch).Jobs.DenseEnabled = dense;
+            var types = new List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Health), typeof(ObservedHealth) };
+            types.AddRange(DamageKind.Types);
+            types.AddRange(ObserveKind.Types);
+            Row = Entities.CreateEntity(types.ToArray());
+            Entities.SetComponentEnabled<TimelinePlaying>(Row, false);
+            Entities.SetComponentData(Row, new Health { Value = 100 });
+            DamageKind.Init(Entities, Row);
+            ObserveKind.Init(Entities, Row);
+        }
+
+        public void Step(bool forward, bool schedule = true)
+        {
+            if (forward != _forward)
+            {
+                Entities.SetComponentData(_published, new TimelineStep { Forward = forward });
+                _forward = forward;
+            }
+            _tick.Update(_world.Unmanaged);
+            if (schedule) Schedule(0);
+        }
+
+        public void Schedule(ulong skip)
+        {
+            _world.Unmanaged.GetUnsafeSystemRef<DispatchSystem>(_dispatch).Jobs.Skip = skip;
+            _dispatch.Update(_world.Unmanaged);
+        }
+
+        public bool IsDense
+        {
+            get
+            {
+                var slots = Entities.GetBuffer<Playback>(Row, true);
+                return DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr(), slots.Length);
+            }
+        }
+
+        public bool HasExactPulses
+        {
+            get
+            {
+                var slots = Entities.GetBuffer<Playback>(Row, true);
+                return slots.Length != 0 && DenseSlots.HasExactPulses((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr());
+            }
+        }
+
+        public void Dispose()
+        {
+            Entities.CompleteAllTrackedJobs();
+            _world.Dispose();
+            _library.Dispose();
+        }
+
+        public static byte[] Library()
+        {
+            const string name = "health";
+            var timeline = new TypedTimeline { Name = name, Duration = 8, Loops = true };
+            var pulse = new TypedTrack { Name = "damage", Type = typeof(DamageTrack), Data = Raw(default(DamageTrack)) };
+            pulse.Clips.Add(new TypedClip { Type = typeof(DamageClip), Start = 3, End = 6, Data = Raw(new DamageClip { Amount = 7 }) });
+            var span = new TypedTrack { Name = "observe", Type = typeof(ObserveTrack), Data = Raw(default(ObserveTrack)) };
+            span.Clips.Add(new TypedClip { Type = typeof(ObserveClip), Start = 0, End = 8, Data = Raw(default(ObserveClip)) });
+            timeline.Tracks.Add(pulse);
+            timeline.Tracks.Add(span);
+            var manifest = LibraryBake.Manifest(new List<string> { name }, new List<string>(), 60);
+            var tlb = LibraryBake.BakeTyped(timeline, manifest);
+            var kinds = LibraryBake.Kinds(new[] { typeof(Hit).Assembly });
+            var parts = new[] { new LibraryPart { Name = name, Tlb = tlb, Kinds = LibraryBake.KindPayload(name, tlb, kinds) } };
+            return LibraryAssembler.Assemble(parts, 60, LibrarySettings.Default);
+        }
+
+        static byte[] Raw<T>(T value) where T : unmanaged
+        {
+            var bytes = new byte[sizeof(T)];
+            fixed (byte* at = bytes) *(T*)at = value;
+            return bytes;
+        }
+    }
+}

@@ -9,6 +9,7 @@ namespace KindPure
     [TestFixture]
     public class DenseOracleTests
     {
+        const int MixedDenseRowStepFloor = 839;
         byte[] _first;
         byte[] _second;
         byte[] _shapeFirst;
@@ -245,6 +246,62 @@ namespace KindPure
             }
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public unsafe void ExactSpillPulsesKeepDispatchOrder(bool splitSchedule, bool disableAtCrossing)
+        {
+            const ulong skipDamage = 1, skipObservation = 2;
+            var library = KindPureDispatch.DispatchWorld.Library();
+            using var dense = new KindPureDispatch.DispatchWorld(library, true);
+            using var explicitRows = new KindPureDispatch.DispatchWorld(library, false);
+            var playback = stackalloc global::Tl.Playback[5];
+            foreach (var world in new[] { dense, explicitRows })
+            {
+                for (var i = 0; i < 4; i++) world.Step(true);
+                var requests = world.Entities.GetBuffer<TimelineRequest>(world.Row);
+                requests.Add(TimelineRequest.Start(0, 1, 4, 1));
+                for (uint key = 2; key <= 5; key++) requests.Add(TimelineRequest.Start(0, 1, 5, key));
+                for (var i = 0; i < 3; i++) world.Step(false);
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(2, playback[0].Tick);
+                Assert.AreEqual(world == dense, world.IsDense);
+
+                world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, !disableAtCrossing);
+                world.Step(true, !splitSchedule);
+                if (splitSchedule)
+                {
+                    if (disableAtCrossing)
+                    {
+                        world.Schedule(skipDamage);
+                        world.Entities.SetComponentEnabled<KindPureDispatch.DamageEnabled>(world.Row, true);
+                        world.Schedule(skipObservation);
+                    }
+                    else
+                    {
+                        world.Schedule(skipObservation);
+                        world.Schedule(skipDamage);
+                    }
+                }
+                Assert.AreEqual(5, TimelineTicks.Read(world.Entities, world.Row, playback, 5));
+                Assert.AreEqual(3, playback[0].Tick);
+                Assert.AreEqual(disableAtCrossing && world == dense, world.IsDense);
+                Assert.AreEqual(disableAtCrossing && world == dense, world.HasExactPulses);
+            }
+
+            var expected = disableAtCrossing ? 100 : 93;
+            Assert.AreEqual(expected, explicitRows.Health);
+            Assert.AreEqual(expected, explicitRows.ObservedHealth);
+            Assert.AreEqual(explicitRows.Health, dense.Health);
+            Assert.AreEqual(explicitRows.ObservedHealth, dense.ObservedHealth);
+            dense.Step(true);
+            explicitRows.Step(true);
+            Assert.AreEqual(explicitRows.Health, dense.Health);
+            Assert.AreEqual(explicitRows.ObservedHealth, dense.ObservedHealth);
+            Assert.IsTrue(dense.IsDense);
+            Assert.IsFalse(dense.HasExactPulses);
+        }
+
         [Test]
         public void DenseRowsMatchExplicitRowsEveryStepThroughEveryControl([Values] PureControl control, [Values] PureRows rows)
         {
@@ -284,7 +341,7 @@ namespace KindPure
             else
             {
                 var dotNet = DotNetDenseRowSteps(control);
-                var least = control == PureControl.Mixed ? 839 : control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
+                var least = control == PureControl.Mixed ? MixedDenseRowStepFloor : control == PureControl.Rates ? dotNet / 2 : Math.Max(PureControls.Rows * steps / 10, dotNet / 2);
                 Assert.GreaterOrEqual(denseRowSteps, least, control + " with " + rows + " rows: only " + denseRowSteps + " of " + PureControls.Rows * steps + " row-steps ran dense; the .NET host runs " + dotNet + " of them dense");
                 if (control == PureControl.Rates) Assert.AreEqual(0, denseWhileRated, "Rates: a row ran dense while one of its playbacks was rated");
             }
@@ -547,7 +604,7 @@ namespace KindPure
         }
 
         [Test]
-        public void PendingPulseEntriesKeepAnEligibleRowOnTheExplicitPath()
+        public void PendingPulseEntriesCanBeConsumedOnAnEligibleDenseRow()
         {
             using var pending = new PureWorld(1, _first, true);
             using var empty = new PureWorld(1, _first, true);
@@ -565,7 +622,7 @@ namespace KindPure
             pending.Step(true);
             empty.Step(true);
 
-            Assert.AreEqual(0, pending.DenseRows());
+            Assert.AreEqual(1, pending.DenseRows());
             Assert.AreEqual(1, empty.DenseRows());
             Assert.AreEqual(Stamina(empty) + 17, Stamina(pending));
         }

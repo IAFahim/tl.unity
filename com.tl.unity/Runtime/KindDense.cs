@@ -87,9 +87,12 @@ namespace Tl.Unity
         public static bool IsDense(global::Tl.Playback* slots, int count) => count != 0 && (slots->Phase & Marker) != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool HasExactPulses(global::Tl.Playback* slots) => (slots->Phase & ExactPulses) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TakeExactPulses(global::Tl.Playback* slots)
         {
-            if ((slots->Phase & ExactPulses) == 0) return false;
+            if (!HasExactPulses(slots)) return false;
             slots->Phase &= unchecked((byte)~ExactPulses);
             return true;
         }

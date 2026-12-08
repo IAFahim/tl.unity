@@ -443,7 +443,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             EmitScalarSpans(writer, all, kinds, true, hits);
             W(writer, "}");
-            W(writer, "if (__cell != 0 && global::Tl.Unity.DenseSlots.TakeExactPulses(__s)) __cell = 0;");
+            W(writer, "if (__cell != 0 && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __cell = 0; __exactNext = true; }");
             if (fast)
             {
                 for (var s = 0; s < systems.Count; s++)
