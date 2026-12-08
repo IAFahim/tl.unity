@@ -1,0 +1,148 @@
+name: 'TL #80 Windows diagnostic'
+
+on:
+  push:
+    branches: ['dot/tl80-native-windows']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tl80-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.repository == 'IAFahim/tl.unity' && !github.event.deleted
+    name: 'TL #80 Native Windows'
+    runs-on: [self-hosted, Windows, X64, unity-win]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      PYTHONUTF8: '1'
+      TL80_REPORTS: ${{ runner.temp }}/tl80-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify the Windows shell, checkout and submodule pins
+        id: pins
+        run: |
+          test "$RUNNER_OS" = Windows
+          test "$RUNNER_ARCH" = X64
+          case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) exit 1 ;; esac
+          for cmd in cygpath powershell.exe git python diff base64; do command -v "$cmd" >/dev/null; done
+          test "$(printf pin | base64 -w0)" = cGlu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for path in external/tl-kinds external/v3; do
+            test "$(git -C "$path" rev-parse HEAD)" = "$(git rev-parse "HEAD:$path")"
+          done
+          version="$(python -c 'import json; print(json.load(open("external/tl-kinds/global.json", encoding="utf-8"))["sdk"]["version"])' | tr -d '\r')"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          printf 'sdk=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/tl80-dotnet-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          dotnet-version: ${{ steps.pins.outputs.sdk }}
+          skip-lts-prepass: true
+          check-latest: false
+      - name: Run the existing native Unity suites
+        id: unity
+        env:
+          PROBE_ROOT: ${{ runner.temp }}
+          TL_UNITY_PYTHON: python
+          TL_UNITY_PACKS: '0'
+          EXPECTED_SDK: ${{ steps.pins.outputs.sdk }}
+        run: |
+          test "$(cd external/tl-kinds && dotnet --version | tr -d '\r')" = "$EXPECTED_SDK"
+          editor="$(python - <<'PY' | tr -d '\r'
+          import sys
+          sys.path.insert(0, 'eng')
+          import unity_editor
+          installed = {v: p for v, p in unity_editor.installed().items() if v.startswith('7000.')}
+          if not installed:
+              sys.exit('No Unity 7 Editor is installed for this Windows runner account.')
+          print(installed[max(installed, key=unity_editor.order)].as_posix())
+          PY
+          )"
+          UNITY="$(cygpath -u "$editor")"
+          probe_root="$(cygpath -u "$PROBE_ROOT")"
+          test -n "$probe_root"
+          test -d "$probe_root"
+          TL_UNITY_PROBE="$probe_root/tl80-win-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          TL_UNITY_REPORTS="$(cygpath -u "$TL80_REPORTS")"
+          test "$TL_UNITY_REPORTS" = "$TL_UNITY_PROBE-reports"
+          export UNITY TL_UNITY_PROBE TL_UNITY_REPORTS
+          test -x "$UNITY"
+          test ! -e "$TL_UNITY_PROBE"
+          mkdir "$TL_UNITY_REPORTS"
+          printf 'started=true\n' >> "$GITHUB_OUTPUT"
+          echo "Unity $(basename "$(dirname "$(dirname "$UNITY")")")"
+          bash eng/test-com-tl-unity.sh > "$TL_UNITY_REPORTS/driver.log" 2>&1
+      - name: Check named diagnostic results
+        if: ${{ !cancelled() && steps.unity.outputs.started == 'true' }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          d = Path(os.environ['TL80_REPORTS'])
+          driver = d / 'driver.log'
+          if not driver.is_file():
+              raise SystemExit('Windows Unity did not produce a suite receipt.')
+          receipts = []
+          for line in driver.read_text(encoding='utf-8', errors='replace').splitlines():
+              if re.fullmatch(r'(EditMode|PlayMode) exit=\d+ errorCS=\d+ total=\d+ passed=\d+ failed=\d+ skipped=\d+', line):
+                  receipts.append(line.split(' ', 1)[0])
+                  print(line)
+          dense = 'KindPure.DenseOracleTests.PublicationBetweenTickAndFusedRetainsTheOldCrossingExactlyOnce'
+          held = 'KindGame.KindRuleTests.AdmittedGamePulseSurvivesTwoOmittedFramesWithoutRepublishing'
+          required = {f'{dense}({i})' for i in range(5)} | {f'{held}({v})' for v in ('false', 'true')}
+          seen, ok = set(), receipts == ['EditMode', 'PlayMode']
+          for mode in ('EditMode', 'PlayMode'):
+              try:
+                  root = ET.parse(d / f'{mode}.xml').getroot()
+                  cases = list(root.iter('test-case'))
+                  ok &= root.tag == 'test-run' and int(root.attrib.get('total', '0')) > 0 and bool(cases)
+              except (ET.ParseError, OSError, ValueError):
+                  print(f'{mode}: missing or invalid NUnit receipt.')
+                  ok = False
+                  continue
+              for case in cases:
+                  name = case.attrib.get('fullname', '')
+                  if name.startswith(held):
+                      name = held + name[len(held):].lower()
+                  if name not in required or name.startswith(dense) and mode != 'EditMode':
+                      continue
+                  seen.add(name)
+                  result = case.attrib.get('result')
+                  if result not in ('Passed', 'Failed', 'Skipped', 'Inconclusive'):
+                      result = 'invalid'
+                  print(f'{mode} {name} {result}')
+                  ok &= result == 'Passed'
+              log = d / f'{mode}.log'
+              if not log.is_file():
+                  print(f'{mode}: missing Unity receipt.')
+                  ok = False
+                  continue
+              lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
+              for line in lines:
+                  if re.fullmatch(r'TL80 (crossing=[0-4] denseRows=\d+ entries=\d+ lanes=\d+|omitted=(True|False) scanBeforeEnable=(True|False))', line.strip()):
+                      print(f'{mode} {line.strip()}')
+          if seen != required:
+              print('Missing named cases:', ', '.join(sorted(required - seen)))
+          raise SystemExit(0 if ok and seen == required else 1)
+          PY
