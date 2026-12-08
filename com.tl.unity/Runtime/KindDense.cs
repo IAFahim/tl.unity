@@ -17,10 +17,12 @@ namespace Tl.Unity
     public struct TimelineDenseChunk : IComponentData
     {
         public const byte ExactPulses = 4;
+        public const byte OrderValid = 8;
 
         public ulong Dense0;
         public ulong Dense1;
         public uint WalkSequence;
+        public uint OrderVersion;
         public byte State;
     }
 

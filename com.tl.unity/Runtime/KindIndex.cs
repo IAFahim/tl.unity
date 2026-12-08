@@ -191,7 +191,7 @@ namespace Tl.Unity
         public bool PushPulse(int kind, int threadIndex, in ArchetypeChunk chunk, Entity entity, int row, int cell, ushort timeline, byte slot, global::Tl.KindProvenance provenance)
         {
             var pv = PulseValuesTable + kind;
-            if (pv->Start[cell] == pv->Start[cell + 1]) return false;
+            if (pv->Start == null || (uint)cell >= (uint)pv->Cells || pv->Start[cell] == pv->Start[cell + 1]) return false;
             if ((uint)threadIndex >= (uint)ThreadCount)
                 throw new InvalidOperationException("Tl: worker thread index exceeded KindIndex.ThreadCount.");
             PulseLanes[kind * ThreadCount + threadIndex].Push(in chunk, entity, row, cell, timeline, slot, provenance);

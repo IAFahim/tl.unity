@@ -69,6 +69,8 @@ namespace KindPureDispatch
         public Span<ObservedHealth> Observed;
     }
 
+    public struct DispatchGroup : ISharedComponentData { public int Value; }
+
     [BurstCompile]
     [DisableAutoCreation]
     public partial struct DispatchSystem : ISystem
@@ -87,6 +89,29 @@ namespace KindPureDispatch
         }
     }
 
+    [BurstCompile]
+    [DisableAutoCreation]
+    public partial struct StandaloneDamageSystem : ISystem
+    {
+        TimelineJobs.ApplyDamage _jobs;
+
+        [BurstCompile]
+        public void OnCreate(ref SystemState state)
+        {
+            state.RequireForUpdate<TimelineLibrary>();
+            state.RequireForUpdate<TimelineStep>();
+            _jobs = TimelineJobs.ApplyDamage.Create(ref state);
+        }
+
+        [BurstCompile]
+        public void OnUpdate(ref SystemState state)
+        {
+            var library = SystemAPI.GetSingleton<TimelineLibrary>();
+            var step = SystemAPI.GetSingleton<TimelineStep>();
+            state.Dependency = _jobs.Schedule(ref state, library.View, library.Kinds, step.Forward, state.Dependency);
+        }
+    }
+
     public sealed unsafe class DispatchWorld : IDisposable
     {
         readonly World _world = new World("TlExactSpillDispatch");
@@ -94,10 +119,13 @@ namespace KindPureDispatch
         readonly Entity _published;
         readonly SystemHandle _tick;
         readonly SystemHandle _dispatch;
+        readonly SystemHandle _standaloneDamage;
         bool _forward = true;
 
         public EntityManager Entities => _world.EntityManager;
         public Entity Row { get; }
+        public SystemHandle TickHandle => _tick;
+        public TimelineLibrary LibrarySingleton => Entities.GetComponentData<TimelineLibrary>(_published);
         public int Health => Entities.GetComponentData<Health>(Row).Value;
         public int ObservedHealth => Entities.GetComponentData<ObservedHealth>(Row).Value;
 
@@ -107,15 +135,22 @@ namespace KindPureDispatch
             _published = _library.Publish(Entities);
             _tick = _world.CreateSystem<TimelineKindTickSystem>();
             _dispatch = _world.CreateSystem<DispatchSystem>();
+            _standaloneDamage = _world.CreateSystem<StandaloneDamageSystem>();
             _world.Unmanaged.GetUnsafeSystemRef<DispatchSystem>(_dispatch).Jobs.DenseEnabled = dense;
+            Row = SpawnRow();
+        }
+
+        public Entity SpawnRow()
+        {
             var types = new List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Health), typeof(ObservedHealth) };
             types.AddRange(DamageKind.Types);
             types.AddRange(ObserveKind.Types);
-            Row = Entities.CreateEntity(types.ToArray());
-            Entities.SetComponentEnabled<TimelinePlaying>(Row, false);
-            Entities.SetComponentData(Row, new Health { Value = 100 });
-            DamageKind.Init(Entities, Row);
-            ObserveKind.Init(Entities, Row);
+            var entity = Entities.CreateEntity(types.ToArray());
+            Entities.SetComponentEnabled<TimelinePlaying>(entity, false);
+            Entities.SetComponentData(entity, new Health { Value = 100 });
+            DamageKind.Init(Entities, entity);
+            ObserveKind.Init(Entities, entity);
+            return entity;
         }
 
         public void Step(bool forward, bool schedule = true)
@@ -135,22 +170,22 @@ namespace KindPureDispatch
             _dispatch.Update(_world.Unmanaged);
         }
 
-        public bool IsDense
+        public void ScheduleDamage() => _standaloneDamage.Update(_world.Unmanaged);
+
+        public bool IsDense => IsDenseEntity(Row);
+
+        public bool HasExactPulses => HasExactPulsesEntity(Row);
+
+        public bool IsDenseEntity(Entity entity)
         {
-            get
-            {
-                var slots = Entities.GetBuffer<Playback>(Row, true);
-                return DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr(), slots.Length);
-            }
+            var slots = Entities.GetBuffer<Playback>(entity, true);
+            return DenseSlots.IsDense((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr(), slots.Length);
         }
 
-        public bool HasExactPulses
+        public bool HasExactPulsesEntity(Entity entity)
         {
-            get
-            {
-                var slots = Entities.GetBuffer<Playback>(Row, true);
-                return slots.Length != 0 && DenseSlots.HasExactPulses((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr());
-            }
+            var slots = Entities.GetBuffer<Playback>(entity, true);
+            return slots.Length != 0 && DenseSlots.HasExactPulses((global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr());
         }
 
         public void Dispose()

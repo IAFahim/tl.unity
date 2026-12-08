@@ -184,6 +184,7 @@ namespace Tl.Gen.Unity
             W(writer, "public uint Sequence;");
             W(writer, "public bool Vector;");
             W(writer, "public ulong Skip;");
+            if (hasPulses) W(writer, "public ulong HandledLanes;");
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public uint* Leave;");
             W(writer, "public int Step;");
             W(writer, "public ushort From;");
@@ -231,6 +232,8 @@ namespace Tl.Gen.Unity
             W(writer, "var __count = chunk.Count;");
             W(writer, "var __m0 = __count >= 64 ? ~0ul : (1ul << __count) - 1;");
             W(writer, "var __m1 = __count <= 64 ? 0ul : (__count >= 128 ? ~0ul : (1ul << (__count - 64)) - 1);");
+            W(writer, "var __info = chunk.HasChunkComponent(ref DenseChunkHandle) ? (global::Tl.Unity.TimelineDenseChunk*)global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.AddressOf(ref chunk.GetChunkComponentDataRW(ref DenseChunkHandle)) : null;");
+            W(writer, "var __chunkOrder = __info != null ? chunk.GetOrderVersion() : 0u;");
             W(writer, "var __pb = chunk.GetUntypedBufferAccessor(ref PlaybackHandle);");
             W(writer, "var __epl = chunk.GetEnableableBits(ref PlayingHandle);");
             W(writer, "var __l0 = __epl.ULong0;");
@@ -267,7 +270,9 @@ namespace Tl.Gen.Unity
                 W(writer, "var __fast = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;");
                 W(writer, "Entity* __ents = null;");
                 W(writer, "var __hits = stackalloc uint[256];");
-                W(writer, "var __chunkExact = !chunk.HasChunkComponent(ref DenseChunkHandle) || (chunk.GetChunkComponentData(ref DenseChunkHandle).State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) != 0;");
+                W(writer, "var __chunkExact = __info == null || (__info->State & global::Tl.Unity.TimelineDenseChunk.OrderValid) == 0 || __info->OrderVersion != __chunkOrder || (__info->State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) != 0;");
+                W(writer, "var __sawExact = false;");
+                on.Add("HandledLanes == 0");
                 on.Add("!__chunkExact");
             }
             W(writer, "var __exactNext = false;");
@@ -312,15 +317,15 @@ namespace Tl.Gen.Unity
                 W(writer, "}");
             }
             W(writer, "if (((__l0 & ~__d0 & __m0) | (__l1 & ~__d1 & __m1)) != 0) Mixed[global::System.Threading.Interlocked.Increment(ref *MixedCount) - 1] = new global::Tl.Unity.FusedMixed { Chunk = chunk, Dense = new global::Unity.Burst.Intrinsics.v128(__d0, __d1) };");
-            W(writer, "if (chunk.HasChunkComponent(ref DenseChunkHandle))");
+            W(writer, "if (__info != null)");
             W(writer, "{");
-            W(writer, "ref var __info = ref chunk.GetChunkComponentDataRW(ref DenseChunkHandle);");
-            W(writer, "__info.Dense0 = __d0;");
-            W(writer, "__info.Dense1 = __d1;");
-            W(writer, "__info.WalkSequence = Sequence;");
+            W(writer, "__info->Dense0 = __d0;");
+            W(writer, "__info->Dense1 = __d1;");
+            W(writer, "__info->WalkSequence = Sequence;");
+            W(writer, "__info->OrderVersion = __chunkOrder;");
             W(writer, hasPulses
-                ? "__info.State = (byte)((__info.State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) | (__exactNext ? 3 : 1));"
-                : "__info.State = (byte)(__exactNext ? 3 : 1);");
+                ? "__info->State = (byte)(global::Tl.Unity.TimelineDenseChunk.OrderValid | (__sawExact ? global::Tl.Unity.TimelineDenseChunk.ExactPulses : 0) | (__exactNext ? 3 : 1));"
+                : "__info->State = (byte)(global::Tl.Unity.TimelineDenseChunk.OrderValid | (__exactNext ? 3 : 1));");
             W(writer, "}");
             if (hasPulses)
             {
@@ -463,7 +468,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             EmitScalarSpans(writer, all, kinds, hasPulses, true, hits);
             W(writer, "}");
-            if (exactCheck) W(writer, "if (__chunkExact && __cell != 0 && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __cell = 0; __exactNext = true; }");
+            if (exactCheck) W(writer, "if (__chunkExact && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __sawExact = true; __exactNext = true; __cell = 0; }");
             if (fast)
             {
                 for (var s = 0; s < systems.Count; s++)
@@ -493,7 +498,30 @@ namespace Tl.Gen.Unity
             }
             for (var s = 0; s < systems.Count; s++)
             {
-                W(writer, "if ((Skip >> " + s + " & 1) == 0)");
+                var sysPulses = kinds.FindAll(k => k.System == s && !k.Span);
+                if (sysPulses.Count != 0)
+                {
+                    W(writer, "if ((Skip >> " + s + " & 1) != 0)");
+                    W(writer, "{");
+                    foreach (var kind in sysPulses)
+                    {
+                        var g = kinds.IndexOf(kind);
+                        W(writer, "if (__cell != 0 && __h" + g + " && (HandledLanes >> Kid" + g + " & 1) == 0 && " + BitOf("__e" + g) + ")");
+                        W(writer, "{");
+                        W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
+                        W(writer, "{");
+                        EmitLanePush(writer, g);
+                        W(writer, "}");
+                        W(writer, "else");
+                        W(writer, "{");
+                        EmitLaneSpill(writer, kind, g, false);
+                        W(writer, "}");
+                        W(writer, "}");
+                    }
+                    W(writer, "}");
+                    W(writer, "else");
+                }
+                else W(writer, "if ((Skip >> " + s + " & 1) == 0)");
                 W(writer, "{");
                 for (var g = 0; g < kinds.Count; g++)
                 {
@@ -515,7 +543,7 @@ namespace Tl.Gen.Unity
                     var kind = kinds[g];
                     if (kind.System != s || kind.Span) continue;
                     var args = ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams);
-                    W(writer, "if (__cell != 0 && __h" + g + " && " + BitOf("__e" + g) + ")");
+                    W(writer, "if (__cell != 0 && __h" + g + " && (HandledLanes >> Kid" + g + " & 1) == 0 && " + BitOf("__e" + g) + ")");
                     W(writer, "{");
                     W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
                     W(writer, "{");
@@ -530,7 +558,7 @@ namespace Tl.Gen.Unity
                     W(writer, "}");
                     W(writer, "else if (!__ok" + g + ")");
                     W(writer, "{");
-                    EmitLaneSpill(writer, kind, g);
+                    EmitLaneSpill(writer, kind, g, true);
                     W(writer, "}");
                     W(writer, "}");
                 }
@@ -594,7 +622,7 @@ namespace Tl.Gen.Unity
             W(writer, "}");
         }
 
-        static void EmitLaneSpill(StringBuilder writer, FusedKind kind, int g)
+        static void EmitLaneSpill(StringBuilder writer, FusedKind kind, int g, bool markHeld)
         {
             var entry = kind.Info.Entry;
             W(writer, "if (!__accReady" + g + ") { __acc" + g + " = chunk.GetBufferAccessor(ref Entry" + g + "); __accReady" + g + " = true; }");
@@ -629,7 +657,7 @@ namespace Tl.Gen.Unity
             W(writer, "if (__at != 0)");
             W(writer, "{");
             W(writer, "Index.HeldBufferKinds[Kid" + g + "] = 1;");
-            W(writer, "global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[Kid" + g + "]);");
+            if (markHeld) W(writer, "global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[Kid" + g + "]);");
             W(writer, "if (__was == 0) { if (!__actReady" + g + ") { __act" + g + " = chunk.GetEnabledMask(ref Active" + g + "); __actReady" + g + " = true; } __act" + g + "[__row] = true; }");
             W(writer, "}");
         }
@@ -655,7 +683,7 @@ namespace Tl.Gen.Unity
             var apply = kind.Decl.Each
                 ? kind.Decl.TypeName + ".Apply(in __v" + args + ");"
                 : "if (__ph) " + kind.Decl.TypeName + ".Combine(ref __pt, in __v); else { __pt = __v; __ph = true; }";
-            W(writer, "if (__batch.Substep == 0 && __slow && __cell != 0)");
+            W(writer, "if (__batch.Substep == 0 && __slow && __cell != 0 && (HandledLanes >> Kid" + g + " & 1) == 0)");
             W(writer, "{");
             EmitLaneWalk(writer, kind, g, apply);
             W(writer, "}");
@@ -805,18 +833,20 @@ namespace Tl.Gen.Unity
             W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
             W(writer, "var __clock = __dense.Clock;");
             W(writer, "var __step = forward ? 1 : -1;");
+            if (hasPulses) W(writer, "var __handledLanes = 0ul;");
             W(writer, "if (__fits)");
             W(writer, "{");
             W(writer, "if (dense->WalkSequence != __dense.Sequence) { dense->WalkSequence = __dense.Sequence; dense->WalkedLanes = 0; }");
             if (hasPulses)
             {
-                W(writer, "var __ranLanes = 0ul;");
+                W(writer, "__handledLanes = dense->WalkedLanes;");
+                W(writer, "var __allLanes = 0ul;");
                 for (var g = 0; g < kinds.Count; g++)
                 {
                     if (kinds[g].Span) continue;
-                    W(writer, "if ((Skip >> " + kinds[g].System + " & 1) == 0 && __kid" + g + " >= 0 && __kid" + g + " < 64) __ranLanes |= 1ul << __kid" + g + ";");
+                    W(writer, "if (__kid" + g + " >= 0 && __kid" + g + " < 64) __allLanes |= 1ul << __kid" + g + ";");
                 }
-                W(writer, "dense->WalkedLanes |= __ranLanes;");
+                W(writer, "dense->WalkedLanes |= __allLanes;");
             }
             W(writer, "}");
             W(writer, "var job = new TlFusedChunkJob");
@@ -828,6 +858,7 @@ namespace Tl.Gen.Unity
             W(writer, "Sequence = __dense.Sequence,");
             W(writer, "Vector = __fits,");
             W(writer, "Skip = Skip,");
+            if (hasPulses) W(writer, "HandledLanes = __handledLanes,");
             W(writer, "Leave = __fits && dense->Leave != null ? dense->Leave + (forward ? 0 : dense->Rows) : null,");
             W(writer, "Step = __step,");
             W(writer, "From = (ushort)(__clock - __step),");

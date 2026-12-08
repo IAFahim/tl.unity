@@ -187,11 +187,15 @@ public sealed class PlainGeneratorTests
             """;
         var sources = RunUnity(source);
         var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
+        Assert.DoesNotContain("HandledLanes", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("HasExactPulses", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("__chunkExact", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("__cell", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("+ Cell)", fused, StringComparison.Ordinal);
         Assert.DoesNotContain("HeldSeen", fused, StringComparison.Ordinal);
+        var chunkMeta = fused.IndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal);
+        Assert.True(chunkMeta >= 0);
+        Assert.Equal(chunkMeta, fused.LastIndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -260,10 +264,17 @@ public sealed class PlainGeneratorTests
         var sources = RunUnity(source);
         var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
         Assert.Contains("TimelineDenseChunk.ExactPulses", fused, StringComparison.Ordinal);
+        Assert.Contains("TimelineDenseChunk.OrderValid", fused, StringComparison.Ordinal);
+        Assert.Contains("GetOrderVersion()", fused, StringComparison.Ordinal);
         Assert.Contains("!__chunkExact", fused, StringComparison.Ordinal);
         Assert.Contains("Index.HeldSeen", fused, StringComparison.Ordinal);
         Assert.Contains("WalkedLanes", fused, StringComparison.Ordinal);
-        Assert.DoesNotContain("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
+        Assert.Contains("HandledLanes", fused, StringComparison.Ordinal);
+        Assert.Contains("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
+        Assert.Contains("(HandledLanes >> Kid0 & 1) == 0", fused, StringComparison.Ordinal);
+        var chunkMeta = fused.IndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal);
+        Assert.True(chunkMeta >= 0);
+        Assert.Equal(chunkMeta, fused.LastIndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal));
         var first = fused.IndexOf("HasExactPulses", StringComparison.Ordinal);
         Assert.True(first >= 0);
         Assert.Equal(first, fused.LastIndexOf("HasExactPulses", StringComparison.Ordinal));
