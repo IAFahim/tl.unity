@@ -10,6 +10,7 @@ namespace Tl.Unity
     {
         public ushort Clock;
         public sbyte Direction;
+        internal bool Retired;
         public uint Sequence;
         [NativeDisableUnsafePtrRestriction] public DenseSpace* Space;
     }
@@ -184,6 +185,7 @@ namespace Tl.Unity
             state.EntityManager.CompleteAllTrackedJobs();
             var dense = state.EntityManager.GetComponentData<TimelineDense>(state.SystemHandle);
             dense.Space = null;
+            dense.Retired = true;
             state.EntityManager.SetComponentData(state.SystemHandle, dense);
             DenseSpace.Release(Space);
             Space = null;

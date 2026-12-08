@@ -1486,8 +1486,17 @@ namespace KindPure
 
         [TestCase(false)]
         [TestCase(true)]
-        public unsafe void DenseTransfersUseTheSourceClockIncludingPrefabsAtPublish(bool prefab)
+        public void DenseTransfersUseTheSourceClockIncludingPrefabsAtPublish(bool prefab)
+            => CompareDenseTransfer(prefab, prefab);
+
+        [Test]
+        public void ANoOpPrefabRepublishKeepsTheCopiedTickAdvancing()
+            => CompareDenseTransfer(true, false);
+
+        unsafe void CompareDenseTransfer(bool prefab, bool replaceLibrary)
         {
+            using var controlReplacement = replaceLibrary ? TlLibrary.FromBytes(_first) : null;
+            using var destinationReplacement = replaceLibrary ? TlLibrary.FromBytes(_first) : null;
             using var control = new PureWorld(1, _first, true);
             using var source = new PureWorld(1, _first, true);
             using var destination = new PureWorld(0, _first, true);
@@ -1511,8 +1520,16 @@ namespace KindPure
                 using var copies = new NativeArray<Entity>(1, Allocator.Temp);
                 TimelineTicks.CopyEntitiesFrom(destination.Entities, source.Entities, originals, copies);
                 Assert.IsTrue(destination.Entities.HasComponent<Prefab>(copies[0]));
-                control.HotSwapLibrary(false);
-                destination.HotSwapLibrary(false);
+                if (replaceLibrary)
+                {
+                    controlReplacement.Publish(control.Entities);
+                    destinationReplacement.Publish(destination.Entities);
+                }
+                else
+                {
+                    control.HotSwapLibrary(false);
+                    destination.HotSwapLibrary(false);
+                }
                 control.Rows[0] = control.Entities.Instantiate(control.Rows[0]);
                 transferred = destination.Entities.Instantiate(copies[0]);
             }
@@ -1531,7 +1548,8 @@ namespace KindPure
                 Assert.AreEqual(1, TimelineTicks.Read(control.Entities, control.Rows[0], &expected, 1));
                 Assert.AreEqual(1, TimelineTicks.Read(destination.Entities, transferred, &actual, 1));
                 Assert.AreEqual(PureControls.Walk, actual.Timeline);
-                Assert.AreEqual(prefab && step > 0 ? 3 + step : 4 + step, actual.Tick);
+                Assert.AreEqual(replaceLibrary && step > 0 ? 3 + step : 4 + step, actual.Tick,
+                    "step " + step + ", control tick " + expected.Tick);
                 Assert.AreEqual(expected, actual);
                 control.Step(true);
                 destination.Step(true);

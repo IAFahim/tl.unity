@@ -336,7 +336,7 @@ public sealed class PlainGeneratorTests
         Assert.Contains("!__chunkExact", fused, StringComparison.Ordinal);
         Assert.Contains("Index.HeldSeen", fused, StringComparison.Ordinal);
         Assert.Contains("WalkedLanes", fused, StringComparison.Ordinal);
-        Assert.Contains("dense->WalkSequence == __dense.Sequence && (dense->Lanes & ~global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense)->WalkedLanes) == 0", fused, StringComparison.Ordinal);
+        Assert.Contains("if (Skip == 0 && dense->WalkSequence == __dense.Sequence && (dense->Lanes & ~global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense)->WalkedLanes) == 0", fused, StringComparison.Ordinal);
         Assert.Contains("HandledLanes", fused, StringComparison.Ordinal);
         Assert.Contains("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
         Assert.Contains("if (__cell != 0 && __h0 && (HandledLanes >> Kid0 & 1) == 0)", fused, StringComparison.Ordinal);

@@ -119,10 +119,19 @@ namespace Tl.Unity
         }
 
         public static TimelineDense Dense(EntityManager manager)
+            => TryDense(manager, out var dense) ? dense : default;
+
+        static bool TryDense(EntityManager manager, out TimelineDense dense)
         {
             using var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<TimelineDense>().WithOptions(EntityQueryOptions.IncludeSystems);
             using var query = builder.Build(manager);
-            return query.IsEmptyIgnoreFilter ? default : query.GetSingleton<TimelineDense>();
+            if (query.IsEmptyIgnoreFilter)
+            {
+                dense = default;
+                return false;
+            }
+            dense = query.GetSingleton<TimelineDense>();
+            return true;
         }
 
         public static void MoveEntitiesFrom(EntityManager destination, out NativeArray<Entity> moved, EntityManager source, EntityQuery query)
@@ -173,7 +182,7 @@ namespace Tl.Unity
             var raw = (global::Tl.Playback*)slots.GetUnsafeReadOnlyPtr();
             if (DenseSlots.IsDense(raw, count))
             {
-                var dense = Dense(manager);
+                if (!TryDense(manager, out var dense) || dense.Retired) return 0;
                 if (dense.Space == null)
                     throw new global::System.InvalidOperationException("Tl: dense playback slots require an initialized dense space before reading.");
                 DenseSlots.Read(dense.Space, dense.Clock, raw, count, into);

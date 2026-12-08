@@ -905,7 +905,7 @@ namespace Tl.Gen.Unity
             W(writer, "if (dense == null || !dense->Fits || (!DenseEnabled && !dense->Ready) || _dense.IsEmptyIgnoreFilter)");
             W(writer, "return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             W(writer, "var __dense = _dense.GetSingleton<global::Tl.Unity.TimelineDense>();");
-            W(writer, "if (dense->WalkSequence == __dense.Sequence && (dense->Lanes & ~global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense)->WalkedLanes) == 0) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
+            W(writer, "if (Skip == 0 && dense->WalkSequence == __dense.Sequence && (dense->Lanes & ~global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense)->WalkedLanes) == 0) return ScheduleUnfused(ref state, view, index, forward, dependsOn);");
             for (var g = 0; g < kinds.Count; g++)
                 W(writer, "var __kid" + g + " = index.KindOf(" + KindId(kinds[g].Info.Key) + ");");
             var spans = kinds.FindAll(k => k.Span);
