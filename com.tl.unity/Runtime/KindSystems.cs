@@ -143,6 +143,7 @@ namespace Tl.Unity
                 .WithOptions(EntityQueryOptions.IgnoreComponentEnabledState)
                 .Build(ref state);
             _leaving.SetChangedVersionFilter(ComponentType.ReadOnly<Playback>());
+            _leaving.AddOrderVersionFilter();
             _bare = new EntityQueryBuilder(Allocator.Temp)
                 .WithAll<Playback, TimelineRequest, TimelinePlaying>()
                 .WithNoneChunkComponent<TimelineDenseChunk>()
