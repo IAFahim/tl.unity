@@ -289,7 +289,13 @@ namespace Tl.Gen.Unity
                 fused.Add(new UnityKindJobEmitter.FusedSystem { Model = model, Assignment = assignments[index], AssignmentIndex = index, Kinds = own });
             }
             if (fusable && fused.Count != 0)
+            {
                 context.AddSource(UnityKindJobEmitter.FusedFileName, SourceText.From(UnityKindJobEmitter.EmitFused(fused), System.Text.Encoding.UTF8));
+                using var dispatch = typeof(TlGenUnityGenerator).Assembly.GetManifestResourceStream("Tl.DenseDispatch.cs");
+                using var reader = new System.IO.StreamReader(dispatch!);
+                context.AddSource("TlUnity.DenseDispatch.g.cs", SourceText.From(
+                    reader.ReadToEnd().Replace("DenseDispatch", "TlGeneratedDenseDispatch"), System.Text.Encoding.UTF8));
+            }
             foreach (var model in models)
             {
                 if (model is null)

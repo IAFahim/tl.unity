@@ -264,15 +264,15 @@ public sealed class PlainGeneratorTests
             """;
         var sources = RunUnity(source);
         var fused = Assert.Single(sources, s => s.Name == "TlUnity.Fused.g.cs").Text;
-        Assert.Contains("TimelineDenseChunk.ExactPulses", fused, StringComparison.Ordinal);
-        Assert.Contains("TimelineDenseChunk.OrderValid", fused, StringComparison.Ordinal);
+        Assert.Contains("TlGeneratedDenseDispatch.ExactPulses", fused, StringComparison.Ordinal);
+        Assert.Contains("TlGeneratedDenseDispatch.OrderValid", fused, StringComparison.Ordinal);
         Assert.Contains("GetOrderVersion()", fused, StringComparison.Ordinal);
         Assert.Contains("!__chunkExact", fused, StringComparison.Ordinal);
         Assert.Contains("Index.HeldSeen", fused, StringComparison.Ordinal);
         Assert.Contains("WalkedLanes", fused, StringComparison.Ordinal);
         Assert.Contains("HandledLanes", fused, StringComparison.Ordinal);
         Assert.Contains("if ((Skip >> 0 & 1) != 0)", fused, StringComparison.Ordinal);
-        Assert.Contains("(HandledLanes >> Kid0 & 1) == 0", fused, StringComparison.Ordinal);
+        Assert.Contains("if (__cell != 0 && __h0 && (HandledLanes >> Kid0 & 1) == 0)", fused, StringComparison.Ordinal);
         Assert.Contains("__orderedLanes |= 1ul << __kid0;", fused, StringComparison.Ordinal);
         var chunkMeta = fused.IndexOf("HasChunkComponent(ref DenseChunkHandle)", StringComparison.Ordinal);
         Assert.True(chunkMeta >= 0);
@@ -364,12 +364,32 @@ public sealed class PlainGeneratorTests
         driver = driver.RunGenerators(compilation);
         var enabled = GeneratedMap(driver);
         Assert.Contains("partial struct Stat : global::Unity.Entities.IComponentData", enabled["TlUnity.States.g.cs"], StringComparison.Ordinal);
-        Assert.DoesNotContain("KindlessSystem_StatsData", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
-        Assert.Contains("ComponentTypeHandle<global::Demo.Stat>", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
-        Assert.DoesNotContain("KindedSystem_StatsData", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("public struct KindlessSystem_StatsData : IComponentData", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("ComponentTypeHandle<KindlessSystem_StatsData> StatsHandle", enabled["TlUnity.KindlessSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("public struct KindedSystem_StatsData : IComponentData", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("ComponentTypeHandle<KindedSystem_StatsData> StatsHandle", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
         Assert.Contains("ComponentTypeHandle<global::Demo.Stat>", enabled["TlUnity.KindedSystem.g.cs"], StringComparison.Ordinal);
         Assert.Contains("global::Demo.Stat", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
-        Assert.DoesNotContain("_StatsData", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindlessSystem_StatsData", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+        Assert.Contains("KindedSystem_StatsData", enabled["TlUnity.Registration.g.cs"], StringComparison.Ordinal);
+
+        var wrapperTrees = new[] { enabled["TlUnity.KindlessSystem.g.cs"], enabled["TlUnity.KindedSystem.g.cs"] }
+            .Select(source => CSharpSyntaxTree.ParseText(source, parse).GetRoot().DescendantNodes()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax>()
+                .Single(node => node.Identifier.ValueText.EndsWith("_StatsData", StringComparison.Ordinal)))
+            .Select(wrapper => CSharpSyntaxTree.ParseText("using Unity.Entities; namespace Demo { " + wrapper + " }", parse));
+        var caller = CSharpSyntaxTree.ParseText("""
+            using Demo;
+            public static class MainCompatibleCaller
+            {
+                public static int Read(KindlessSystem_StatsData first, KindedSystem_StatsData second)
+                    => first.Value.Value + second.Value.Value;
+            }
+            """, parse);
+        var callerProbe = CSharpCompilation.Create("MainCompatibleCaller",
+            wrapperTrees.Concat([stubsTree, plainTree, caller]), References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Empty(callerProbe.GetDiagnostics());
 
         compilation = compilation.ReplaceSyntaxTree(directTree, plainTree);
         driver = driver.RunGenerators(compilation);
@@ -445,7 +465,7 @@ public sealed class PlainGeneratorTests
             """;
         var disjointFused = Assert.Single(RunUnity(disjoint), s => s.Name == "TlUnity.Fused.g.cs").Text;
         Assert.DoesNotContain("__orderedLanes", disjointFused, StringComparison.Ordinal);
-        Assert.Contains("KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, 0ul);", disjointFused, StringComparison.Ordinal);
+        Assert.Contains("TlGeneratedDenseDispatch.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, 0ul);", disjointFused, StringComparison.Ordinal);
 
         const string warHazard = """
             using System;
@@ -509,7 +529,7 @@ public sealed class PlainGeneratorTests
             """;
         var warFused = Assert.Single(RunUnity(warHazard), s => s.Name == "TlUnity.Fused.g.cs").Text;
         Assert.Contains("__orderedLanes |= 1ul << __kid0;", warFused, StringComparison.Ordinal);
-        Assert.Contains("KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, DenseEnabled ? __orderedLanes : 0ul);", warFused, StringComparison.Ordinal);
+        Assert.Contains("TlGeneratedDenseDispatch.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, DenseEnabled ? __orderedLanes : 0ul);", warFused, StringComparison.Ordinal);
     }
 
     static Dictionary<string, string> GeneratedMap(GeneratorDriver driver)

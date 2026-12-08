@@ -21,7 +21,30 @@ namespace Tl.Gen.Unity
 
         static string ComponentName(UnitySystemModel model, UnityColumn column)
         {
-            return column.Direct ? column.ElementTypeName : model.SystemTypeName + "_" + column.Name + "Data";
+            return column.Direct ? column.ElementTypeName : UnitySystemEmitter.WrapperName(model, column);
+        }
+
+        static bool HasWrapperFallback(UnitySystemModel model, UnityColumn column)
+            => column.Direct && model.Namespace != TlGenUnityGenerator.AutoNamespace;
+
+        static string PublicColumnType(UnitySystemModel model, UnityColumn column)
+            => HasWrapperFallback(model, column) ? UnitySystemEmitter.WrapperName(model, column) : ComponentName(model, column);
+
+        static void EmitColumnHandles(StringBuilder writer, UnitySystemModel model, UnityColumn column, string extraAttributes = "")
+        {
+            var attributes = (column.ReadOnly ? "[ReadOnly] " : "") + extraAttributes;
+            W(writer, attributes + "public ComponentTypeHandle<" + PublicColumnType(model, column) + "> " + column.Name + "Handle;");
+            if (HasWrapperFallback(model, column))
+                W(writer, attributes + "internal ComponentTypeHandle<" + column.ElementTypeName + "> " + column.Name + "DirectHandle;");
+        }
+
+        static string ColumnPointer(UnitySystemModel model, UnityColumn column, string chunk)
+        {
+            var handle = column.Name + "Handle";
+            var ptr = "(" + column.ElementTypeName + "*)" + chunk + ".GetComponentDataPtr" + (column.ReadOnly ? "RO" : "RW");
+            if (!HasWrapperFallback(model, column))
+                return ptr + "(ref " + handle + ")";
+            return "(" + chunk + ".Has(ref " + handle + ") ? " + ptr + "(ref " + handle + ") : " + ptr + "(ref " + column.Name + "DirectHandle))";
         }
 
         internal static IReadOnlyList<string> ColumnsOf(UnitySystemModel model)
@@ -44,6 +67,8 @@ namespace Tl.Gen.Unity
                 {
                     if (direct)
                         names.Add(column.ElementTypeName);
+                    else if (model.Namespace != TlGenUnityGenerator.AutoNamespace)
+                        names.Add("global::" + ns + "." + UnitySystemEmitter.WrapperName(model, column));
                     continue;
                 }
                 names.Add("global::" + ns + "." + ComponentName(model, column));
@@ -259,8 +284,8 @@ namespace Tl.Gen.Unity
             W(writer, "namespace " + ns);
             W(writer, "{");
             foreach (var column in model.Columns)
-                if (!column.Direct)
-                    W(writer, "public struct " + ComponentName(model, column) + " : IComponentData { public " + column.ElementTypeName + " Value; }");
+                if (!column.Direct || model.Namespace != TlGenUnityGenerator.AutoNamespace)
+                    W(writer, "public struct " + UnitySystemEmitter.WrapperName(model, column) + " : IComponentData { public " + column.ElementTypeName + " Value; }");
             W(writer, "[BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]");
             W(writer, "public unsafe partial struct " + model.SystemTypeName + "ChunkJob : IJobChunk");
             W(writer, "{");
@@ -276,7 +301,7 @@ namespace Tl.Gen.Unity
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.ParamRows Params;");
             W(writer, "public global::Unity.Burst.Intrinsics.v128 Skip;");
             foreach (var column in model.Columns)
-                W(writer, (column.ReadOnly ? "[ReadOnly] " : "") + "public ComponentTypeHandle<" + ComponentName(model, column) + "> " + column.Name + "Handle;");
+                EmitColumnHandles(writer, model, column);
             foreach (var context in model.Contexts)
                 W(writer, "public " + context.TypeName + " " + context.Name + ";");
             var eventConsumers = EventConsumers(assignment);
@@ -412,7 +437,7 @@ namespace Tl.Gen.Unity
                 var needTerms = new List<string>();
                 foreach (var k in colKinds[i]) needTerms.Add("__l" + k);
                 var needExpr = needTerms.Count == 0 ? "false" : string.Join(" || ", needTerms);
-                W(writer, "var __c" + i + " = (" + needExpr + ") ? (" + column.ElementTypeName + "*)chunk.GetComponentDataPtr" + (column.ReadOnly ? "RO" : "RW") + "(ref " + column.Name + "Handle) : null;");
+                W(writer, "var __c" + i + " = (" + needExpr + ") ? " + ColumnPointer(model, column, "chunk") + " : null;");
             }
             foreach (var k in pulseFast)
             {
@@ -532,7 +557,7 @@ namespace Tl.Gen.Unity
             foreach (var ci in applyCols)
             {
                 var col = shape.Columns[ci];
-                W(writer, (col.ReadOnly ? "[ReadOnly] " : "") + "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] public ComponentTypeHandle<" + ComponentName(model, col) + "> " + col.Name + "Handle;");
+                EmitColumnHandles(writer, model, col, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] ");
             }
             foreach (var xi in applyCtxs)
             {
@@ -573,7 +598,7 @@ namespace Tl.Gen.Unity
             foreach (var ci in applyCols)
             {
                 var col = shape.Columns[ci];
-                W(writer, "__c" + ci + " = (" + col.ElementTypeName + "*)lastChunk.GetComponentDataPtr" + (col.ReadOnly ? "RO" : "RW") + "(ref " + col.Name + "Handle);");
+                W(writer, "__c" + ci + " = " + ColumnPointer(model, col, "lastChunk") + ";");
             }
             W(writer, "}");
             W(writer, "var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;");
@@ -646,7 +671,7 @@ namespace Tl.Gen.Unity
             foreach (var ci in applyCols)
             {
                 var col = shape.Columns[ci];
-                W(writer, (col.ReadOnly ? "[ReadOnly] " : "") + "public ComponentTypeHandle<" + ComponentName(model, col) + "> " + col.Name + "Handle;");
+                EmitColumnHandles(writer, model, col);
             }
             foreach (var xi in applyCtxs)
             {
@@ -702,7 +727,7 @@ namespace Tl.Gen.Unity
             foreach (var ci in applyCols)
             {
                 var col = shape.Columns[ci];
-                W(writer, "__c" + ci + " = (" + col.ElementTypeName + "*)lastChunk.GetComponentDataPtr" + (col.ReadOnly ? "RO" : "RW") + "(ref " + col.Name + "Handle);");
+                W(writer, "__c" + ci + " = " + ColumnPointer(model, col, "lastChunk") + ";");
             }
             W(writer, "}");
             W(writer, "var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;");
@@ -860,7 +885,12 @@ namespace Tl.Gen.Unity
             handles.Add(("PlayingHandle", "ComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", "GetComponentTypeHandle<global::Tl.Unity.TimelinePlaying>", true));
             handles.Add(("ParamRowHandle", "ComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", "GetComponentTypeHandle<global::Tl.Unity.TimelineParamRow>", true));
             foreach (var column in model.Columns)
-                handles.Add((column.Name + "Handle", "ComponentTypeHandle<" + ComponentName(model, column) + ">", "GetComponentTypeHandle<" + ComponentName(model, column) + ">", column.ReadOnly));
+            {
+                var component = PublicColumnType(model, column);
+                handles.Add((column.Name + "Handle", "ComponentTypeHandle<" + component + ">", "GetComponentTypeHandle<" + component + ">", column.ReadOnly));
+                if (HasWrapperFallback(model, column))
+                    handles.Add((column.Name + "DirectHandle", "ComponentTypeHandle<" + column.ElementTypeName + ">", "GetComponentTypeHandle<" + column.ElementTypeName + ">", column.ReadOnly));
+            }
             foreach (var evented in events)
                 handles.Add((evented.Name + "EventHandle", "BufferTypeHandle<global::Tl.Unity.TimelineEvent<" + evented.TypeName + ">>", "GetBufferTypeHandle<global::Tl.Unity.TimelineEvent<" + evented.TypeName + ">>", false));
             foreach (var kind in kinds)
@@ -983,6 +1013,12 @@ namespace Tl.Gen.Unity
                         var item = col.Name + "Handle = _" + col.Name + "Handle";
                         pArgs.Add(item);
                         fArgs.Add(item);
+                        if (HasWrapperFallback(model, col))
+                        {
+                            var direct = col.Name + "DirectHandle = _" + col.Name + "DirectHandle";
+                            pArgs.Add(direct);
+                            fArgs.Add(direct);
+                        }
                     }
                     foreach (var xi in ApplyContextIndices(shape, info.Decl.ApplyParams))
                     {

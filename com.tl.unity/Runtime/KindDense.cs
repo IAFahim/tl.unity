@@ -16,13 +16,10 @@ namespace Tl.Unity
 
     public struct TimelineDenseChunk : IComponentData
     {
-        public const byte ExactPulses = 4;
-        public const byte OrderValid = 8;
-
         public ulong Dense0;
         public ulong Dense1;
         public uint WalkSequence;
-        public uint OrderVersion;
+        internal uint OrderVersion;
         public byte State;
     }
 
@@ -83,7 +80,7 @@ namespace Tl.Unity
     public static unsafe class DenseSlots
     {
         internal const uint SideBoundary = 0x8000u, GapMask = 0x7FFFu;
-        internal const byte ExactPulses = 0x20;
+        internal const byte ExactPulses = DenseDispatch.ExactPulsePhase;
         public const byte Marker = 0x80;
         public const byte ExactAtDue = 0x40;
 
@@ -91,10 +88,10 @@ namespace Tl.Unity
         public static bool IsDense(global::Tl.Playback* slots, int count) => count != 0 && (slots->Phase & Marker) != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool HasExactPulses(global::Tl.Playback* slots) => (slots->Phase & ExactPulses) != 0;
+        internal static bool HasExactPulses(global::Tl.Playback* slots) => DenseDispatch.HasExactPulses(slots);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool TakeExactPulses(global::Tl.Playback* slots)
+        internal static bool TakeExactPulses(global::Tl.Playback* slots)
         {
             if (!HasExactPulses(slots)) return false;
             slots->Phase &= unchecked((byte)~ExactPulses);
@@ -165,16 +162,14 @@ namespace Tl.Unity
         public ulong SpanKinds;
         public ulong LaneKinds;
         public ulong Lanes;
-        public ulong OrderedLaneKinds;
-        public ulong OrderedLanes;
         public byte* Table;
         public int Stride;
         public int CellLane;
         public int TableEpoch;
         public int BuiltEpoch;
         public uint WalkSequence;
-        public ulong WalkedLanes;
         public bool Ready;
+        internal DenseDispatch Dispatch;
 
         public static KindDense* Create(global::Tl.LibraryTimeline* timelines, int timelineCount)
         {
@@ -196,14 +191,8 @@ namespace Tl.Unity
         public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds)
             => Register(dense, spanKinds, laneKinds, 0ul);
 
-        public static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds, ulong orderedLanes)
-        {
-            if (dense == null || dense->RegisteredSpanKinds == spanKinds && dense->LaneKinds == laneKinds && dense->OrderedLaneKinds == orderedLanes) return;
-            dense->RegisteredSpanKinds = spanKinds;
-            dense->LaneKinds = laneKinds;
-            dense->OrderedLaneKinds = orderedLanes;
-            dense->TableEpoch++;
-        }
+        internal static void Register(KindDense* dense, ulong spanKinds, ulong laneKinds, ulong orderedLanes)
+            => DenseDispatch.Register(dense, spanKinds, laneKinds, orderedLanes);
 
         public static void Refresh(ref KindIndex index)
         {
@@ -211,8 +200,7 @@ namespace Tl.Unity
             if (dense == null) return;
             dense->BuiltEpoch = dense->TableEpoch;
             dense->SpanKinds = dense->RegisteredSpanKinds;
-            dense->WalkedLanes = 0;
-            dense->OrderedLanes = 0;
+            dense->Dispatch.WalkedLanes = 0;
             dense->Ready = false;
             Free(dense->Leave);
             dense->Leave = null;
@@ -222,7 +210,6 @@ namespace Tl.Unity
                 if ((dense->LaneKinds >> k & 1) != 0 && index.PulseValuesTable[k].Data != null)
                     lanes |= 1ul << k;
             dense->Lanes = lanes;
-            dense->OrderedLanes = lanes & dense->OrderedLaneKinds;
             for (var t = 0; t < index.TimelineCount; t++)
             {
                 var eligible = index.SpanMeta[t] != 0;

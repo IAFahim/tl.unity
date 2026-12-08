@@ -208,7 +208,7 @@ namespace Tl.Unity
                             Dense0 = denseChunk.Dense0,
                             Dense1 = denseChunk.Dense1,
                             WalkSequence = denseChunk.WalkSequence,
-                            State = (byte)(denseChunk.State & unchecked((byte)~TimelineDenseChunk.OrderValid)),
+                            State = (byte)(denseChunk.State & unchecked((byte)~DenseDispatch.OrderValid)),
                         };
                         WriteStruct(ref data, in chunkSnapshot);
                     }
@@ -337,12 +337,15 @@ namespace Tl.Unity
         }
 
         public bool Restore(EntityManager manager, in TimelineSnapshot from)
+            => Restore(manager, in from, null);
+
+        internal bool Restore(EntityManager manager, in TimelineSnapshot from, KindRegistry registry)
         {
             if (!from.IsCreated || from.Length < sizeof(Header))
                 return false;
 
             manager.CompleteAllTrackedJobs();
-            EnsureSchema(manager);
+            EnsureSchema(manager, registry);
 
             var reader = new SnapshotReader((byte*)from.Data.GetUnsafeReadOnlyPtr(), from.Length);
             if (!reader.TryRead(out Header header) || header.Magic != Magic ||
@@ -449,7 +452,7 @@ namespace Tl.Unity
                         Dense1 = chunkSnapshot.Dense1,
                         WalkSequence = chunkSnapshot.WalkSequence,
                         OrderVersion = 0,
-                        State = (byte)(chunkSnapshot.State & unchecked((byte)~TimelineDenseChunk.OrderValid)),
+                        State = (byte)(chunkSnapshot.State & unchecked((byte)~DenseDispatch.OrderValid)),
                     };
                     if (denseSpace == null && (denseChunk.Dense0 != 0 || denseChunk.Dense1 != 0))
                         return false;
@@ -592,7 +595,7 @@ namespace Tl.Unity
             this = default;
         }
 
-        private void EnsureSchema(EntityManager manager)
+        private void EnsureSchema(EntityManager manager, KindRegistry registry = null)
         {
             if (_queriesCreated == 0)
             {
@@ -614,10 +617,10 @@ namespace Tl.Unity
             var library = _library.IsEmptyIgnoreFilter ? default : _library.GetSingleton<TimelineLibrary>();
             library.Validate();
             var currentGen = library.Generation;
-            if (_schemaBuilt != 0 && currentGen == _builtGeneration)
+            if (registry == null && _schemaBuilt != 0 && currentGen == _builtGeneration)
                 return;
 
-            _schemaBuilt = 1;
+            _schemaBuilt = registry == null ? (byte)1 : (byte)0;
             _builtGeneration = currentGen;
 
             _entries.Clear();
@@ -627,7 +630,7 @@ namespace Tl.Unity
             _columns.Clear();
             _events.Clear();
 
-            var registry = KindRegistry.Discover();
+            registry ??= KindRegistry.Discover();
             for (var k = 0; k < registry.Count; k++)
             {
                 var d = registry[k];
@@ -696,8 +699,8 @@ namespace Tl.Unity
             var kinds = index.KindCount;
             WriteByte(ref data, index.Dense != null ? (byte)1 : (byte)0);
             WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkSequence : 0);
-            WriteValue(ref data, index.Dense != null ? (int)index.Dense->WalkedLanes : 0);
-            WriteValue(ref data, index.Dense != null ? (int)(index.Dense->WalkedLanes >> 32) : 0);
+            WriteValue(ref data, index.Dense != null ? (int)index.Dense->Dispatch.WalkedLanes : 0);
+            WriteValue(ref data, index.Dense != null ? (int)(index.Dense->Dispatch.WalkedLanes >> 32) : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)*index.TickFastPulses : 0);
             WriteValue(ref data, index.TickFastPulses != null ? (int)(*index.TickFastPulses >> 32) : 0);
             WriteValue(ref data, index.TickOrderVersion != null ? *index.TickOrderVersion : 0);
@@ -733,22 +736,14 @@ namespace Tl.Unity
             {
                 if (!reader.TryRead(out int count) || !reader.TryTake(count, sizeof(KindPulseHit), out var bytes))
                     return false;
-                if (!apply) continue;
-                var lane = index.PulseLanes + i;
-                lane->Count = 0;
-                var items = (KindPulseHit*)bytes;
-                for (var h = 0; h < count; h++)
-                {
-                    var hit = items[h];
-                    lane->Push(in hit.Chunk, hit.Entity, hit.Row, hit.Cell, hit.Timeline, hit.Slot, hit.Provenance);
-                }
+                if (apply) index.PulseLanes[i].Restore(bytes, count);
             }
             if (!apply) return true;
 
             if (hasDense)
             {
                 index.Dense->WalkSequence = walk;
-                index.Dense->WalkedLanes = version >= FormatVersion
+                index.Dense->Dispatch.WalkedLanes = version >= FormatVersion
                     ? ((ulong)walkedHi << 32) | walkedLo
                     : hasHeaderDense != 0 && walk == headerDenseSequence ? index.Dense->Lanes : 0ul;
             }

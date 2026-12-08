@@ -24,9 +24,8 @@ namespace Tl.Gen.Unity
             for (var i = 0; i < model.Columns.Count; i++)
             {
                 var column = model.Columns[i];
-                if (column.Direct) continue;
                 writer.Append("public struct ");
-                writer.Append(ComponentName(model, column));
+                writer.Append(WrapperName(model, column));
                 writer.Append(" : IComponentData { public ");
                 writer.Append(column.ElementTypeName);
                 writer.Append(" Value; }\n");
@@ -41,7 +40,7 @@ namespace Tl.Gen.Unity
             {
                 var column = model.Columns[i];
                 writer.Append(column.ReadOnly ? "[ReadOnly] public ComponentTypeHandle<" : "public ComponentTypeHandle<");
-                writer.Append(ComponentName(model, column));
+                writer.Append(WrapperName(model, column));
                 writer.Append("> ");
                 writer.Append(column.Name);
                 writer.Append("Handle;\n");
@@ -64,17 +63,17 @@ namespace Tl.Gen.Unity
             writer.Append("EntityQuery _query;\n");
             writer.Append("BufferTypeHandle<global::Tl.Unity.Playback> _PlaybackHandle;\n");
             foreach (var column in model.Columns)
-                writer.Append("ComponentTypeHandle<").Append(ComponentName(model, column)).Append("> _").Append(column.Name).Append("Handle;\n");
+                writer.Append("ComponentTypeHandle<").Append(WrapperName(model, column)).Append("> _").Append(column.Name).Append("Handle;\n");
             writer.Append("public static ").Append(name).Append(" Create(ref SystemState state)\n{\n");
             writer.Append("var jobs = default(").Append(name).Append(");\n");
             writer.Append("var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>();\n");
             foreach (var column in model.Columns)
-                writer.Append("builder = builder.").Append(column.ReadOnly ? "WithAll<" : "WithAllRW<").Append(ComponentName(model, column)).Append(">();\n");
+                writer.Append("builder = builder.").Append(column.ReadOnly ? "WithAll<" : "WithAllRW<").Append(WrapperName(model, column)).Append(">();\n");
             writer.Append("jobs._query = builder.Build(ref state);\n");
             writer.Append("builder.Dispose();\n");
             writer.Append("jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);\n");
             foreach (var column in model.Columns)
-                writer.Append("jobs._").Append(column.Name).Append("Handle = state.GetComponentTypeHandle<").Append(ComponentName(model, column)).Append(">(").Append(column.ReadOnly ? "true" : "false").Append(");\n");
+                writer.Append("jobs._").Append(column.Name).Append("Handle = state.GetComponentTypeHandle<").Append(WrapperName(model, column)).Append(">(").Append(column.ReadOnly ? "true" : "false").Append(");\n");
             writer.Append("return jobs;\n}\n");
             writer.Append("public JobHandle Schedule(ref SystemState state, global::Tl.LibraryView view");
             foreach (var context in model.Contexts)
@@ -92,9 +91,6 @@ namespace Tl.Gen.Unity
             return writer.ToString().Replace("\r\n", "\n");
         }
 
-        static string ComponentName(UnitySystemModel model, UnityColumn column)
-        {
-            return column.Direct ? column.ElementTypeName : model.SystemTypeName + "_" + column.Name + "Data";
-        }
+        internal static string WrapperName(UnitySystemModel model, UnityColumn column) => model.SystemTypeName + "_" + column.Name + "Data";
     }
 }

@@ -120,17 +120,19 @@ namespace KindPureDispatch
         readonly SystemHandle _tick;
         readonly SystemHandle _dispatch;
         readonly SystemHandle _standaloneDamage;
+        readonly bool _wrappers;
         bool _forward = true;
 
         public EntityManager Entities => _world.EntityManager;
         public Entity Row { get; }
         public SystemHandle TickHandle => _tick;
         public TimelineLibrary LibrarySingleton => Entities.GetComponentData<TimelineLibrary>(_published);
-        public int Health => Entities.GetComponentData<Health>(Row).Value;
-        public int ObservedHealth => Entities.GetComponentData<ObservedHealth>(Row).Value;
+        public int Health => _wrappers ? Entities.GetComponentData<ApplyDamage_HealthData>(Row).Value.Value : Entities.GetComponentData<Health>(Row).Value;
+        public int ObservedHealth => _wrappers ? Entities.GetComponentData<ReadHealth_ObservedData>(Row).Value.Value : Entities.GetComponentData<ObservedHealth>(Row).Value;
 
-        public DispatchWorld(byte[] library, bool dense)
+        public DispatchWorld(byte[] library, bool dense, bool wrappers = false)
         {
+            _wrappers = wrappers;
             _library = TlLibrary.FromBytes(library);
             _published = _library.Publish(Entities);
             _tick = _world.CreateSystem<TimelineKindTickSystem>();
@@ -142,12 +144,29 @@ namespace KindPureDispatch
 
         public Entity SpawnRow()
         {
-            var types = new List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying), typeof(Health), typeof(ObservedHealth) };
+            var types = new List<ComponentType> { typeof(Playback), typeof(TimelineRequest), typeof(TimelinePlaying) };
+            if (_wrappers)
+            {
+                types.Add(typeof(ApplyDamage_HealthData));
+                types.Add(typeof(ReadHealth_HealthData));
+                types.Add(typeof(ReadHealth_ObservedData));
+            }
+            else
+            {
+                types.Add(typeof(Health));
+                types.Add(typeof(ObservedHealth));
+            }
             types.AddRange(DamageKind.Types);
             types.AddRange(ObserveKind.Types);
             var entity = Entities.CreateEntity(types.ToArray());
             Entities.SetComponentEnabled<TimelinePlaying>(entity, false);
-            Entities.SetComponentData(entity, new Health { Value = 100 });
+            if (_wrappers)
+            {
+                Entities.SetComponentData(entity, new ApplyDamage_HealthData { Value = new Health { Value = 100 } });
+                Entities.SetComponentData(entity, new ReadHealth_HealthData { Value = new Health { Value = 73 } });
+            }
+            else
+                Entities.SetComponentData(entity, new Health { Value = 100 });
             DamageKind.Init(Entities, entity);
             ObserveKind.Init(Entities, entity);
             return entity;

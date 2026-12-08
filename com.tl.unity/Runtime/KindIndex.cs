@@ -44,6 +44,15 @@ namespace Tl.Unity
             Items[Count++] = new KindPulseHit { Chunk = chunk, Entity = entity, Cell = cell, Row = row, Timeline = timeline, Slot = slot, Provenance = provenance };
         }
 
+        internal void Restore(byte* bytes, int count)
+        {
+            Count = 0;
+            while (Capacity < count) Grow();
+            if (count != 0)
+                UnsafeUtility.MemCpy(Items, bytes, (long)count * UnsafeUtility.SizeOf<KindPulseHit>());
+            Count = count;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         void Grow()
         {

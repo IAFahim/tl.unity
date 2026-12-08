@@ -29,6 +29,15 @@ namespace Tl.Gen.Unity
             public bool Ordered;
         }
 
+        sealed class FusedColumn
+        {
+            internal string Type = "";
+            internal string Element = "";
+            internal string Handle = "";
+            internal bool Writable;
+            internal bool Direct;
+        }
+
         static readonly string Avx = "global::Unity.Burst.Intrinsics.X86.Avx";
         static readonly string Avx2 = "global::Unity.Burst.Intrinsics.X86.Avx2";
         static readonly string V256 = "global::Unity.Burst.Intrinsics.v256";
@@ -76,8 +85,11 @@ namespace Tl.Gen.Unity
                     kinds.Add(kind);
                 }
             }
-            var columns = new List<(string type, string element, bool write)>();
+            var columns = new List<FusedColumn>();
+            var directColumns = new List<FusedColumn>();
+            var directOf = new Dictionary<string, int>(StringComparer.Ordinal);
             var columnOf = new List<Dictionary<int, int>>();
+            var sourceColumns = new List<(FusedColumn Wrapper, int Direct, int System, int Column)>();
             for (var s = 0; s < systems.Count; s++)
             {
                 var model = systems[s].Model;
@@ -87,18 +99,37 @@ namespace Tl.Gen.Unity
                 {
                     if (!shapes[s].UsedColumns[c]) continue;
                     var column = shapes[s].Columns[c];
-                    var type = column.Direct ? column.ElementTypeName : "global::" + sns + "." + ComponentName(model, column);
-                    var at = columns.FindIndex(x => x.type == type);
-                    if (at < 0)
+                    var wrapper = new FusedColumn
                     {
-                        at = columns.Count;
-                        columns.Add((type, column.ElementTypeName, !column.ReadOnly));
+                        Type = "global::" + sns + "." + UnitySystemEmitter.WrapperName(model, column),
+                        Element = column.ElementTypeName,
+                        Handle = "Column" + columns.Count,
+                        Writable = !column.ReadOnly
+                    };
+                    var direct = -1;
+                    if (column.Direct)
+                    {
+                        if (!directOf.TryGetValue(column.ElementTypeName, out direct))
+                        {
+                            direct = directColumns.Count;
+                            directOf.Add(column.ElementTypeName, direct);
+                            directColumns.Add(new FusedColumn
+                            {
+                                Type = column.ElementTypeName,
+                                Element = column.ElementTypeName,
+                                Handle = "DirectColumn" + direct,
+                                Direct = true
+                            });
+                        }
+                        directColumns[direct].Writable |= !column.ReadOnly;
                     }
-                    else if (!column.ReadOnly) columns[at] = (type, column.ElementTypeName, true);
-                    map[c] = at;
+                    map[c] = direct >= 0 ? ~direct : columns.Count;
+                    columns.Add(wrapper);
+                    sourceColumns.Add((wrapper, direct, s, c));
                 }
-                    columnOf.Add(map);
+                columnOf.Add(map);
             }
+            columns.AddRange(directColumns);
             var reads = new HashSet<int>[kinds.Count];
             var writes = new HashSet<int>[kinds.Count];
             for (var g = 0; g < kinds.Count; g++)
@@ -129,7 +160,7 @@ namespace Tl.Gen.Unity
             W(writer, "namespace " + ns);
             W(writer, "{");
             EmitFusedFill(writer, systems, kinds);
-            EmitFusedJob(writer, systems, shapes, kinds, columns, columnOf);
+            EmitFusedJob(writer, systems, shapes, kinds, columns, sourceColumns);
             EmitFusedEntry(writer, systems, kinds, columns);
             W(writer, "}");
             return writer.ToString().Replace("\r\n", "\n");
@@ -174,18 +205,18 @@ namespace Tl.Gen.Unity
 
         static string BitOf(string bits) => "((__row < 64 ? " + bits + ".ULong0 >> __row : " + bits + ".ULong1 >> (__row - 64)) & 1) != 0";
 
-        static string ApplyArgs(Shape shape, Dictionary<int, int> columnOf, IReadOnlyList<ConsumerParam> parameters)
+        static string ApplyArgs(Shape shape, int system, IReadOnlyList<ConsumerParam> parameters)
         {
             var args = CallArgs(shape, parameters, "", "__row", "");
-            args = Regex.Replace(args, @"__c(\d+)\[", m => "__x" + columnOf[int.Parse(m.Groups[1].Value)] + "[");
+            args = Regex.Replace(args, @"__c(\d+)\[", m => "__x" + system + "_" + m.Groups[1].Value + "[");
             return args.Length == 0 ? "" : ", " + args;
         }
 
-        static string ColumnsReady(Shape shape, Dictionary<int, int> columnOf, IReadOnlyList<ConsumerParam> parameters)
+        static string ColumnsReady(Shape shape, int system, IReadOnlyList<ConsumerParam> parameters)
         {
             var checks = new List<string> { "__h" };
             foreach (var c in ApplyColumnIndices(shape, parameters))
-                checks.Add("__x" + columnOf[c] + " != null");
+                checks.Add("__x" + system + "_" + c + " != null");
             return string.Join(" && ", checks);
         }
 
@@ -202,7 +233,7 @@ namespace Tl.Gen.Unity
             }
         }
 
-        static void EmitFusedJob(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, List<(string type, string element, bool write)> columns, List<Dictionary<int, int>> columnOf)
+        static void EmitFusedJob(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, List<FusedColumn> columns, List<(FusedColumn Wrapper, int Direct, int System, int Column)> sourceColumns)
         {
             var anyFloat = kinds.Exists(k => k.Lane == "float");
             var anyInt = kinds.Exists(k => k.Lane == "int");
@@ -219,7 +250,7 @@ namespace Tl.Gen.Unity
             W(writer, "public uint Sequence;");
             W(writer, "public bool Vector;");
             W(writer, "public ulong Skip;");
-            if (hasPulses) W(writer, "public ulong HandledLanes;");
+            if (hasPulses) W(writer, "internal ulong HandledLanes;");
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public uint* Leave;");
             W(writer, "public int Step;");
             W(writer, "public ushort From;");
@@ -236,8 +267,8 @@ namespace Tl.Gen.Unity
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeSetThreadIndex] public int ThreadIndex;");
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.FusedMixed* Mixed;");
             W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public int* MixedCount;");
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, (columns[c].write ? "" : "[ReadOnly] ") + "public ComponentTypeHandle<" + columns[c].type + "> Column" + c + ";");
+            foreach (var column in columns)
+                W(writer, (column.Writable ? "" : "[ReadOnly] ") + (column.Direct ? "internal" : "public") + " ComponentTypeHandle<" + column.Type + "> " + column.Handle + ";");
             for (var g = 0; g < kinds.Count; g++)
             {
                 var info = kinds[g].Info;
@@ -281,13 +312,22 @@ namespace Tl.Gen.Unity
                 W(writer, "__l0 |= __a" + g + ".ULong0;");
                 W(writer, "__l1 |= __a" + g + ".ULong1;");
             }
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, "var __x" + c + " = (" + columns[c].element + "*)chunk.GetComponentDataPtr" + (columns[c].write ? "RW" : "RO") + "(ref Column" + c + ");");
+            foreach (var column in columns)
+            {
+                var access = column.Writable ? "RW" : "RO";
+                W(writer, "var __" + column.Handle + " = (" + column.Element + "*)chunk.GetComponentDataPtr" + access + "(ref " + column.Handle + ");");
+            }
+            foreach (var source in sourceColumns)
+            {
+                var wrapper = "__" + source.Wrapper.Handle;
+                var pointer = source.Direct < 0 ? wrapper : wrapper + " != null ? " + wrapper + " : __DirectColumn" + source.Direct;
+                W(writer, "var __x" + source.System + "_" + source.Column + " = " + pointer + ";");
+            }
             var on = new List<string> { "Skip == 0" };
             for (var g = 0; g < kinds.Count; g++)
             {
                 var kind = kinds[g];
-                W(writer, "var __ok" + g + " = " + ColumnsReady(shapes[kind.System], columnOf[kind.System], kind.Decl.ApplyParams).Replace("__h", "__h" + g) + ";");
+                W(writer, "var __ok" + g + " = " + ColumnsReady(shapes[kind.System], kind.System, kind.Decl.ApplyParams).Replace("__h", "__h" + g) + ";");
                 on.Add("__ok" + g);
                 on.Add("(__e" + g + ".ULong0 & __m0) == __m0");
                 on.Add("(__e" + g + ".ULong1 & __m1) == __m1");
@@ -305,7 +345,7 @@ namespace Tl.Gen.Unity
                 W(writer, "var __fast = Index.TickFastPulses != null ? *Index.TickFastPulses : 0ul;");
                 W(writer, "Entity* __ents = null;");
                 W(writer, "var __hits = stackalloc uint[256];");
-                W(writer, "var __chunkExact = __info == null || (__info->State & global::Tl.Unity.TimelineDenseChunk.OrderValid) == 0 || __info->OrderVersion != __chunkOrder || (__info->State & global::Tl.Unity.TimelineDenseChunk.ExactPulses) != 0;");
+                W(writer, "var __chunkExact = __info == null || (__info->State & global::Tl.Unity.TlGeneratedDenseDispatch.OrderValid) == 0 || global::Tl.Unity.TlGeneratedDenseDispatch.OrderVersion(ref *__info) != __chunkOrder || (__info->State & global::Tl.Unity.TlGeneratedDenseDispatch.ExactPulses) != 0;");
                 W(writer, "var __sawExact = false;");
                 on.Add("HandledLanes == 0");
                 on.Add("!__chunkExact");
@@ -327,12 +367,12 @@ namespace Tl.Gen.Unity
                 W(writer, "if (__len0 == " + n + ")");
                 W(writer, "{");
                 W(writer, "var __n = " + n + ";");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, true);
+                EmitFusedRow(writer, systems, shapes, kinds, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, true);
                 W(writer, "}");
                 W(writer, "else");
                 W(writer, "{");
                 W(writer, "var __n = __len0;");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, false);
+                EmitFusedRow(writer, systems, shapes, kinds, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, false);
                 W(writer, "}");
                 W(writer, "}");
                 W(writer, "}");
@@ -347,7 +387,7 @@ namespace Tl.Gen.Unity
                 W(writer, "if (!global::Tl.Unity.DenseSlots.IsDense(__s, __len0)) continue;");
                 W(writer, "if (__row < 64) __d0 |= 1ul << __row; else __d1 |= 1ul << (__row - 64);");
                 W(writer, "var __n = __len0;");
-                EmitFusedRow(writer, systems, shapes, kinds, columnOf, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, fast, fast && hasPulses, !fast && hasPulses);
+                EmitFusedRow(writer, systems, shapes, kinds, anyFloat, anyInt, anyPick, scalarSpans, hasPulses, fast, fast && hasPulses, !fast && hasPulses);
                 W(writer, "}");
                 W(writer, "}");
             }
@@ -357,10 +397,10 @@ namespace Tl.Gen.Unity
             W(writer, "__info->Dense0 = __d0;");
             W(writer, "__info->Dense1 = __d1;");
             W(writer, "__info->WalkSequence = Sequence;");
-            W(writer, "__info->OrderVersion = __chunkOrder;");
+            W(writer, "global::Tl.Unity.TlGeneratedDenseDispatch.OrderVersion(ref *__info) = __chunkOrder;");
             W(writer, hasPulses
-                ? "__info->State = (byte)(global::Tl.Unity.TimelineDenseChunk.OrderValid | (__sawExact ? global::Tl.Unity.TimelineDenseChunk.ExactPulses : 0) | (__exactNext ? 3 : 1));"
-                : "__info->State = (byte)(global::Tl.Unity.TimelineDenseChunk.OrderValid | (__exactNext ? 3 : 1));");
+                ? "__info->State = (byte)(global::Tl.Unity.TlGeneratedDenseDispatch.OrderValid | (__sawExact ? global::Tl.Unity.TlGeneratedDenseDispatch.ExactPulses : 0) | (__exactNext ? 3 : 1));"
+                : "__info->State = (byte)(global::Tl.Unity.TlGeneratedDenseDispatch.OrderValid | (__exactNext ? 3 : 1));");
             W(writer, "}");
             if (hasPulses)
             {
@@ -436,7 +476,7 @@ namespace Tl.Gen.Unity
                 }
         }
 
-        static void EmitFusedRow(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, List<Dictionary<int, int>> columnOf, bool anyFloat, bool anyInt, bool anyPick, List<FusedKind> scalarSpans, bool hasPulses, bool fast, bool hits = false, bool exactCheck = false)
+        static void EmitFusedRow(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<Shape> shapes, List<FusedKind> kinds, bool anyFloat, bool anyInt, bool anyPick, List<FusedKind> scalarSpans, bool hasPulses, bool fast, bool hits = false, bool exactCheck = false)
         {
             W(writer, "{");
             W(writer, hasPulses ? "uint __any = 0, __cell = 0;" : "uint __any = 0;");
@@ -503,7 +543,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             EmitScalarSpans(writer, all, kinds, hasPulses, true, hits);
             W(writer, "}");
-            if (exactCheck) W(writer, "if (__chunkExact && global::Tl.Unity.DenseSlots.HasExactPulses(__s)) { __sawExact = true; __exactNext = true; __cell = 0; }");
+            if (exactCheck) W(writer, "if (__chunkExact && global::Tl.Unity.TlGeneratedDenseDispatch.HasExactPulses(__s)) { __sawExact = true; __exactNext = true; __cell = 0; }");
             if (fast)
             {
                 for (var s = 0; s < systems.Count; s++)
@@ -512,7 +552,7 @@ namespace Tl.Gen.Unity
                     {
                         var kind = kinds[g];
                         if (kind.System != s || !kind.Span) continue;
-                        W(writer, "if (__f" + g + ") " + kind.Decl.TypeName + ".Apply(in __t" + g + ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams) + ");");
+                        W(writer, "if (__f" + g + ") " + kind.Decl.TypeName + ".Apply(in __t" + g + ApplyArgs(shapes[s], s, kind.Decl.ApplyParams) + ");");
                         W(writer, "if ((__any & Lm" + g + ") != 0) { if (__row < 64) __n" + g + "_0 |= 1ul << __row; else __n" + g + "_1 |= 1ul << (__row - 64); }");
                     }
                     var pulses = kinds.FindAll(k => k.System == s && !k.Span);
@@ -522,8 +562,8 @@ namespace Tl.Gen.Unity
                     foreach (var kind in pulses)
                     {
                         W(writer, "{");
-                        if (hits) EmitHitApply(writer, kind, kinds.IndexOf(kind), ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams));
-                        else EmitLaneApply(writer, kind, kinds.IndexOf(kind), ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams));
+                        if (hits) EmitHitApply(writer, kind, kinds.IndexOf(kind), ApplyArgs(shapes[s], s, kind.Decl.ApplyParams));
+                        else EmitLaneApply(writer, kind, kinds.IndexOf(kind), ApplyArgs(shapes[s], s, kind.Decl.ApplyParams));
                         W(writer, "}");
                     }
                     W(writer, "}");
@@ -541,7 +581,7 @@ namespace Tl.Gen.Unity
                     foreach (var kind in sysPulses)
                     {
                         var g = kinds.IndexOf(kind);
-                        W(writer, "if (__cell != 0 && __h" + g + " && (HandledLanes >> Kid" + g + " & 1) == 0 && " + BitOf("__e" + g) + ")");
+                        W(writer, "if (__cell != 0 && __h" + g + " && (HandledLanes >> Kid" + g + " & 1) == 0)");
                         W(writer, "{");
                         W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
                         W(writer, "{");
@@ -562,7 +602,7 @@ namespace Tl.Gen.Unity
                 {
                     var kind = kinds[g];
                     if (kind.System != s) continue;
-                    var args = ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams);
+                    var args = ApplyArgs(shapes[s], s, kind.Decl.ApplyParams);
                     if (kind.Span)
                     {
                         W(writer, "if (__ok" + g + " && " + BitOf("__e" + g) + ")");
@@ -577,7 +617,7 @@ namespace Tl.Gen.Unity
                 {
                     var kind = kinds[g];
                     if (kind.System != s || kind.Span) continue;
-                    var args = ApplyArgs(shapes[s], columnOf[s], kind.Decl.ApplyParams);
+                    var args = ApplyArgs(shapes[s], s, kind.Decl.ApplyParams);
                     W(writer, "if (__cell != 0 && __h" + g + " && (HandledLanes >> Kid" + g + " & 1) == 0 && " + BitOf("__e" + g) + ")");
                     W(writer, "{");
                     W(writer, "if ((__fast >> Kid" + g + " & 1) != 0)");
@@ -751,7 +791,7 @@ namespace Tl.Gen.Unity
             W(writer, "}");
         }
 
-        static void EmitFusedEntry(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<FusedKind> kinds, List<(string type, string element, bool write)> columns)
+        static void EmitFusedEntry(StringBuilder writer, IReadOnlyList<FusedSystem> systems, List<FusedKind> kinds, List<FusedColumn> columns)
         {
             var auto = systems[0].Model.Namespace == TlGenUnityGenerator.AutoNamespace;
             W(writer, (auto ? "internal" : "public") + " static partial class TimelineJobs");
@@ -769,8 +809,8 @@ namespace Tl.Gen.Unity
             W(writer, "EntityTypeHandle _entities;");
             W(writer, "BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> _provenance;");
             W(writer, "ComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk> _denseChunk;");
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, "ComponentTypeHandle<" + columns[c].type + "> _column" + c + ";");
+            foreach (var column in columns)
+                W(writer, "ComponentTypeHandle<" + column.Type + "> _" + column.Handle + ";");
             for (var g = 0; g < kinds.Count; g++)
             {
                 var info = kinds[g].Info;
@@ -797,8 +837,8 @@ namespace Tl.Gen.Unity
             W(writer, "_entities = state.GetEntityTypeHandle();");
             W(writer, "_provenance = state.GetBufferTypeHandle<global::Tl.Unity.KindEntryProvenance>(false);");
             W(writer, "_denseChunk = state.GetComponentTypeHandle<global::Tl.Unity.TimelineDenseChunk>(false);");
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, "_column" + c + " = state.GetComponentTypeHandle<" + columns[c].type + ">(" + (columns[c].write ? "false" : "true") + ");");
+            foreach (var column in columns)
+                W(writer, "_" + column.Handle + " = state.GetComponentTypeHandle<" + column.Type + ">(" + (column.Writable ? "false" : "true") + ");");
             for (var g = 0; g < kinds.Count; g++)
             {
                 var info = kinds[g].Info;
@@ -844,15 +884,15 @@ namespace Tl.Gen.Unity
                 if (kinds[g].Span) W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && !index.PerEntity(__kid" + g + ")) __spanKinds |= 1ul << __kid" + g + ";");
                 else W(writer, "if (__fits && __kid" + g + " >= 0 && __kid" + g + " < 64 && index.PulseValuesTable[__kid" + g + "].Data != null) { __laneKinds |= 1ul << __kid" + g + ";" + (kinds[g].Ordered ? " __orderedLanes |= 1ul << __kid" + g + ";" : "") + " }");
             }
-            W(writer, "global::Tl.Unity.KindDense.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, " + (hasOrdered ? "DenseEnabled ? __orderedLanes : 0ul" : "0ul") + ");");
+            W(writer, "global::Tl.Unity.TlGeneratedDenseDispatch.Register(dense, DenseEnabled ? __spanKinds : 0ul, DenseEnabled ? __laneKinds : 0ul, " + (hasOrdered ? "DenseEnabled ? __orderedLanes : 0ul" : "0ul") + ");");
             W(writer, "var __items = global::Tl.Unity.FusedMixed.Allocate(_query.CalculateChunkCountWithoutFiltering(), out var __mixedCount);");
             W(writer, "_playback.Update(ref state);");
             W(writer, "_playing.Update(ref state);");
             W(writer, "_entities.Update(ref state);");
             W(writer, "_provenance.Update(ref state);");
             W(writer, "_denseChunk.Update(ref state);");
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, "_column" + c + ".Update(ref state);");
+            foreach (var column in columns)
+                W(writer, "_" + column.Handle + ".Update(ref state);");
             for (var g = 0; g < kinds.Count; g++)
             {
                 W(writer, "_entry" + g + ".Update(ref state);");
@@ -873,17 +913,18 @@ namespace Tl.Gen.Unity
             if (hasPulses) W(writer, "var __handledLanes = 0ul;");
             W(writer, "if (__fits)");
             W(writer, "{");
-            W(writer, "if (dense->WalkSequence != __dense.Sequence) { dense->WalkSequence = __dense.Sequence; dense->WalkedLanes = 0; }");
+            W(writer, "var __dispatch = global::Tl.Unity.TlGeneratedDenseDispatch.Of(dense);");
+            W(writer, "if (dense->WalkSequence != __dense.Sequence) { dense->WalkSequence = __dense.Sequence; __dispatch->WalkedLanes = 0; }");
             if (hasPulses)
             {
-                W(writer, "__handledLanes = dense->WalkedLanes;");
+                W(writer, "__handledLanes = __dispatch->WalkedLanes;");
                 W(writer, "var __allLanes = 0ul;");
                 for (var g = 0; g < kinds.Count; g++)
                 {
                     if (kinds[g].Span) continue;
                     W(writer, "if (__kid" + g + " >= 0 && __kid" + g + " < 64) __allLanes |= 1ul << __kid" + g + ";");
                 }
-                W(writer, "dense->WalkedLanes |= __allLanes;");
+                W(writer, "__dispatch->WalkedLanes |= __allLanes;");
             }
             W(writer, "}");
             W(writer, "var job = new TlFusedChunkJob");
@@ -911,8 +952,8 @@ namespace Tl.Gen.Unity
             W(writer, "ProvenanceHandle = _provenance,");
             W(writer, "Mixed = __items,");
             W(writer, "MixedCount = __mixedCount,");
-            for (var c = 0; c < columns.Count; c++)
-                W(writer, "Column" + c + " = _column" + c + ",");
+            foreach (var column in columns)
+                W(writer, column.Handle + " = _" + column.Handle + ",");
             for (var g = 0; g < kinds.Count; g++)
             {
                 W(writer, "Entry" + g + " = _entry" + g + ",");
