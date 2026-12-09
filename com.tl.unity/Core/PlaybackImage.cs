@@ -6,21 +6,64 @@ public sealed unsafe class PlaybackImage : IDisposable
 {
     byte* _data;
     long _capacity, _at;
-    internal bool Saving;
+    List<nint>? _allocations;
+    int _allocation;
+    internal bool Saving { get; private set; }
+    internal bool Reserving { get; private set; }
+
+    internal bool Installing => !Saving && !Reserving;
 
     public long Length { get; private set; }
 
-    internal void Begin(bool saving)
+    internal void Begin(bool saving, bool reserving = false)
     {
-        if (!saving && Length == 0) throw new InvalidOperationException("The image holds no saved table.");
+        if (saving) Length = 0;
+        else if (Length == 0) throw new InvalidOperationException("The image holds no saved table.");
         Saving = saving;
+        Reserving = reserving;
         _at = 0;
+        _allocation = 0;
+    }
+
+    internal void* Acquire(nuint bytes)
+    {
+        if (Reserving)
+        {
+            var allocations = _allocations ??= new();
+            allocations.Add(0);
+            allocations[^1] = (nint)KindStore.Zeroed(bytes);
+            return null;
+        }
+        var data = _allocations![_allocation];
+        _allocations[_allocation++] = 0;
+        return (void*)data;
+    }
+
+    internal void ReleaseReservations()
+    {
+        if (_allocations == null) return;
+        foreach (var data in _allocations) NativeMemory.AlignedFree((void*)data);
+        _allocations.Clear();
+    }
+
+    internal byte* Read(long bytes)
+    {
+        if (bytes < 0 || bytes > Length - _at) Mismatch();
+        var data = _data + _at;
+        _at += bytes;
+        return data;
     }
 
     internal void Io(void* p, long bytes)
     {
         if (bytes <= 0) return;
-        if (Saving && _at + bytes > _capacity)
+        if (!Saving)
+        {
+            var data = Read(bytes);
+            if (!Reserving) Buffer.MemoryCopy(data, p, bytes, bytes);
+            return;
+        }
+        if (_at + bytes > _capacity)
         {
             var capacity = Math.Max(_at + bytes, _capacity * 2);
             var data = (byte*)NativeMemory.AlignedAlloc((nuint)capacity, 64);
@@ -29,26 +72,31 @@ public sealed unsafe class PlaybackImage : IDisposable
             _data = data;
             _capacity = capacity;
         }
-        if (Saving) Buffer.MemoryCopy(p, _data + _at, bytes, bytes);
-        else Buffer.MemoryCopy(_data + _at, p, bytes, bytes);
+        Buffer.MemoryCopy(p, _data + _at, bytes, bytes);
         _at += bytes;
     }
 
     internal T Of<T>(T value) where T : unmanaged
     {
+        if (!Saving) return Unsafe.ReadUnaligned<T>(Read(sizeof(T)));
         Io(&value, sizeof(T));
         return value;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Io<T>(ref T value) where T : unmanaged
+    {
+        fixed (T* p = &value) Io(p, sizeof(T));
+    }
+
+    [MethodImpl(KindStore.Inline)]
     internal ushort RowLength(ushort value)
     {
-        if (Saving && _at + 2 > _capacity) return Of(value);
+        if (!Saving || _at + 2 > _capacity) return Of(value);
         var data = _data + _at;
-        _at += 2;
         var bytes = (byte*)&value;
-        if (Saving) { data[0] = bytes[0]; data[1] = bytes[1]; }
-        else { bytes[0] = data[0]; bytes[1] = data[1]; }
+        data[0] = bytes[0];
+        data[1] = bytes[1];
+        _at += 2;
         return value;
     }
 
@@ -60,30 +108,32 @@ public sealed unsafe class PlaybackImage : IDisposable
     internal void Same(ulong* values, int count)
     {
         if (Saving) Io(values, count * 8L);
-        else
-        {
-            var bytes = count * 8L;
-            if (bytes > Length - _at || !new ReadOnlySpan<ulong>(values, count).SequenceEqual(new ReadOnlySpan<ulong>(_data + _at, count))) Mismatch();
-            _at += bytes;
-        }
+        else if (!new ReadOnlySpan<ulong>(values, count).SequenceEqual(new ReadOnlySpan<ulong>(Read(count * 8L), count))) Mismatch();
     }
 
-    static void Mismatch() => throw new InvalidOperationException("The image was saved from a table of another shape or library.");
+    internal static void Mismatch() => throw new InvalidOperationException("The image version, table shape, or library does not match.");
 
     internal void End()
     {
         if (Saving) Length = _at;
+        else if (Reserving && _at != Length) Mismatch();
     }
 
     public void Dispose()
     {
-        NativeMemory.AlignedFree(_data);
-        _data = null;
-        _capacity = Length = 0;
+        Release();
         GC.SuppressFinalize(this);
     }
 
-    ~PlaybackImage() => NativeMemory.AlignedFree(_data);
+    ~PlaybackImage() => Release();
+
+    void Release()
+    {
+        ReleaseReservations();
+        NativeMemory.AlignedFree(_data);
+        _data = null;
+        _capacity = Length = 0;
+    }
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]

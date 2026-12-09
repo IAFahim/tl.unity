@@ -6,7 +6,7 @@ public unsafe struct KindCalm
     public byte* Backward;
     public int* Start;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(KindStore.Inline)]
     public readonly int StepsBeforeEdge(int timelineIndex, int tick, int duration, bool forward)
     {
         var start = Start == null ? -1 : Start[timelineIndex];

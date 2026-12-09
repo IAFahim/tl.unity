@@ -255,17 +255,15 @@ public sealed partial class TimelineWorld
                         if (kinds?.Unreachable(entity, playback.Timeline) is { } error) throw error;
                         continue;
                     }
-                    if ((playback.Flags & HasSideState) != 0)
-                    {
-                        players.ClearSlot(entity, slot);
-                        playback.Flags &= ~HasSideState;
-                    }
+                    var sideState = (playback.Flags & HasSideState) != 0;
                     if (PlaybackRules.Rebind(ref playback, _view.Timelines, _view.TimelineCount))
                     {
+                        if (sideState) players.SetHistory(entity, slot, default);
                         if (kinds != null) players.SetPlaying(entity, true);
                     }
                     else
                     {
+                        if (sideState) players.ClearSlot(entity, slot);
                         if (kinds != null) continue;
                         players.RemoveSlot(entity, slot);
                         slots = players.SlotsOf(entity);

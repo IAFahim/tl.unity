@@ -68,11 +68,16 @@ internal unsafe struct SparseRows<T> where T : unmanaged
 
     internal void Image(PlaybackImage image)
     {
-        _count = image.Of(_count);
+        var count = image.Of(_count);
         var capacity = image.Of(Capacity);
-        if (Capacity != capacity) Items = KindStore.Resize(Items, 0, capacity);
-        Capacity = capacity;
-        image.Io(Items, (long)capacity * sizeof(Record));
+        var items = Capacity == capacity ? Items : KindStore.Resize(Items, 0, capacity, image);
+        image.Io(items, (long)capacity * sizeof(Record));
+        if (image.Installing)
+        {
+            _count = count;
+            Capacity = capacity;
+            Items = items;
+        }
     }
 
     internal void Dispose() => NativeMemory.AlignedFree(Items);

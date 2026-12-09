@@ -35,7 +35,7 @@ public unsafe struct ParamRows
 
     public int Bound => Header == null ? 0 : Header->Bound;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(KindStore.Inline)]
     public byte* Copy(byte* clip, byte* into, int size, ushort* binds, int bind, int entity)
     {
         var h = Header;
