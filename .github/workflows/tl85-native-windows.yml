@@ -1,0 +1,183 @@
+name: 'TL #85 Exact Windows validation'
+
+on:
+  push:
+    branches: ['dot/tl85-native-windows-9fc10e0']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tl85-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'IAFahim/tl.unity' && !github.event.deleted
+    name: 'TL #85 Windows EditMode + PlayMode'
+    runs-on: [self-hosted, Windows, X64, unity-win]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      TARGET: 9fc10e0f0ce7623868ad49c0e4a16bcfb853e177
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9fc10e0f0ce7623868ad49c0e4a16bcfb853e177
+          submodules: recursive
+          persist-credentials: false
+      - name: Unpack verified Python for this job
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'This diagnostic requires the native x64 Windows runner.'
+          }
+          $stage = Join-Path $env:RUNNER_TEMP ("tl85-python-{0}-{1}" -f $env:GITHUB_RUN_ID, $env:GITHUB_RUN_ATTEMPT)
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $zip = Join-Path $stage 'python.zip'
+          $runtime = Join-Path $stage 'runtime'
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3') {
+            throw 'The official Python ZIP did not match its pinned SHA-256.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $runtime
+          if (!(Test-Path -LiteralPath (Join-Path $runtime 'python.exe') -PathType Leaf)) {
+            throw 'The verified Python ZIP did not contain python.exe.'
+          }
+          $runtime | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify the Windows shell, checkout and submodule pins
+        id: pins
+        env:
+          PYTHON_EXPECTED: ${{ runner.temp }}/tl85-python-${{ github.run_id }}-${{ github.run_attempt }}/runtime/python.exe
+        run: |
+          test "$RUNNER_OS" = Windows
+          test "$RUNNER_ARCH" = X64
+          case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) exit 1 ;; esac
+          for cmd in cygpath powershell.exe git python diff base64; do command -v "$cmd" >/dev/null; done
+          python -X utf8 - <<'PY'
+          import json, os, pathlib, struct, sys
+          import xml.etree.ElementTree
+          expected = pathlib.Path(os.environ['PYTHON_EXPECTED']).resolve()
+          if pathlib.Path(sys.executable).resolve() != expected or sys.version_info[:3] != (3, 12, 10) or struct.calcsize('P') != 8 or not sys.flags.isolated:
+              sys.exit('The job-local isolated x64 Python 3.12.10 runtime was not selected.')
+          eng = pathlib.Path('eng').resolve()
+          sys.path.insert(0, str(eng))
+          import unity_editor
+          if pathlib.Path(unity_editor.__file__).resolve() != eng / 'unity_editor.py':
+              sys.exit('The Unity editor helper did not resolve from the checked-out repository.')
+          PY
+          test "$(printf pin | base64 -w0)" = cGlu
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse HEAD:external/tl-kinds)" = 1bff04d9c63e3a0c1bb08c796cfdb17d0945ee05
+          test "$(git rev-parse HEAD:external/v3)" = a464bfe95e158fb79e97f7b0848bd8e8d9c79b7b
+          git diff --quiet HEAD
+          printf 'Native Windows x64; target %s; package tree %s\n' "$TARGET" "$(git rev-parse HEAD:com.tl.unity)"
+          for path in external/tl-kinds external/v3; do
+            test "$(git -C "$path" rev-parse HEAD)" = "$(git rev-parse "HEAD:$path")"
+          done
+          version="$(python -X utf8 -c 'import json; print(json.load(open("external/tl-kinds/global.json", encoding="utf-8"))["sdk"]["version"])' | tr -d '\r')"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          printf 'sdk=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/tl85-dotnet-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          dotnet-version: ${{ steps.pins.outputs.sdk }}
+          skip-lts-prepass: true
+          check-latest: false
+      - name: Run the existing native Unity suites
+        id: unity
+        env:
+          PROBE_ROOT: ${{ runner.temp }}
+          TL85_REPORTS: ${{ runner.temp }}/tl85-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
+          TL_UNITY_PYTHON: python
+          TL_UNITY_PACKS: '0'
+          EXPECTED_SDK: ${{ steps.pins.outputs.sdk }}
+          EXPECTED_DOTNET_ROOT: ${{ runner.temp }}/tl85-dotnet-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          test "$(cygpath -au "$DOTNET_ROOT")" = "$(cygpath -au "$EXPECTED_DOTNET_ROOT")"
+          dotnet_exe="$(cygpath -u "$DOTNET_ROOT")/dotnet.exe"
+          test -x "$dotnet_exe"
+          test "$(cd external/tl-kinds && "$dotnet_exe" --version | tr -d '\r')" = "$EXPECTED_SDK"
+          editor="$(python -X utf8 - <<'PY' | tr -d '\r'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('eng').resolve()))
+          import unity_editor
+          installed = {v: p for v, p in unity_editor.installed().items() if v.startswith('7000.')}
+          if not installed:
+              sys.exit('No Unity 7 Editor is installed for this Windows runner account.')
+          print(installed[max(installed, key=unity_editor.order)].as_posix())
+          PY
+          )"
+          UNITY="$(cygpath -u "$editor")"
+          probe_root="$(cygpath -u "$PROBE_ROOT")"
+          test -n "$probe_root"
+          test -d "$probe_root"
+          TL_UNITY_PROBE="$probe_root/tl85-win-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          TL_UNITY_REPORTS="$(cygpath -u "$TL85_REPORTS")"
+          test "$TL_UNITY_REPORTS" = "$TL_UNITY_PROBE-reports"
+          export UNITY TL_UNITY_PROBE TL_UNITY_REPORTS
+          test -x "$UNITY"
+          test ! -e "$TL_UNITY_PROBE"
+          mkdir "$TL_UNITY_REPORTS"
+          printf 'started=true\n' >> "$GITHUB_OUTPUT"
+          echo "Unity $(basename "$(dirname "$(dirname "$UNITY")")")"
+          bash eng/test-com-tl-unity.sh > "$TL_UNITY_REPORTS/driver.log" 2>&1
+      - name: Require the new and retained regressions to pass exactly once
+        if: ${{ !cancelled() && steps.unity.outputs.started == 'true' }}
+        env:
+          TL85_REPORTS: ${{ runner.temp }}/tl85-win-${{ github.run_id }}-${{ github.run_attempt }}-reports
+        run: |
+          git diff --quiet HEAD
+          python -X utf8 - <<'PYCODE'
+          import os
+          import re
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from pathlib import Path
+
+          d = Path(os.environ['TL85_REPORTS'])
+          lines = (d / 'driver.log').read_text(encoding='utf-8', errors='replace').splitlines()
+          pattern = r'(EditMode|PlayMode) exit=0 errorCS=0 total=\d+ passed=\d+ failed=0 skipped=\d+'
+          receipts = [line for line in lines if re.fullmatch(pattern, line)]
+          if [r.split(' ', 1)[0] for r in receipts] != ['EditMode', 'PlayMode']:
+              raise SystemExit('Two fresh zero-failure Unity suite receipts are required.')
+
+          new = 'KindPure.DenseDeliveryEnableTests.DensePulseUsesEnableAtDeliveryNotAtPublication'
+          crossing = 'KindPure.DenseOracleTests.PublicationBetweenTickAndFusedRetainsTheOldCrossingExactlyOnce'
+          held = 'KindGame.KindRuleTests.AdmittedGamePulseSurvivesTwoOmittedFramesWithoutRepublishing'
+          original_skip = 'Tl.Unity.Record.Tests.TlFrameRecorderTests.RecordsByteIdenticalPicturesAcrossTwoRunsWithGraphics'
+          expected = {'EditMode': {f'{new}({a},{b})' for a in ('false', 'true') for b in ('false', 'true')}
+                                  | {f'{crossing}({i})' for i in range(5)},
+                      'PlayMode': {f'{held}({a})' for a in ('false', 'true')}}
+          evidence = [f"Exact TL Unity #85 checkout: {os.environ['TARGET']}"]
+          for mode, count in (('EditMode', 309), ('PlayMode', 244)):
+              root = ET.parse(d / f'{mode}.xml').getroot()
+              cases = list(root.iter('test-case'))
+              passed = Counter(c.attrib['fullname'].replace('True', 'true').replace('False', 'false') for c in cases if c.get('result') == 'Passed')
+              skipped = [c.attrib['fullname'] for c in cases if c.get('result') == 'Skipped']
+              good = sum(passed.values())
+              if (root.tag != 'test-run' or len(cases) != count or int(root.attrib['total']) != count
+                      or int(root.attrib['passed']) != good or int(root.attrib['failed']) != 0
+                      or int(root.attrib['skipped']) != len(skipped) or good + len(skipped) != count
+                      or skipped not in ([], [original_skip]) or (mode == 'PlayMode' and skipped)):
+                  raise SystemExit(f'{mode}: unexpected test count, failure, inconclusive case or skip.')
+              missing = sorted(name for name in expected[mode] if passed[name] != 1)
+              if missing:
+                  raise SystemExit(f"{mode}: missing or duplicated regression cases: {', '.join(missing)}")
+              evidence.append(f'{mode}: {good}/{count} passed; {len(skipped)} known skip(s).')
+              evidence.extend(f'  PASS {name}' for name in sorted(expected[mode]))
+          summary = '\n'.join(evidence) + '\n'
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
+              output.write(summary)
+          PYCODE
