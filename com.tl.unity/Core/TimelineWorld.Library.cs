@@ -658,30 +658,17 @@ public sealed unsafe partial class TimelineWorld : IDisposable
 
     void BuildEvents(LibraryTimeline* tl, byte* tlbBase, uint markerOff, uint markerCount, int totalSteps, LibraryStep* flat)
     {
+        if (tl->Duration == 0) return;
+        tl->EventTickBits = (ulong*)TrackZero(((tl->Duration + 63u) >> 6) * 8u);
         var cap = totalSteps * 2 + (int)markerCount;
-        if (cap == 0 || tl->Duration == 0)
+        if (cap == 0) return;
+        var events = new List<LibraryEvent>(cap);
+        for (var i = 0; i < totalSteps; i++)
         {
-            if (tl->Duration > 0)
-            {
-                var words = (int)((tl->Duration + 63u) / 64u);
-                tl->EventTickBits = (ulong*)TrackAlloc((nuint)(words * 8u));
-                NativeMemory.Clear(tl->EventTickBits, (nuint)(words * 8u));
-            }
-            return;
-        }
-        var tmp = (LibraryEvent*)TrackAlloc((nuint)(cap * (uint)sizeof(LibraryEvent)));
-        var n = 0;
-        var flatIdx = 0;
-        for (var s = 0; s < tl->StageCount; s++)
-        {
-            var st = tl->Stages + s;
-            for (var k = 0; k < st->StepCount; k++, flatIdx++)
-            {
-                var step = flat + flatIdx;
-                tmp[n++] = new LibraryEvent { Tick = step->WindowStart, Kind = 0, StepIndex = flatIdx, Marker = uint.MaxValue };
-                var endTick = step->WindowEnd > 0 ? step->WindowEnd - 1u : 0u;
-                if (endTick != step->WindowStart) tmp[n++] = new LibraryEvent { Tick = endTick, Kind = 1, StepIndex = flatIdx, Marker = uint.MaxValue };
-            }
+            var step = flat + i;
+            events.Add(new() { Tick = step->WindowStart, StepIndex = i, Marker = uint.MaxValue });
+            var end = step->WindowEnd > 0 ? step->WindowEnd - 1u : 0u;
+            if (end != step->WindowStart) events.Add(new() { Tick = end, Kind = 1, StepIndex = i, Marker = uint.MaxValue });
         }
         var mp = tlbBase + markerOff;
         var off = 0u;
@@ -689,89 +676,21 @@ public sealed unsafe partial class TimelineWorld : IDisposable
         {
             if (mp == tlbBase) break;
             var tick = U32(mp + off);
-            tmp[n++] = new LibraryEvent { Tick = tick, Kind = 2, StepIndex = -1, Marker = m };
+            events.Add(new() { Tick = tick, Kind = 2, StepIndex = -1, Marker = m });
             var size = U32(mp + off, 4);
             off += 16u + ((size + 3u) & ~3u);
         }
-        SortEvents(tmp, n);
-        var uniq = 0;
-        for (var i = 0; i < n; i++)
+        events.Sort(CompareEvents);
+        if (events.Count == 0) return;
+        tl->Events = (LibraryEvent*)TrackAlloc((nuint)events.Count * (nuint)sizeof(LibraryEvent));
+        foreach (var entry in events)
         {
-            if (i > 0 && tmp[i].Tick == tmp[i - 1].Tick && tmp[i].Kind == tmp[i - 1].Kind && tmp[i].StepIndex == tmp[i - 1].StepIndex && tmp[i].Marker == tmp[i - 1].Marker) continue;
-            tmp[uniq++] = tmp[i];
-        }
-        var events = (LibraryEvent*)TrackAlloc((nuint)(uniq * (uint)sizeof(LibraryEvent)));
-        for (var i = 0; i < uniq; i++) events[i] = tmp[i];
-        TrackFree(tmp);
-        tl->Events = events;
-        tl->EventCount = uniq;
-        var words2 = (int)((tl->Duration + 63u) / 64u);
-        var bits = (ulong*)TrackAlloc((nuint)(words2 * 8u));
-        NativeMemory.Clear(bits, (nuint)(words2 * 8u));
-        for (var i = 0; i < uniq; i++)
-        {
-            var t = events[i].Tick;
-            if (t < tl->Duration) bits[t >> 6] |= 1UL << (int)(t & 63);
-        }
-        tl->EventTickBits = bits;
-    }
-
-    static void SortEvents(LibraryEvent* a, int n)
-    {
-        if (n <= 1) return;
-        var sorted = true;
-        for (var i = 1; i < n; i++)
-        {
-            if (Greater(a[i - 1], a[i])) { sorted = false; break; }
-        }
-        if (sorted) return;
-        var scratch = (LibraryEvent*)NativeMemory.AlignedAlloc((nuint)n * (nuint)sizeof(LibraryEvent), 64);
-        try
-        {
-            var target = new Span<LibraryEvent>(a, n);
-            var source = target;
-            var destination = new Span<LibraryEvent>(scratch, n);
-            var width = 1;
-            while (width < n)
-            {
-                for (var left = 0; left < n; left += width * 2)
-                {
-                    var mid = Math.Min(left + width, n);
-                    var right = Math.Min(left + width * 2, n);
-                    MergeRun(source.Slice(left, mid - left), source.Slice(mid, right - mid), destination.Slice(left, right - left));
-                }
-                var tmp = source;
-                source = destination;
-                destination = tmp;
-                width <<= 1;
-            }
-            if (!source.Overlaps(target)) source.CopyTo(target);
-        }
-        finally
-        {
-            NativeMemory.AlignedFree(scratch);
+            if (tl->EventCount != 0 && CompareEvents(tl->Events[tl->EventCount - 1], entry) == 0) continue;
+            tl->Events[tl->EventCount++] = entry;
+            if (entry.Tick < tl->Duration) tl->EventTickBits[entry.Tick >> 6] |= 1ul << (int)entry.Tick;
         }
     }
 
-    static void MergeRun(Span<LibraryEvent> leftRun, Span<LibraryEvent> rightRun, Span<LibraryEvent> merged)
-    {
-        var i = 0;
-        var j = 0;
-        var k = 0;
-        while (i < leftRun.Length && j < rightRun.Length)
-        {
-            if (Greater(leftRun[i], rightRun[j])) merged[k++] = rightRun[j++];
-            else merged[k++] = leftRun[i++];
-        }
-        while (i < leftRun.Length) merged[k++] = leftRun[i++];
-        while (j < rightRun.Length) merged[k++] = rightRun[j++];
-    }
-
-    static bool Greater(LibraryEvent a, LibraryEvent b)
-    {
-        if (a.Tick != b.Tick) return a.Tick > b.Tick;
-        if (a.Kind != b.Kind) return a.Kind > b.Kind;
-        if (a.StepIndex != b.StepIndex) return a.StepIndex > b.StepIndex;
-        return a.Marker > b.Marker;
-    }
+    static int CompareEvents(LibraryEvent a, LibraryEvent b)
+        => (a.Tick, a.Kind, a.StepIndex, a.Marker).CompareTo((b.Tick, b.Kind, b.StepIndex, b.Marker));
 }

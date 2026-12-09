@@ -459,7 +459,7 @@ public static class LibraryAssembler
 #if NET
             hash.AddBytes(bytes);
 #else
-            foreach (var word in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(bytes)) hash.Add(word);
+            foreach (var word in MemoryMarshal.Cast<byte, uint>(bytes)) hash.Add(word);
             for (var i = bytes.Length & ~3; i < bytes.Length; i++) hash.Add(bytes[i]);
 #endif
             return hash.ToHashCode();

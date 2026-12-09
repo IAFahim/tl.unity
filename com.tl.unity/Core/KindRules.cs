@@ -26,7 +26,7 @@ public unsafe struct KindPulseBuffer
     internal void Push(int entity, int cell, int slot = 0)
     {
         if (Count == Capacity) Grow(1);
-        Items[Count++] = new KindPulseHit { Entity = entity, Cell = cell, Slot = (byte)slot };
+        Items[Count++] = new() { Entity = entity, Cell = cell, Slot = (byte)slot };
     }
 
     [MethodImpl(Inline)]
@@ -36,12 +36,7 @@ public unsafe struct KindPulseBuffer
     }
 
     [MethodImpl(NoInlining)]
-    void Grow(int count)
-    {
-        var next = Math.Max(Capacity == 0 ? 64 : Capacity * 2, Count + count);
-        Items = Resize(Items, Count, next);
-        Capacity = next;
-    }
+    void Grow(int count) => Reserve(ref Items, ref Capacity, Count + count, Count, 64);
 
     internal void Rewind(int entity)
     {
@@ -144,9 +139,12 @@ public static unsafe class KindRules
     {
         if (s.Timeline == 0) return false;
         rows.Purge(row, (byte)slot);
-        if ((s.Flags & HasSideState) != 0) rows.ClearSlot(row, slot);
-        s.Flags &= ~HasSideState;
-        return PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount);
+        var side = (s.Flags & HasSideState) != 0;
+        var kept = PlaybackRules.Rebind(ref s, t.Timelines, t.TimelineCount);
+        if (!side) return kept;
+        if (kept) rows.SetHistory(row, slot, default);
+        else rows.ClearSlot(row, slot);
+        return kept;
     }
 
     public static void Close<TRows>(in KindTables t, ref TRows rows, int row, ref Playback s, int slot, int stepDir = 1) where TRows : struct, IKindRows
