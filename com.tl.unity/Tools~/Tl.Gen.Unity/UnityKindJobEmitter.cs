@@ -378,12 +378,15 @@ namespace Tl.Gen.Unity
                 if (pulseFast.Contains(k))
                 {
                     W(writer, "var __kid" + k + " = KindSlot_" + k + " != 0 ? KindSlot_" + k + " - 2 : Index.KindOf(" + KindId(kinds[k].Key) + ");");
-                    W(writer, "if (__kid" + k + " >= 0 && Index.NeedsBufferScan(__kid" + k + ") && " + (fusedKinds.Contains(k) ? "__has" + k : "chunk.Has(ref " + name + "EntryHandle)") + ")");
+                    W(writer, "if (__kid" + k + " >= 0 && " + (fusedKinds.Contains(k) ? "__has" + k : "chunk.Has(ref " + name + "EntryHandle)") + ")");
                     W(writer, "{");
                     W(writer, "__a" + k + " = chunk.GetEnableableBits(ref " + name + "ActiveHandle);");
+                    W(writer, "if (((__a" + k + ".ULong0 & __m0) | (__a" + k + ".ULong1 & __m1)) != 0)");
+                    W(writer, "{");
                     W(writer, "__e" + k + " = chunk.GetEnableableBits(ref " + name + "EnabledHandle);");
                     EmitDropDisabledPulses(writer, kinds[k], "__kid" + k, "__a" + k, "__e" + k, name + "EntryHandle", name + "ActiveHandle");
                     W(writer, "__l" + k + " = ((__a" + k + ".ULong0 & __e" + k + ".ULong0 & __m0) | (__a" + k + ".ULong1 & __e" + k + ".ULong1 & __m1)) != 0;");
+                    W(writer, "}");
                     W(writer, "}");
                 }
                 else
@@ -939,8 +942,8 @@ namespace Tl.Gen.Unity
             W(writer, "}");
             W(writer, "Index.SpillCount[Kind] = 0;");
             W(writer, "}");
-            W(writer, "if (spilled) Index.HeldBufferKinds[Kind] = 1;");
-            W(writer, "else if (Index.NeedsBufferScan(Kind)) Index.HeldBufferKinds[Kind] = (byte)(Index.HeldSeen[Kind] != 0 ? 1 : 0);");
+            W(writer, "var held = (byte)(spilled || Index.HeldSeen[Kind] != 0 ? 1 : 0);");
+            W(writer, "if (Index.HeldBufferKinds[Kind] != held) Index.HeldBufferKinds[Kind] = held;");
             W(writer, "Index.HeldSeen[Kind] = 0;");
             W(writer, "Index.SlowCount[Kind] = 0;");
             W(writer, "}");
@@ -1004,7 +1007,7 @@ namespace Tl.Gen.Unity
             W(writer, "jobs._params = state.GetEntityQuery(ComponentType.ReadOnly<global::Tl.Unity.TimelineParams>());");
             if (pulseFast.Count > 0)
                 W(writer, "jobs._Storage = state.GetEntityStorageInfoLookup();");
-            if (kinds.Count == 1 && kinds[0].Decl.Accepts == 1 && kinds[0].Decl.IdleParams is null && events.Count == 0 && !pulseFast.Contains(0))
+            if (kinds.Count == 1 && kinds[0].Decl.Accepts == 1 && kinds[0].Decl.IdleParams is null && events.Count == 0)
             {
                 W(writer, "var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>().WithAllRW<" + kinds[0].Entry + ">().WithAllRW<" + kinds[0].Active + ">();");
                 W(writer, "jobs._query = builder.Build(ref state);");

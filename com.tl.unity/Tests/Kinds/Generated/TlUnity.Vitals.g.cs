@@ -34,9 +34,11 @@ var __l0 = false;
 var __a0 = default(global::Unity.Burst.Intrinsics.v128);
 var __e0 = default(global::Unity.Burst.Intrinsics.v128);
 var __kid0 = KindSlot_0 != 0 ? KindSlot_0 - 2 : Index.KindOf(804387256);
-if (__kid0 >= 0 && Index.NeedsBufferScan(__kid0) && chunk.Has(ref DamageEntryHandle))
+if (__kid0 >= 0 && chunk.Has(ref DamageEntryHandle))
 {
 __a0 = __Keep(chunk.GetEnableableBits(ref DamageActiveHandle));
+if (((__a0.ULong0 & __m0) | (__a0.ULong1 & __m1)) != 0)
+{
 __e0 = __Keep(chunk.GetEnableableBits(ref DamageEnabledHandle));
 if (((__a0.ULong0 & ~__e0.ULong0 & __m0) | (__a0.ULong1 & ~__e0.ULong1 & __m1)) != 0)
 {
@@ -94,6 +96,7 @@ else global::System.Threading.Interlocked.Increment(ref Index.HeldSeen[__disable
 }
 }
 __l0 = ((__a0.ULong0 & __e0.ULong0 & __m0) | (__a0.ULong1 & __e0.ULong1 & __m1)) != 0;
+}
 }
 if (!__l0) return;
 var __c0 = (__l0) ? (global::KindGame.Health*)chunk.GetComponentDataPtrRW(ref HealthHandle) : null;
@@ -459,8 +462,8 @@ lane->Count = 0;
 }
 Index.SpillCount[Kind] = 0;
 }
-if (spilled) Index.HeldBufferKinds[Kind] = 1;
-else if (Index.NeedsBufferScan(Kind)) Index.HeldBufferKinds[Kind] = (byte)(Index.HeldSeen[Kind] != 0 ? 1 : 0);
+var held = (byte)(spilled || Index.HeldSeen[Kind] != 0 ? 1 : 0);
+if (Index.HeldBufferKinds[Kind] != held) Index.HeldBufferKinds[Kind] = held;
 Index.HeldSeen[Kind] = 0;
 Index.SlowCount[Kind] = 0;
 }
@@ -499,12 +502,8 @@ public static Vitals Create(ref SystemState state)
 var jobs = default(Vitals);
 jobs._params = state.GetEntityQuery(ComponentType.ReadOnly<global::Tl.Unity.TimelineParams>());
 jobs._Storage = state.GetEntityStorageInfoLookup();
-var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>();
-var any = new NativeList<ComponentType>(1, Allocator.Temp);
-any.Add(ComponentType.ReadWrite<global::KindGame.DamageEntry>());
-builder.WithAny(ref any);
+var builder = new EntityQueryBuilder(Allocator.Temp).WithAll<global::Tl.Unity.Playback>().WithAllRW<global::KindGame.DamageEntry>().WithAllRW<global::KindGame.DamageActive>();
 jobs._query = builder.Build(ref state);
-any.Dispose();
 builder.Dispose();
 jobs._PlaybackHandle = state.GetBufferTypeHandle<global::Tl.Unity.Playback>(true);
 jobs._ClockHandle = state.GetComponentTypeHandle<global::Tl.Unity.TimelineClock>(true);
