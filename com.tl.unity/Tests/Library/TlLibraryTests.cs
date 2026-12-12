@@ -531,12 +531,15 @@ namespace Tl.Unity.Library.Tests
             Assert.AreEqual(control.Stamina(0), republished.Stamina(0));
         }
 
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void AKindFreeEntityRewindsLikeAFreshPlaybackAfterAMoveOrClone(bool clone, bool standalone)
+        [TestCase("move", false)]
+        [TestCase("move", true)]
+        [TestCase("copy", false)]
+        [TestCase("copy", true)]
+        [TestCase("clone", false)]
+        [TestCase("clone", true)]
+        public void AKindFreeEntityRewindsLikeAFreshPlaybackAfterTransferOrClone(string transfer, bool standalone)
         {
+            var clone = transfer == "clone";
             using var first = new KindGameBlobs(omitAllKinds: true);
             using var changed = new KindGameBlobs(vaultDuration: 5, omitAllKinds: true);
             using var source = new World("source");
@@ -572,6 +575,14 @@ namespace Tl.Unity.Library.Tests
             {
                 from.AddComponent<Prefab>(row);
                 transferred = into.Instantiate(row);
+            }
+            else if (transfer == "copy")
+            {
+                using var original = new NativeArray<Entity>(new[] { row }, Allocator.Temp);
+                using var copied = new NativeArray<Entity>(1, Allocator.Temp);
+                TimelineTicks.CopyEntitiesFrom(into, from, original, copied);
+                transferred = copied[0];
+                Assert.AreEqual(history, from.GetBuffer<PlaybackSideState>(row, true)[0].History);
             }
             else
             {
@@ -1190,6 +1201,42 @@ namespace Tl.Unity.Library.Tests
                 var after = game.Stamina(1);
                 return (before, after);
             }
+        }
+
+        [TestCase(false, 975)]
+        [TestCase(true, 1000)]
+        public void APendingHitUsesThePublishedLibraryDuringAStagedAdd(bool disable, int expectedHealth)
+        {
+            using var original = new KindGameBlobs();
+            using var changed = new KindGameBlobs(stompDamage: 50);
+            using var game = new KindWorld(1, false, world => FromBlobs(world, original));
+            var manager = game.Entities;
+            var row = FireStompPulse(game);
+            if (disable) manager.SetComponentEnabled<DamageEnabled>(row, false);
+            using var handles = manager.CreateEntityQuery(typeof(TlLibraryHandle));
+            using var published = manager.CreateEntityQuery(typeof(TimelineLibrary));
+            var library = handles.GetSingleton<TlLibraryHandle>().Library;
+            var previousEntity = published.GetSingletonEntity();
+            var previousGeneration = published.GetSingleton<TimelineLibrary>().Generation;
+            var errors = new List<string>();
+            var stomp = changed.Names.IndexOf("stomp");
+            Assert.IsTrue(library.Add(new[] { changed.Blobs[stomp] }, errors), string.Join("\n", errors));
+            Assert.AreNotEqual(previousGeneration, library.Generation);
+
+            game.Step();
+            Assert.AreEqual(expectedHealth, game.Health(0));
+            Assert.AreEqual(previousGeneration, published.GetSingleton<TimelineLibrary>().Generation);
+            Assert.AreEqual(previousEntity, library.Publish(manager));
+            Assert.AreEqual(1, published.CalculateEntityCount());
+            Assert.AreEqual(library.Generation, published.GetSingleton<TimelineLibrary>().Generation);
+
+            manager.SetComponentEnabled<DamageEnabled>(row, true);
+            game.StopAll(0);
+            game.Step();
+            Assert.AreEqual(expectedHealth, game.Health(0));
+            game.Start(0, KindWorld.Stomp, 2);
+            game.Step();
+            Assert.AreEqual(expectedHealth - 50, game.Health(0));
         }
 
         [Test]

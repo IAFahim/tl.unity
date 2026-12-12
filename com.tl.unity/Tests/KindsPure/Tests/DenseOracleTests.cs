@@ -1058,8 +1058,9 @@ namespace KindPure
             }
         }
 
-        [Test]
-        public unsafe void RecreatingTheTickSystemKeepsDenseTicksAcrossANextReturn()
+        [TestCase(false)]
+        [TestCase(true)]
+        public unsafe void RecreatingTheTickSystemKeepsDenseTicksAcrossANextReturn(bool recreateDuringRewind)
         {
             using var uninterrupted = new PureWorld(1, _first, true);
             using var recreated = new PureWorld(1, _first, true);
@@ -1085,6 +1086,11 @@ namespace KindPure
             var actual = default(global::Tl.Playback);
             for (var step = 0; step < expectedTicks.Length; step++)
             {
+                if (recreateDuringRewind && step > 0)
+                {
+                    recreated.RecreateTickSystem();
+                    Assert.AreEqual("", FirstDifference(recreated, uninterrupted, step));
+                }
                 uninterrupted.Step(step == 0);
                 recreated.Step(step == 0);
                 Assert.AreEqual("", FirstDifference(recreated, uninterrupted, step + 1));
