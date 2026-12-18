@@ -1,0 +1,27 @@
+{
+  "name": "Tl.Unity.Pack.Force",
+  "rootNamespace": "TlPacks.Force",
+  "references": [
+    "Tl.Core",
+    "Tl.Unity",
+    "Tl.Pack.Force",
+    "Unity.Burst",
+    "Unity.Collections",
+    "Unity.Entities",
+    "Unity.Mathematics",
+    "Unity.Transforms"
+  ],
+  "allowUnsafeCode": false,
+  "autoReferenced": true,
+  "defineConstraints": [
+    "TL_PACK_FORCE"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.tl.pack.force",
+      "expression": "0.0.0",
+      "define": "TL_PACK_FORCE"
+    }
+  ],
+  "noEngineReferences": false
+}

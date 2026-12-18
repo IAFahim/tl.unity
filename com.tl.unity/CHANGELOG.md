@@ -4,6 +4,9 @@ Newest first. Taken from the commit history since the zero-config plan started (
 
 ## Unreleased
 
+### Added
+- Force pack adapter (`com.tl.unity/Packs/Force`, compiled only when `com.tl.pack.force` is installed): `ForcePushSystem` moves every object that has the pack's `Force` by that push times the tick's seconds, then clears the push, so a Force clip picked from the Timeline **+** menu really pushes the object its timeline plays on. Before, nothing read the pack's `Force`. Studio audit 2026-12-18, gap 9.
+
 ## 0.3.0-preview.2
 
 Fixes found after `0.3.0-preview.1`. The tl pin is unchanged.

@@ -133,6 +133,39 @@ namespace TlPacks.Tests
             Assert.IsTrue(entities.HasComponent(entity, ComponentType.ReadWrite(TimelineKindSets.Registry[TimelineKindSets.Registry.IndexOf("Tl.Pack.Inventory.InventoryItems")].Entry)), "the pickup marker reaches the InventoryItems kind");
         }
 
+        [Test]
+        public void AForceClipBakesAPushThatMovesTheObjectForOneTickThenClears()
+        {
+            _timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            _timeline.name = "Shove";
+            var shove = _timeline.CreateTrack<TlTrack>(null, "Force");
+            shove.Template = new Tl_Pack_Force_ForceClip_TlData();
+            var clip = shove.CreateClip<TlClip>();
+            clip.start = 0;
+            clip.duration = 1;
+            _made = new GameObject("Crate");
+            var director = _made.AddComponent<PlayableDirector>();
+            director.playableAsset = _timeline;
+            using var baked = new Baked(_made);
+            var entities = baked.World.EntityManager;
+            var crate = baked.Single<TlTimelineSet>();
+            Assert.IsTrue(entities.HasComponent<Tl.Pack.Force.Force>(crate), "the Force clip reaches the pushed object");
+            Assert.IsTrue(entities.HasComponent<LocalTransform>(crate), "the pushed object can move");
+            entities.SetComponentData(crate, LocalTransform.Identity);
+            entities.SetComponentData(crate, new Tl.Pack.Force.Force { Value = new Tl.Mathematics.float3(3f, 0f, -1f) });
+            const float secondsPerTick = 0.5f;
+            baked.World.SetTime(new Unity.Core.TimeData(secondsPerTick, secondsPerTick));
+            var push = baked.World.CreateSystem<TlPacks.Force.ForcePushSystem>();
+            push.Update(baked.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(new float3(1.5f, 0f, -0.5f), entities.GetComponentData<LocalTransform>(crate).Position);
+            Assert.AreEqual(0f, entities.GetComponentData<Tl.Pack.Force.Force>(crate).Value.x);
+            Assert.AreEqual(0f, entities.GetComponentData<Tl.Pack.Force.Force>(crate).Value.z);
+            push.Update(baked.World.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(new float3(1.5f, 0f, -0.5f), entities.GetComponentData<LocalTransform>(crate).Position, "a push that no clip renews moves nothing on the next tick");
+        }
+
         sealed class Baked : IDisposable
         {
             public readonly World World;

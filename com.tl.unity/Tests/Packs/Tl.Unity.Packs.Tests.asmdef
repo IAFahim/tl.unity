@@ -13,6 +13,8 @@
     "Tl.Unity.Pack.Stats",
     "Tl.Pack.Inventory",
     "Tl.Unity.Pack.Inventory",
+    "Tl.Pack.Force",
+    "Tl.Unity.Pack.Force",
     "Unity.Collections",
     "Unity.Entities",
     "Unity.Entities.Hybrid",
@@ -36,7 +38,8 @@
     "UNITY_INCLUDE_TESTS",
     "TL_PACK_MOTION",
     "TL_PACK_STATS",
-    "TL_PACK_INVENTORY"
+    "TL_PACK_INVENTORY",
+    "TL_PACK_FORCE"
   ],
   "versionDefines": [
     {
@@ -53,6 +56,11 @@
       "name": "com.tl.pack.inventory",
       "expression": "0.0.0",
       "define": "TL_PACK_INVENTORY"
+    },
+    {
+      "name": "com.tl.pack.force",
+      "expression": "0.0.0",
+      "define": "TL_PACK_FORCE"
     },
     {
       "name": "com.unity.render-pipelines.universal",
