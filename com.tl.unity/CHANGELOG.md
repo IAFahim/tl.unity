@@ -4,6 +4,9 @@ Newest first. Taken from the commit history since the zero-config plan started (
 
 ## Unreleased
 
+### Changed
+- Tl clips in the Timeline window are marked with a warning icon (its tooltip says why) when they set something Tl does not bake: **Ease In** / **Ease Out**, a Manual blend curve, or an overlap of a clip type without `IBlend` (Tl keeps the earlier clip). Baking logs one warning for ease and Manual curves. Before, the Timeline window offered these on every Tl clip and they were dropped without a word. Studio audit 2026-12-18, gap 23.
+
 ## 0.3.0-preview.2
 
 Fixes found after `0.3.0-preview.1`. The tl pin is unchanged.

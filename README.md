@@ -745,7 +745,7 @@ Many at once: Ride tick 165, platform height 5, playbacks 1
 What to know about overlaps on one track:
 
 - **Different tracks add, one track blends or keeps the first.** To stack two effects, put them on separate tracks. To hand one over to the next smoothly, overlap them on one track and give the clip `IBlend`. Tell your designers.
-- The factor is a straight line across the overlap. The ease-in and ease-out curves the Timeline window draws for overlapping clips are not read.
+- The factor is a straight line across the overlap. The ease-in and ease-out curves the Timeline window draws for overlapping clips are not read. **Ease In** / **Ease Out** on a clip and a custom (Manual) blend curve do nothing in Tl: the Timeline window marks such a clip with a warning icon, and baking logs one warning for it. Overlapping clips of a type without `IBlend` are marked too, because Tl keeps the earlier one.
 - **Pulses on one track see the overlap as one long clip:** the first clip's `Start` and the last clip's `End` fire; the second clip's `Start` and the first clip's `End` do not. `IBlend` does not change this (the same pulses fired on .NET before blending existed). Measured in Unity (`TlTimelineTests`) and on .NET (`ClipBlendTests`). If every clip's pulses must fire, put the clips on separate tracks.
 - Blending is the clip's job here because a Timeline-window track carries no data of its own (13).
 
