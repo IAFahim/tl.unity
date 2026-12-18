@@ -44,6 +44,11 @@ recover earlier gameplay state.
 - The Unity adapter (`com.tl.unity/Packs/Motion`, compiled only when the Motion pack is installed) adds `PostTransformMatrix` (identity)
   and `URPMaterialPropertyBaseColor` (white) at bake time, and its Burst jobs copy `Pose` to `LocalTransform` / `PostTransformMatrix` and
   `Tint` to the URP base colour after Tl's step. `Pose.Has` keeps the object's own transform until a track first writes it.
+- Spin turns the object about Y on top of the rotation it had when Tl first posed it, and writes the rotation only on ticks where the
+  yaw changes, so other code may rotate the object once a Spin clip holds still or has ended.
+- Tint colours the renderer on the director's object and every renderer below it that has no Playable Director of its own nearer to it.
+- Scrubbing the Timeline window previews Move, Spin, Scale (also non-uniform) and Tint; the colour preview goes away when the preview
+  ends.
 
 ## Checked headless
 

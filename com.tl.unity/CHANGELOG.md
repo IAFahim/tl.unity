@@ -4,6 +4,10 @@ Newest first. Taken from the commit history since the zero-config plan started (
 
 ## Unreleased
 
+### Fixed
+- Scrubbing the Timeline window now previews the Motion pack's Scale (non-uniform too, through `PostTransformMatrix`) and Tint (a temporary property block on the tinted renderers, removed when the preview ends). Before, only position and rotation showed until Play mode. `TlPreview` gains `Result.LocalScale` and the `Previewed` / `PreviewEnded` events for packs. Studio audit 2026-12-18, gap 30.
+- Motion pack Spin turns the object on top of its rest rotation and writes the rotation only while the yaw changes; before, one Spin clip replaced the whole rotation with a yaw every frame for the rest of the object's life. Tint now also colours renderers on child objects of the director (the ones with no nearer Playable Director). The README says why the Clock pack has no Unity adapter. Studio audit 2026-12-18, gap 38.
+
 ## 0.3.0-preview.2
 
 Fixes found after `0.3.0-preview.1`. The tl pin is unchanged.

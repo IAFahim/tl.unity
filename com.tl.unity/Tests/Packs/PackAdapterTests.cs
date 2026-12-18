@@ -84,6 +84,82 @@ namespace TlPacks.Tests
         }
 
         [Test]
+        public void ScrubbingAScaleClipPreviewsItsStretch()
+        {
+            _timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            _timeline.name = "Stretch";
+            var scale = _timeline.CreateTrack<TlTrack>(null, "Scale");
+            scale.Template = new Tl_Pack_Motion_ScaleClip_TlData();
+            var clip = scale.CreateClip<TlClip>();
+            clip.start = 0;
+            clip.duration = 1;
+            var stretch = (Tl_Pack_Motion_ScaleClip_TlData)((TlClip)clip.asset).Data;
+            stretch.From = new Tl.Mathematics.float3(2f, 3f, 4f);
+            stretch.To = new Tl.Mathematics.float3(2f, 3f, 4f);
+            _made = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var director = _made.AddComponent<PlayableDirector>();
+            director.playableAsset = _timeline;
+            director.playOnAwake = true;
+            try
+            {
+                var shown = TlPreview.Evaluate(director, 0.5);
+                Assert.IsTrue(shown.Ran);
+                Assert.AreEqual(new float3(2f, 3f, 4f), shown.LocalScale, "the preview shows the Scale clip's stretch");
+            }
+            finally
+            {
+                TlPreview.Clear();
+            }
+        }
+
+        [Test]
+        public void SpinTurnsOnTopOfTheRestRotationAndLeavesOtherTurnsAloneWhileTheYawHolds()
+        {
+            using var world = new World("TlSpinTest");
+            var entities = world.EntityManager;
+            var tilted = quaternion.RotateX(math.radians(90f));
+            var spinner = entities.CreateEntity(typeof(LocalTransform), typeof(Pose));
+            entities.SetComponentData(spinner, LocalTransform.FromRotation(tilted));
+            entities.SetComponentData(spinner, new Pose { Yaw = 90f, Has = 4 });
+            var presentation = world.CreateSystem<TlPacks.Motion.MotionPresentationSystem>();
+            presentation.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            var expected = math.mul(quaternion.RotateY(math.radians(90f)), tilted);
+            Assert.Greater(math.abs(math.dot(expected.value, entities.GetComponentData<LocalTransform>(spinner).Rotation.value)), 1f - 1e-5f, "the yaw turns the tilted object, it does not replace the tilt");
+            var turnedByGameplay = quaternion.RotateZ(math.radians(30f));
+            entities.SetComponentData(spinner, LocalTransform.FromRotation(turnedByGameplay));
+            presentation.Update(world.Unmanaged);
+            entities.CompleteAllTrackedJobs();
+            Assert.AreEqual(turnedByGameplay, entities.GetComponentData<LocalTransform>(spinner).Rotation, "a yaw that does not move leaves other rotations alone");
+        }
+
+#if TL_URP
+        [Test]
+        public void ATintClipAlsoReachesRenderersOnChildObjects()
+        {
+            _timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            _timeline.name = "Blush";
+            var tint = _timeline.CreateTrack<TlTrack>(null, "Tint");
+            tint.Template = new Tl_Pack_Motion_TintClip_TlData();
+            var clip = tint.CreateClip<TlClip>();
+            clip.start = 0;
+            clip.duration = 1;
+            _made = new GameObject("Hero");
+            var director = _made.AddComponent<PlayableDirector>();
+            director.playableAsset = _timeline;
+            var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.transform.SetParent(_made.transform);
+            CollectionAssert.AreEqual(new[] { body.GetComponent<Renderer>() }, TlPacks.Motion.Editor.MotionTintPreview.RenderersTintedBy(director));
+            using var baked = new Baked(_made);
+            var entities = baked.World.EntityManager;
+            var hero = baked.Single<TlTimelineSet>();
+            var children = entities.GetBuffer<TlPacks.Motion.TintedChildRenderer>(hero);
+            Assert.AreEqual(1, children.Length, "the capsule under the hero is tinted with it");
+            Assert.IsTrue(entities.HasComponent<URPMaterialPropertyBaseColor>(children[0].Renderer));
+        }
+#endif
+
+        [Test]
         public void TlStatsKeepsTheDesignersStartingValues()
         {
             _timeline = ScriptableObject.CreateInstance<TimelineAsset>();

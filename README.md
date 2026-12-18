@@ -959,7 +959,7 @@ Rules: it must live in the **same assembly as the clip**, and it must be unmanag
 
 ### 9.5 Seconds and ticks
 
-Designers think in seconds. Tl authoring and exports use 60 ticks per second, shown in **Project Settings > Tl**. Keep the ECS fixed step at 60 Hz. In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate.
+Designers think in seconds. Tl authoring and exports use 60 ticks per second, shown in **Project Settings > Tl**. Keep the ECS fixed step at 60 Hz. In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate. tl's Clock pack (`com.tl.pack.clock`, `FixedSteps`) is for hosts without a fixed step, such as a plain .NET loop or a server; in Unity the ECS fixed step already counts the ticks and caps the catch-up, so the Clock pack has no Unity adapter and needs no wiring.
 
 ### 9.6 Prefabs and many entities
 
