@@ -41,6 +41,52 @@ namespace Tl.Unity.Editor
         {
             TlClipData.AssetResolver = AssetResolver;
             TlBaking.TickRateResolver = () => TlProjectSettings.instance.TicksPerSecond;
+            TlBaking.AddToLibrary = AddToLibrary;
+        }
+
+        static void AddToLibrary(IBaker baker, UnityEngine.Object asset)
+        {
+            if (!(asset is TimelineAsset started))
+                return;
+            var director = baker.GetComponent<UnityEngine.Playables.PlayableDirector>();
+            if (director != null && TlDirectorTimelines.Closure(TlDirectorTimelines.Roots(director, baker.GetComponent<TlAlsoPlays>())).Contains(started))
+                return;
+            var timelines = TlDirectorTimelines.Closure(new[] { started }, baker).Where(TlDirectorTimelines.HasTl).ToList();
+            if (timelines.Count == 0)
+                return;
+            BakeKinds catalog;
+            try
+            {
+                catalog = Catalog;
+            }
+            catch (Exception error)
+            {
+                Debug.LogError("Tl could not prepare " + started.name + " for code to start: " + error.Message, started);
+                return;
+            }
+            var rate = TlProjectSettings.instance.TicksPerSecond;
+            var noClipBakers = default(TlBaker);
+            var blobs = new List<BlobAssetReference<TlTimelineBlob>>();
+            foreach (var timeline in timelines)
+            {
+                try
+                {
+                    var blob = Pack(timeline, rate, catalog, ref noClipBakers, timeline, out _);
+                    baker.AddBlobAsset(ref blob, out _);
+                    blobs.Add(blob);
+                }
+                catch (Exception error)
+                {
+                    Debug.LogError("Tl could not prepare " + timeline.name + " for code to start: " + error.Message, timeline);
+                }
+            }
+            if (blobs.Count == 0)
+                return;
+            var holder = baker.CreateAdditionalEntity(TransformUsageFlags.None, false, started.name + " (Tl library)");
+            var set = baker.AddBuffer<TlTimelineSet>(holder);
+            foreach (var blob in blobs)
+                set.Add(new TlTimelineSet { Blob = blob });
+            baker.AddComponent<TlUnregistered>(holder);
         }
 
         public static BlobAssetReference<TlTimelineBlob> Pack(TimelineAsset timeline, uint tickRate, BakeKinds catalog, ref TlBaker baker, UnityEngine.Object context, out ulong kindMask)

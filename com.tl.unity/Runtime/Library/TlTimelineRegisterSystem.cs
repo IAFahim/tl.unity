@@ -95,6 +95,21 @@ namespace Tl.Unity
             index.Ids.Clear();
             foreach (var pair in library.Ids)
                 index.Ids[pair.Key] = pair.Value;
+            index.Names.Clear();
+            for (var id = 1; id <= library.Count && id <= ushort.MaxValue; id++)
+            {
+                var name = library.NameOf((ushort)id);
+                if (string.IsNullOrEmpty(name))
+                    continue;
+                if (System.Text.Encoding.UTF8.GetByteCount(name) > FixedString64Bytes.UTF8MaxLengthInBytes)
+                {
+                    UnityEngine.Debug.LogWarning("Tl: timeline '" + name + "' has a name longer than " + FixedString64Bytes.UTF8MaxLengthInBytes + " bytes, so code cannot start it by name. Shorten the name, or start it by its asset (TlBaking.GetTimeline).");
+                    continue;
+                }
+                var key = new FixedString64Bytes(name);
+                if (!index.Names.ContainsKey(key))
+                    index.Names[key] = (ushort)id;
+            }
         }
     }
 }

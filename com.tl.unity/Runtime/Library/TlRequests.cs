@@ -15,6 +15,15 @@ namespace Tl
             requests.Add(new TimelineRequest { Slot = -1, At = atTick, Op = RequestOp.Start, InstanceKey = instanceKey, Asset = timeline.Asset.ToHash128() });
         }
 
+        public static bool Start(this DynamicBuffer<TimelineRequest> requests, in TlLibraryIndex library, in global::Unity.Collections.FixedString64Bytes timelineName, ushort atTick = 0, uint instanceKey = 0)
+        {
+            var timeline = library.IdOf(in timelineName);
+            if (timeline == 0)
+                return false;
+            requests.Start(timeline, atTick, instanceKey);
+            return true;
+        }
+
         public static void Stop(this DynamicBuffer<TimelineRequest> requests, ushort timeline)
         {
             requests.Add(TimelineRequest.Stop(-1, timeline));
