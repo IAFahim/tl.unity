@@ -10,6 +10,7 @@
     "Tl.Pack.Motion",
     "Tl.Pack.Stats",
     "Tl.Unity.Pack.Motion",
+    "Tl.Unity.Pack.Motion.Editor",
     "Tl.Unity.Pack.Stats",
     "Tl.Pack.Inventory",
     "Tl.Unity.Pack.Inventory",

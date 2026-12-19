@@ -5,10 +5,12 @@
     "Tl.Core",
     "Tl.Unity",
     "Tl.Unity.Editor",
+    "Tl.Unity.Tracks.Editor",
     "Tl.Pack.Motion",
     "Unity.Collections",
     "Unity.Entities",
     "Unity.Entities.Graphics",
+    "Unity.Entities.Hybrid",
     "Unity.Mathematics",
     "Unity.Transforms"
   ],

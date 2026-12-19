@@ -745,7 +745,7 @@ Many at once: Ride tick 165, platform height 5, playbacks 1
 What to know about overlaps on one track:
 
 - **Different tracks add, one track blends or keeps the first.** To stack two effects, put them on separate tracks. To hand one over to the next smoothly, overlap them on one track and give the clip `IBlend`. Tell your designers.
-- The factor is a straight line across the overlap. The ease-in and ease-out curves the Timeline window draws for overlapping clips are not read.
+- The factor is a straight line across the overlap. The ease-in and ease-out curves the Timeline window draws for overlapping clips are not read. **Ease In** / **Ease Out** on a clip and a custom (Manual) blend curve do nothing in Tl: the Timeline window marks such a clip with a warning icon, and baking logs one warning for it. Overlapping clips of a type without `IBlend` are marked too, because Tl keeps the earlier one.
 - **Pulses on one track see the overlap as one long clip:** the first clip's `Start` and the last clip's `End` fire; the second clip's `Start` and the first clip's `End` do not. `IBlend` does not change this (the same pulses fired on .NET before blending existed). Measured in Unity (`TlTimelineTests`) and on .NET (`ClipBlendTests`). If every clip's pulses must fire, put the clips on separate tracks.
 - Blending is the clip's job here because a Timeline-window track carries no data of its own (13).
 
@@ -959,7 +959,7 @@ Rules: it must live in the **same assembly as the clip**, and it must be unmanag
 
 ### 9.5 Seconds and ticks
 
-Designers think in seconds. Tl authoring and exports use 60 ticks per second, shown in **Project Settings > Tl**. Keep the ECS fixed step at 60 Hz. In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate.
+Designers think in seconds. Tl authoring and exports use 60 ticks per second, shown in **Project Settings > Tl**. Keep the ECS fixed step at 60 Hz. In a baker use `TlBaking.Ticks(seconds)` to convert, and store ticks in your component. `TlBaking.TicksPerSecond` gives the rate. tl's Clock pack (`com.tl.pack.clock`, `FixedSteps`) is for hosts without a fixed step, such as a plain .NET loop or a server; in Unity the ECS fixed step already counts the ticks and caps the catch-up, so the Clock pack has no Unity adapter and needs no wiring.
 
 ### 9.6 Prefabs and many entities
 

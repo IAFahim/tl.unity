@@ -9,6 +9,13 @@ Newest first. Taken from the commit history since the zero-config plan started (
 - Start by name inside Burst: `TlLibraryIndex.IdOf(in FixedString64Bytes name)` and `requests.Start(in index, "Name")` (returns false when no loaded timeline has that name). A timeline whose name is longer than 61 UTF-8 bytes gets one warning and can still be started by its asset. Studio audit 2026-12-18, gap 22.
 - Force pack adapter (`com.tl.unity/Packs/Force`, compiled only when `com.tl.pack.force` is installed): `ForcePushSystem` moves every object that has the pack's `Force` by that push times the tick's seconds, then clears the push, so a Force clip picked from the Timeline **+** menu really pushes the object its timeline plays on. Before, nothing read the pack's `Force`. Studio audit 2026-12-18, gap 9.
 
+### Fixed
+- Scrubbing the Timeline window now previews the Motion pack's Scale (non-uniform too, through `PostTransformMatrix`) and Tint (a temporary property block on the tinted renderers, removed when the preview ends). Before, only position and rotation showed until Play mode. `TlPreview` gains `Result.LocalScale` and the `Previewed` / `PreviewEnded` events for packs. Studio audit 2026-12-18, gap 30.
+- Motion pack Spin turns the object on top of its rest rotation and writes the rotation only while the yaw changes; before, one Spin clip replaced the whole rotation with a yaw every frame for the rest of the object's life. Tint now also colours renderers on child objects of the director (the ones with no nearer Playable Director). The README says why the Clock pack has no Unity adapter. Studio audit 2026-12-18, gap 38.
+
+### Changed
+- Tl clips in the Timeline window are marked with a warning icon (its tooltip says why) when they set something Tl does not bake: **Ease In** / **Ease Out**, a Manual blend curve, or an overlap of a clip type without `IBlend` (Tl keeps the earlier clip). Baking logs one warning for ease and Manual curves. Before, the Timeline window offered these on every Tl clip and they were dropped without a word. Studio audit 2026-12-18, gap 23.
+
 ## 0.3.0-preview.2
 
 Fixes found after `0.3.0-preview.1`. The tl pin is unchanged.

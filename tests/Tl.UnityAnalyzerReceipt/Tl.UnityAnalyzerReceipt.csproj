@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <Target Name="BuildUnityAnalyzer" BeforeTargets="PrepareForBuild">
+    <MSBuild Projects="..\..\external\tl\Tl.Gen.CSharp\Tl.Gen.CSharp.csproj" Targets="Restore" BuildInParallel="false" Properties="Configuration=$(Configuration);TlAnalyzerRestore=true" />
     <MSBuild Projects="..\..\external\tl\Tl.Gen.CSharp\Tl.Gen.CSharp.csproj" Targets="Build" BuildInParallel="false" Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0" />
     <MSBuild Projects="..\..\external\tl\Tl.Gen.CSharp\Tl.Gen.CSharp.csproj" Targets="GetTargetPath" BuildInParallel="false" Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
       <Output TaskParameter="TargetOutputs" ItemName="_UnityAnalyzerAssembly" />

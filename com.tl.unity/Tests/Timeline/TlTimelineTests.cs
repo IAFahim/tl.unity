@@ -1533,6 +1533,22 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void EaseOnATlClipIsFlaggedAndWarnsWhenBakedBecauseTlHasNoEase()
+        {
+            var push = Timeline("Push");
+            var track = ForceTrack(push);
+            Clip(track, 0, 2, 4f);
+            var clip = track.GetClips().First();
+            Assert.IsNull(TlClipTimelineEditor.IgnoredByTl(clip), "a plain clip is not flagged");
+            clip.easeInDuration = 0.25;
+            Assert.AreEqual(TlClipTimelineEditor.EaseDoesNothing, TlClipTimelineEditor.IgnoredByTl(clip));
+            Assert.IsFalse(TlClipTimelineEditor.Blends(typeof(ForceClip)), "the test Force clip has no IBlend");
+            LogAssert.Expect(LogType.Warning, new Regex("^The clip at 0\\.00 s in Push \\(Cube\\): Ease In and Ease Out do nothing in Tl"));
+            using var baked = new Baked(Director("Cube", push).gameObject);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
         public void ARatedPlaybackHandsOverToTheNextTimelineLikeOneXOverTheCrossedTicks()
         {
             var push = Timeline("Push");

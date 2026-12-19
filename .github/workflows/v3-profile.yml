@@ -1,5 +1,48 @@
 name: v3 Unity profile parity
-on: [push, pull_request]
+on:
+  push:
+    paths:
+      - 'external/v3'
+      - 'src/Tl.Runtime.Unity/**'
+      - 'samples/Game.Domain/**'
+      - 'tests/Cold.Mono/**'
+      - 'tests/Fixtures/**'
+      - 'tests/Oracle.cs'
+      - 'tests/Profile.Oracle/**'
+      - 'tests/Tl.V3.Project/**'
+      - 'tests/V3.Domain/**'
+      - 'tests/V3.Oracle/**'
+      - 'eng/check-cold-mono.py'
+      - 'eng/gate-v3.sh'
+      - 'eng/prepare-v3.py'
+      - 'eng/project-v3-profile.py'
+      - 'eng/restore-v3.py'
+      - 'eng/unity_editor.py'
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/v3-profile.yml'
+  pull_request:
+    paths:
+      - 'external/v3'
+      - 'src/Tl.Runtime.Unity/**'
+      - 'samples/Game.Domain/**'
+      - 'tests/Cold.Mono/**'
+      - 'tests/Fixtures/**'
+      - 'tests/Oracle.cs'
+      - 'tests/Profile.Oracle/**'
+      - 'tests/Tl.V3.Project/**'
+      - 'tests/V3.Domain/**'
+      - 'tests/V3.Oracle/**'
+      - 'eng/check-cold-mono.py'
+      - 'eng/gate-v3.sh'
+      - 'eng/prepare-v3.py'
+      - 'eng/project-v3-profile.py'
+      - 'eng/restore-v3.py'
+      - 'eng/unity_editor.py'
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/v3-profile.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 3'
 concurrency:
   group: v3-profile-${{ github.ref }}
   cancel-in-progress: true

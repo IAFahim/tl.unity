@@ -49,11 +49,18 @@ namespace Tl.Unity.Editor
             public float3 Position;
             public quaternion Rotation;
             public float Scale;
+            public float3 LocalScale;
         }
 
         public delegate void TickReader(EntityManager entities, Entity director, uint tick);
 
         public delegate IDisposable ParamsPreview(World world, Entity entity, PlayableDirector director);
+
+        public delegate void PreviewedTick(EntityManager entities, Entity director, PlayableDirector directorObject);
+
+        public static event PreviewedTick Previewed;
+
+        public static event Action<PlayableDirector> PreviewEnded;
 
         public static ParamsPreview PreviewParams;
 
@@ -108,7 +115,7 @@ namespace Tl.Unity.Editor
             if (!rebaked && tick == session.LastTick)
                 return;
             session.LastTick = tick;
-            var result = Simulate(session, tick, director);
+            var result = Simulate(session, tick, director, true);
             if (result.Ran)
                 Write(director.transform, result);
         }
@@ -118,7 +125,7 @@ namespace Tl.Unity.Editor
             var session = SessionOf(director, out _);
             if (session == null)
                 return default;
-            return Simulate(session, TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond), director);
+            return Simulate(session, TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond), director, false);
         }
 
         public static long Version(PlayableDirector director) => director == null ? 0 : VersionOf(director);
@@ -141,7 +148,7 @@ namespace Tl.Unity.Editor
                 return false;
             var entity = query.GetSingletonEntity();
             if (entities.HasComponent<LocalTransform>(entity))
-                entities.SetComponentData(entity, LocalTransform.FromPositionRotationScale(session.Position, session.Rotation, session.Scale.x));
+                StartFromRest(entities, entity, session);
             var init = world.GetExistingSystemManaged<InitializationSystemGroup>();
             var group = world.GetExistingSystemManaged<TlSimulationGroup>();
             var ticksPerSecond = TlProjectSettings.instance.TicksPerSecond;
@@ -193,9 +200,12 @@ namespace Tl.Unity.Editor
 
         public static void Clear()
         {
+            var ended = new List<PlayableDirector>(s_Sessions.Keys);
             foreach (var session in s_Sessions.Values)
                 session.Dispose();
             s_Sessions.Clear();
+            foreach (var director in ended)
+                PreviewEnded?.Invoke(director);
         }
 
         static void ForgetStopped()
@@ -259,7 +269,26 @@ namespace Tl.Unity.Editor
             return version;
         }
 
-        static Result Simulate(Session session, uint tick, PlayableDirector director)
+        static void StartFromRest(EntityManager entities, Entity entity, Session session)
+        {
+            var rest = session.Scale;
+            var uniform = rest.x == rest.y && rest.y == rest.z;
+            var hasStretch = entities.HasComponent<PostTransformMatrix>(entity);
+            entities.SetComponentData(entity, LocalTransform.FromPositionRotationScale(session.Position, session.Rotation, uniform || !hasStretch ? rest.x : 1f));
+            if (hasStretch)
+                entities.SetComponentData(entity, new PostTransformMatrix { Value = uniform ? float4x4.identity : float4x4.Scale(rest.x, rest.y, rest.z) });
+        }
+
+        static float3 LocalScaleOf(EntityManager entities, Entity entity)
+        {
+            var uniform = entities.GetComponentData<LocalTransform>(entity).Scale;
+            if (!entities.HasComponent<PostTransformMatrix>(entity))
+                return new float3(uniform);
+            var stretch = entities.GetComponentData<PostTransformMatrix>(entity).Value;
+            return uniform * new float3(stretch.c0.x, stretch.c1.y, stretch.c2.z);
+        }
+
+        static Result Simulate(Session session, uint tick, PlayableDirector director, bool showOnObject)
         {
             using var world = new World("Tl Preview", WorldFlags.Editor);
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, Systems());
@@ -271,7 +300,7 @@ namespace Tl.Unity.Editor
             if (query.IsEmpty)
                 return default;
             var entity = query.GetSingletonEntity();
-            entities.SetComponentData(entity, LocalTransform.FromPositionRotationScale(session.Position, session.Rotation, session.Scale.x));
+            StartFromRest(entities, entity, session);
             var init = world.GetExistingSystemManaged<InitializationSystemGroup>();
             var group = world.GetExistingSystemManaged<TlSimulationGroup>();
             var delta = 1f / TlProjectSettings.instance.TicksPerSecond;
@@ -280,6 +309,7 @@ namespace Tl.Unity.Editor
             ushort playable = 0;
             var handedOver = false;
             var held = entities.GetComponentData<LocalTransform>(entity);
+            var heldScale = LocalScaleOf(entities, entity);
             var limit = (int)tick + 64;
             using var preview = new PreviewScope();
             for (var step = 0; step < limit; step++)
@@ -317,6 +347,7 @@ namespace Tl.Unity.Editor
                     continue;
                 result.Tick = playback.Tick;
                 held = entities.GetComponentData<LocalTransform>(entity);
+                heldScale = LocalScaleOf(entities, entity);
                 if (playback.Tick >= tick)
                     break;
             }
@@ -324,6 +355,9 @@ namespace Tl.Unity.Editor
             result.Position = transform.Position;
             result.Rotation = transform.Rotation;
             result.Scale = transform.Scale;
+            result.LocalScale = handedOver ? heldScale : LocalScaleOf(entities, entity);
+            if (showOnObject)
+                Previewed?.Invoke(entities, entity, director);
             return result;
         }
 
@@ -336,12 +370,12 @@ namespace Tl.Unity.Editor
             Set(target, "m_LocalRotation.y", result.Rotation.value.y);
             Set(target, "m_LocalRotation.z", result.Rotation.value.z);
             Set(target, "m_LocalRotation.w", result.Rotation.value.w);
-            Set(target, "m_LocalScale.x", result.Scale);
-            Set(target, "m_LocalScale.y", result.Scale);
-            Set(target, "m_LocalScale.z", result.Scale);
+            Set(target, "m_LocalScale.x", result.LocalScale.x);
+            Set(target, "m_LocalScale.y", result.LocalScale.y);
+            Set(target, "m_LocalScale.z", result.LocalScale.z);
             target.localPosition = result.Position;
             target.localRotation = result.Rotation;
-            target.localScale = Vector3.one * result.Scale;
+            target.localScale = result.LocalScale;
         }
 
         static void Set(Transform target, string property, float value)
