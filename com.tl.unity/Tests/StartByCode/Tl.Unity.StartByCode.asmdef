@@ -1,0 +1,21 @@
+{
+  "name": "Tl.Unity.StartByCode",
+  "rootNamespace": "StartByCode",
+  "references": [
+    "Tl.Core",
+    "Tl.Unity",
+    "Unity.Entities",
+    "Unity.Entities.Hybrid",
+    "Unity.Timeline"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

@@ -5,6 +5,8 @@ Newest first. Taken from the commit history since the zero-config plan started (
 ## Unreleased
 
 ### Added
+- Code can start a timeline that no Playable Director plays: `TlBaking.GetTimeline(this, timeline)` in a baker now also adds that timeline (and the ones it reaches through **Play next** and clip fields) to the library, on an extra baked entity that holds only its `TlTimelineSet`. Before, `requests.Start(tlTimeline)` warned "not in the loaded library" unless some director, **Also Plays** row or clip field already had it. Studio audit 2026-12-18, gap 22.
+- Start by name inside Burst: `TlLibraryIndex.IdOf(in FixedString64Bytes name)` and `requests.Start(in index, "Name")` (returns false when no loaded timeline has that name). A timeline whose name is longer than 61 UTF-8 bytes gets one warning and can still be started by its asset. Studio audit 2026-12-18, gap 22.
 - Force pack adapter (`com.tl.unity/Packs/Force`, compiled only when `com.tl.pack.force` is installed): `ForcePushSystem` moves every object that has the pack's `Force` by that push times the tick's seconds, then clears the push, so a Force clip picked from the Timeline **+** menu really pushes the object its timeline plays on. Before, nothing read the pack's `Force`. Studio audit 2026-12-18, gap 9.
 
 ## 0.3.0-preview.2

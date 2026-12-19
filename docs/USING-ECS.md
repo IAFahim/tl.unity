@@ -210,13 +210,14 @@ public partial struct StartDashWhenFar : IJobEntity
 - `requests.Start(timeline, atTick)`, `Stop(timeline)`, `Pause(timeline)`, `Resume(timeline)`, `Seek(timeline, tick)`,
   `Reverse(timeline, on)`, `SetSpeed(timeline, sixteenths)`, the channel verbs, `StopAll()` and `Reset()`. A paused timeline holds its
   tick; its clips stay active. `timeline` is a `TlTimeline` or a library id (`ushort`); `TlLibrary.Find(name)` gives the id of a
-  timeline by its own name. The verbs and their argument order are the ones of tl's .NET `PlaybackTable` (entity first): the README's
+  timeline by its own name on the main thread, and `TlLibraryIndex.IdOf(name)` (the singleton, Burst-safe) or
+  `requests.Start(in index, "Hurt")` does the same inside a job (it returns false when no loaded timeline has that name). The verbs and their argument order are the ones of tl's .NET `PlaybackTable` (entity first): the README's
   chapter 8.4 shows them side by side.
 - Any system can send a verb to another entity: write that entity's buffer through a `BufferLookup<TimelineRequest>` from a job
   scheduled single-threaded, or through an `EntityCommandBuffer` that plays back before the next tick. The request applies on the next
   tick. A job that reads this step's `TimelineEvent<T>` buffers belongs in `TlSimulationGroup` with `OrderLast = true`.
 - A timeline named in a clip field is added to the object automatically. A timeline the object cannot play is dropped with one warning:
-  drag it into **Also Plays**.
+  get it in a baker with `TlBaking.GetTimeline` (that adds it to the library), or drag it into **Also Plays**.
 - `TimelineId` fields in clips (for Tl's own clip logic) are written as library ids when the library is assembled.
 - The Control demo in the Force demo sample (`Tl > Samples > Build Control Demo`) runs exactly this code.
 
@@ -242,7 +243,7 @@ The tick path allocates nothing (0 B per warm frame) and holds no managed refere
 | Timeline Tl section | No Tl tracks yet. In the Timeline window click + and pick a Tl track. | |
 | Console, baking | Another clip on Cube already sets ForceFalloff with a different value. Only the first is kept on the object. | make the values equal or split the objects |
 | Console, Play | the change to timeline 'Push' adds or removes a type of track ... the earlier version keeps playing. | stop and press Play again |
-| Console, Play | code asked an object to play a timeline it cannot play. | add it to Also Plays |
+| Console, Play | code asked an object to play a timeline it cannot play. | get it with `TlBaking.GetTimeline` in a baker, or add it to Also Plays |
 | Console, on import | The Force demo cube lives in a SubScene ... Built-in Render Pipeline ... | use a URP project |
 
 ## 7. Tests and players
