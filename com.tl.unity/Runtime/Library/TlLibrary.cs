@@ -82,6 +82,8 @@ namespace Tl.Unity
 
         public IEnumerable<KeyValuePair<Hash128, ushort>> Ids => _ids;
 
+        public string NameOf(ushort id) => id >= 1 && id <= _entries.Count ? _entries[id - 1].Name : null;
+
         public List<ushort> Swapped { get; } = new List<ushort>();
 
         public static TlLibrary FromBytes(byte[] library)

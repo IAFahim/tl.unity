@@ -4,6 +4,9 @@ Newest first. Taken from the commit history since the zero-config plan started (
 
 ## Unreleased
 
+### Added
+- Code can start a timeline that no Playable Director plays: `TlBaking.GetTimeline(this, timeline)` in a baker now also adds that timeline (and the ones it reaches through **Play next** and clip fields) to the library, on an extra baked entity that holds only its `TlTimelineSet`. Before, `requests.Start(tlTimeline)` warned "not in the loaded library" unless some director, **Also Plays** row or clip field already had it. Studio audit 2026-12-18, gap 22.
+- Start by name inside Burst: `TlLibraryIndex.IdOf(in FixedString64Bytes name)` and `requests.Start(in index, "Name")` (returns false when no loaded timeline has that name). A timeline whose name is longer than 61 UTF-8 bytes gets one warning and can still be started by its asset. Studio audit 2026-12-18, gap 22.
 ### Fixed
 - Scrubbing the Timeline window now previews the Motion pack's Scale (non-uniform too, through `PostTransformMatrix`) and Tint (a temporary property block on the tinted renderers, removed when the preview ends). Before, only position and rotation showed until Play mode. `TlPreview` gains `Result.LocalScale` and the `Previewed` / `PreviewEnded` events for packs. Studio audit 2026-12-18, gap 30.
 - Motion pack Spin turns the object on top of its rest rotation and writes the rotation only while the yaw changes; before, one Spin clip replaced the whole rotation with a yaw every frame for the rest of the object's life. Tint now also colours renderers on child objects of the director (the ones with no nearer Playable Director). The README says why the Clock pack has no Unity adapter. Studio audit 2026-12-18, gap 38.

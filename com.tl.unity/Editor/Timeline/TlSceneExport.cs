@@ -63,7 +63,7 @@ namespace Tl.Unity.Editor
             var settings = Activator.CreateInstance(hybrid.GetType("Unity.Entities.BakingSettings", true), flags, blobs);
             utility.GetMethod("BakeGameObjects", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { world, objects.ToArray(), settings });
             var manager = world.EntityManager;
-            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TlTimelineSet>());
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<TlTimelineSet>(), ComponentType.ReadOnly<Playback>());
             using var entities = query.ToEntityArray(Allocator.Temp);
             foreach (var entity in entities)
             {

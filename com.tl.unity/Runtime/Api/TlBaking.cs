@@ -11,11 +11,14 @@ namespace Tl
     {
         public static Func<uint> TickRateResolver;
 
+        public static Action<IBaker, UnityEngine.Object> AddToLibrary;
+
         public static TlTimeline GetTimeline(IBaker baker, UnityEngine.Object timeline)
         {
             if (timeline == null)
                 return default;
             baker.DependsOn(timeline);
+            AddToLibrary?.Invoke(baker, timeline);
             return TlClipData.TimelineOf(timeline);
         }
 

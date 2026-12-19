@@ -87,7 +87,7 @@ namespace Tl.Unity
 
         static void Missing()
         {
-            UnityEngine.Debug.LogWarning("Tl: code asked an object to play a timeline that is not in the loaded library. Drag that timeline into Also Plays on any object (or into a clip field of one of its timelines), or load a library that has it.");
+            UnityEngine.Debug.LogWarning("Tl: code asked an object to play a timeline that is not in the loaded library. Get it in a baker with TlBaking.GetTimeline, drag it into Also Plays on any object (or into a clip field of one of its timelines), or load a library that has it.");
         }
     }
 
