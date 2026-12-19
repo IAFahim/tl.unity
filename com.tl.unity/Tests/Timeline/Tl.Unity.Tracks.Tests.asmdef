@@ -6,6 +6,7 @@
     "Tl.Unity",
     "Tl.Unity.Bake",
     "Tl.Unity.Control",
+    "Tl.Unity.StartByCode",
     "Unity.Burst",
     "Tl.Unity.Editor",
     "Tl.Unity.ForceContract",

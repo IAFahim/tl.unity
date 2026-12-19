@@ -28,7 +28,7 @@ namespace Tl.Unity
             var manager = state.EntityManager;
             _entity = manager.CreateEntity();
             manager.AddComponentData(_entity, new TlLibraryHandle { Value = _library });
-            manager.AddComponentData(_entity, new TlLibraryIndex { Ids = new NativeHashMap<Hash128, ushort>(16, Allocator.Persistent) });
+            manager.AddComponentData(_entity, new TlLibraryIndex { Ids = new NativeHashMap<Hash128, ushort>(16, Allocator.Persistent), Names = new NativeHashMap<FixedString64Bytes, ushort>(16, Allocator.Persistent) });
         }
 
         public void OnDestroy(ref SystemState state)
@@ -42,6 +42,8 @@ namespace Tl.Unity
                 var index = manager.GetComponentData<TlLibraryIndex>(_entity);
                 if (index.Ids.IsCreated)
                     index.Ids.Dispose();
+                if (index.Names.IsCreated)
+                    index.Names.Dispose();
                 manager.SetComponentData(_entity, default(TlLibraryIndex));
             }
             ((TlLibrary)_library.Target).Dispose();

@@ -807,7 +807,7 @@ public struct StartIt : IComponentData { public Tl.TlTimeline Timeline; }   // t
 void Execute(in StartIt startIt, DynamicBuffer<TimelineRequest> requests) => requests.Start(startIt.Timeline);
 ```
 
-`timeline` is either a `TlTimeline` (an asset a designer dragged in) or a library id (`ushort`): `library.Find("healing_hand")` on the `TlLibrary` (main thread) gives the id of a timeline by its own name. Every call takes the entity (its buffer), then the timeline or channel, then the rest, the same order as tl's .NET `PlaybackTable`:
+`timeline` is either a `TlTimeline` (an asset a designer dragged in) or a library id (`ushort`): `library.Find("healing_hand")` on the `TlLibrary` (main thread) gives the id of a timeline by its own name; inside a Burst job use the `TlLibraryIndex` singleton: `index.IdOf("healing_hand")`, or `requests.Start(in index, "healing_hand")`, which returns false when no loaded timeline has that name. Every call takes the entity (its buffer), then the timeline or channel, then the rest, the same order as tl's .NET `PlaybackTable`:
 
 | Call | Does | tl .NET (`PlaybackTable`) |
 |---|---|---|
@@ -937,7 +937,7 @@ What this shows:
 
 - `AddComponent(player, new Health { Value = ... })` sets the **starting value**. Tl keeps it (9.1).
 - `GetEntity(otherObject, ...)` turns a scene object into an entity reference. This is also how you give a clip's game code a **target**, since Tl clips cannot hold object references (chapter 13).
-- `TlBaking.GetTimeline(this, timeline)` turns a Timeline asset into a `TlTimeline` your code can pass to `requests.Start(...)`. The timeline must be in the loaded library: on some object's Playable Director, its **Also Plays** or a `TlTimeline` field, or in a library you load. Any Tl object can then play it; an object gets the components of a kind the first time it starts a timeline that needs them.
+- `TlBaking.GetTimeline(this, timeline)` turns a Timeline asset into a `TlTimeline` your code can pass to `requests.Start(...)`. `GetTimeline` also adds the timeline (and the ones it reaches through **Play next** and clip fields) to the library, so it needs no Playable Director that plays it. A timeline started by name must be in the loaded library the same way: through `GetTimeline`, on some object's Playable Director, its **Also Plays** or a `TlTimeline` field, or in a library you load. Any Tl object can then play it; an object gets the components of a kind the first time it starts a timeline that needs them.
 
 ### 9.4 A baker per clip: `ITlBaker<TClip>`
 
