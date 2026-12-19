@@ -75,5 +75,12 @@ metas="$(cd "$root" && git ls-files --others --exclude-standard -- 'com.tl.unity
 if [ -n "$metas" ]; then
   echo "Unity wrote .meta files that the repository lacks; commit them (copies under $out/metas):"
   (cd "$root" && printf '%s\n' "$metas" | while read -r meta; do mkdir -p "$out/metas/$(dirname "$meta")"; cp "$meta" "$out/metas/$meta"; echo "  $meta"; done)
+  for generated in com.tl.unity/Packs/Force.meta com.tl.unity/Packs/Force/ForcePushSystem.cs.meta com.tl.unity/Packs/Force/Tl.Unity.Pack.Force.asmdef.meta; do
+    if [ -f "$out/metas/$generated" ]; then
+      printf 'Force package import %s ' "$generated"
+      base64 < "$out/metas/$generated" | tr -d '\n'
+      printf '\n'
+    fi
+  done
 fi
 exit $status
