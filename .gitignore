@@ -13,3 +13,5 @@ tests/Tl.V3.Project/Assets/Tests/Resources/
 tests/Tl.V3.Project/Assets/Tests/Resources.meta
 /com.tl.unity/Samples~/*/Scenes/
 /com.tl.unity/Samples~/*/Scenes.meta
+*.gen.csproj
+*.gen.csproj.meta

@@ -1270,7 +1270,7 @@ namespace Tl.Unity.Tracks.Tests
             live.Step(2);
             var stranger = new TlTimeline { Asset = new TlAssetId(9, 9, 9, 9) };
             entities.GetBuffer<TimelineRequest>(entity).Start(stranger);
-            LogAssert.Expect(LogType.Warning, new Regex("not in the loaded library. Drag that timeline into Also Plays"));
+            LogAssert.Expect(LogType.Warning, new Regex("not in the loaded library\\. Get it in a baker with TlBaking\\.GetTimeline, drag it into Also Plays"));
             live.Step(2);
             Assert.AreEqual(1, entities.GetBuffer<Playback>(entity).AsNativeArray().ToArray().Count(p => p.Timeline != 0));
         }
@@ -1496,6 +1496,40 @@ namespace Tl.Unity.Tracks.Tests
                 all.Add(rings(record.Record.Value));
             all.Sort();
             return string.Join(",", all);
+        }
+
+        [Test]
+        public void ATimelineABakerGetsJoinsTheLibraryWithoutADirectorAndStartsByName()
+        {
+            var push = Timeline("Push");
+            Clip(ForceTrack(push), 0, 2, 4f);
+            var dash = Timeline("Dash");
+            Clip(ForceTrack(dash), 0, 1, 8f);
+            var cube = Director("Cube", push).gameObject;
+            var caster = new GameObject("Caster");
+            _made.Add(caster);
+            caster.AddComponent<StartByCode.TlStartByCodeAuthoring>().TimelineCodeStarts = dash;
+            using var baked = new Baked(cube, caster);
+            var entities = baked.World.EntityManager;
+            var live = new LiveWorld(baked.World);
+            live.Step(1);
+            using var indexQuery = entities.CreateEntityQuery(ComponentType.ReadOnly<TlLibraryIndex>());
+            var index = indexQuery.GetSingleton<TlLibraryIndex>();
+            var dashId = index.IdOf(TlTimelinePacker.AssetOf(dash));
+            Assert.AreNotEqual(0, (int)dashId, "Dash is in the library though no director plays it");
+            Assert.AreEqual((int)dashId, (int)index.IdOf(new FixedString64Bytes("Dash")), "the name finds the same timeline");
+            Assert.AreEqual(0, (int)index.IdOf(new FixedString64Bytes("Nowhere")), "an unknown name finds nothing");
+            using var casterQuery = entities.CreateEntityQuery(ComponentType.ReadOnly<StartByCode.TimelineCodeStarts>());
+            Assert.AreEqual(TlTimelinePacker.AssetOf(dash).ToAssetId(), casterQuery.GetSingleton<StartByCode.TimelineCodeStarts>().Timeline.Asset);
+            using var directors = entities.CreateEntityQuery(ComponentType.ReadOnly<Playback>(), ComponentType.ReadOnly<TlTimelineSet>());
+            var cubeEntity = directors.GetSingletonEntity();
+            Assert.IsFalse(entities.GetBuffer<TimelineRequest>(cubeEntity).Start(in index, "Nowhere"), "an unknown name starts nothing");
+            Assert.IsTrue(entities.GetBuffer<TimelineRequest>(cubeEntity).Start(in index, "Dash"));
+            live.Step(1);
+            var playsDash = false;
+            foreach (var playback in entities.GetBuffer<Playback>(cubeEntity))
+                playsDash |= playback.Timeline == dashId;
+            Assert.IsTrue(playsDash, "the cube plays Dash, started by its name");
         }
 
         [Test]
