@@ -53,6 +53,7 @@ ${packs}    "com.unity.burst": "1.8.25",
 }
 JSON
 [ "$#" -gt 0 ] || set -- EditMode PlayMode
+rm -rf "$probe/Library/BurstCache"
 status=0
 for mode in "$@"; do
   xml="$out/$mode.xml"; log="$out/$mode.log"; rm -f "$xml"
