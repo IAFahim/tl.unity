@@ -1382,6 +1382,8 @@ namespace Tl.Gen.Unity
             else W(writer, "else if (__batch.Substep != (" + sampled + " ? __side.Read(__j, __en, " + firingAt + ").Substep : 0)) continue;");
         }
 
+        static bool TracksIdlePulses(KindDecl kind) => kind.Accepts == 2 && kind.IdleParams is not null;
+
         static void EmitEntryWalk(StringBuilder writer, Shape shape, SystemAssignment assignment, int assignmentIndex, KindDecl kind, List<(int consumer, FeederDecl feeder)> feeders, string strideVar, string tail, string frameArchive = "")
         {
             var value = kind.ValueTypeName;
@@ -1408,6 +1410,8 @@ namespace Tl.Gen.Unity
             W(writer, "var __ok = false;");
             EmitCases(writer, shape, assignment, assignmentIndex, feeders, "__en->Feeder", false);
             W(writer, "}");
+            if (TracksIdlePulses(kind))
+                W(writer, "if (__row < 64) __pulsed.ULong0 |= 1ul << __row; else __pulsed.ULong1 |= 1ul << (__row - 64);");
             if (kind.Each)
                 W(writer, kind.TypeName + ".Apply(in __v" + tail + ");");
             else
@@ -1750,6 +1754,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __stride = sizeof(" + info.Entry + ");");
             W(writer, "var __count = chunk.Count;");
             W(writer, "var __active = chunk.GetEnabledMask(ref " + info.Name + "ActiveHandle);");
+            if (TracksIdlePulses(kind)) W(writer, "var __pulsed = default(global::Unity.Burst.Intrinsics.v128);");
             W(writer, "for (var __kw = 0; __kw < 2; __kw++)");
             W(writer, "{");
             W(writer, "if (__kw == 1 && __count <= 64) break;");
@@ -1870,6 +1875,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             W(writer, "if (__iw == 1 && __count <= 64) break;");
             W(writer, "var __ib = __iw == 0 ? ~__ia.ULong0 & __ie.ULong0 : ~__ia.ULong1 & __ie.ULong1;");
+            if (TracksIdlePulses(kind)) W(writer, "__ib &= ~(__iw == 0 ? __pulsed.ULong0 : __pulsed.ULong1);");
             W(writer, "while (__ib != 0)");
             W(writer, "{");
             W(writer, "var __row = (__iw << 6) + (int)global::Unity.Mathematics.math.tzcnt(__ib);");

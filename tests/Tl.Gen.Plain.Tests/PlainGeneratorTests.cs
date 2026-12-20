@@ -151,6 +151,48 @@ public sealed class PlainGeneratorTests
         Assert.Empty(result.GeneratedTrees);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MixedKindsExcludeDeliveredPulsesFromTheSameTickIdlePass(bool each)
+    {
+        const string source = """
+            using Tl;
+            namespace Mixed
+            {
+                [TlState] public partial struct Input { public int Value; }
+                [TlKind(Accepts = KindEntries.Both)]
+                public struct Cue
+                {
+                    public static void Combine(ref int total, in int next) => total += next;
+                    public static void Apply(in int value, ref Input input) => input.Value += value;
+                    public static void Idle(ref Input input) => input.Value = -1;
+                }
+                [TlClip("Mixed/Tap")] public struct TapClip { public int Value; }
+                public struct TapTrack : ITlTrack<TapClip>
+                {
+                    [Pulse(typeof(Cue), On = ClipEvent.Start)]
+                    public static int Start(in TlFrame<TapClip> frame) => frame.Clip.Value;
+                }
+                [TlClip("Mixed/Hold")] public struct HoldClip { public int Value; }
+                public struct HoldTrack : ITlTrack<HoldClip>
+                {
+                    [Feeds(typeof(Cue))]
+                    public static int Hold(in TlFrame<HoldClip> frame) => frame.Clip.Value;
+                }
+            }
+            """;
+        string domain = each ? source.Replace("KindEntries.Both", "KindEntries.Both, Mode = KindMode.Each")
+            .Replace("public static void Combine(ref int total, in int next) => total += next;", "") : source;
+        var job = Assert.Single(RunUnity(domain), s => s.Text.Contains("global::Mixed.Cue.Idle(", StringComparison.Ordinal)).Text;
+        Assert.Contains("__pulsed.ULong0 |= 1ul << __row", job, StringComparison.Ordinal);
+        Assert.Contains("__pulsed.ULong1 |= 1ul << (__row - 64)", job, StringComparison.Ordinal);
+        Assert.Contains("__ib &= ~(__iw == 0 ? __pulsed.ULong0 : __pulsed.ULong1);", job, StringComparison.Ordinal);
+        Assert.Contains("__active[__row] = __listed;", job, StringComparison.Ordinal);
+        var withoutIdle = domain.Replace("public static void Idle(ref Input input) => input.Value = -1;", "");
+        Assert.DoesNotContain(RunUnity(withoutIdle), s => s.Text.Contains("__pulsed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void APausedBothKindKeepsItsLastValueWhenReenabled()
     {
