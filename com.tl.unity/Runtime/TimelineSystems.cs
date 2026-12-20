@@ -40,9 +40,9 @@ namespace Tl.Unity
             var view = library.View;
             if (!_bare.IsEmptyIgnoreFilter) state.EntityManager.AddComponent<PlaybackSideState>(_bare);
             var sweep = (++_steps & 63) == 0;
-            var entities = _requestQuery.ToEntityArray(Allocator.Temp);
-            if (entities.Length == 0)
+            if (_requestQuery.IsEmptyIgnoreFilter)
                 return;
+            var entities = _requestQuery.ToEntityArray(Allocator.Temp);
             var manager = state.EntityManager;
             var gathered = new NativeList<global::Tl.RequestRecord>(entities.Length * 2, Allocator.Temp);
             for (var e = 0; e < entities.Length; e++)
@@ -52,6 +52,8 @@ namespace Tl.Unity
                 for (var r = 0; r < requests.Length; r++)
                     gathered.Add(new global::Tl.RequestRecord(entities[e].Index, requests[r].Slot, requests[r].Timeline, requests[r].At, requests[r].Op, _sequence++, requests[r].InstanceKey));
             }
+            if (gathered.IsEmpty)
+                return;
             var scratch = new NativeArray<global::Tl.RequestRecord>(gathered.Length, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
             global::Tl.RequestQueue.Sort((global::Tl.RequestRecord*)gathered.GetUnsafePtr(), gathered.Length, (global::Tl.RequestRecord*)scratch.GetUnsafePtr());
             var closed = new NativeList<ClosedPlayback>(gathered.Length, Allocator.Temp);
@@ -85,10 +87,16 @@ namespace Tl.Unity
     public partial struct TimelineAdvanceSystem : ISystem
     {
         EntityQuery _playbackQuery;
+        BufferTypeHandle<Playback> _playback;
+        BufferTypeHandle<PlaybackSideState> _side;
+        EntityTypeHandle _entities;
 
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
+            _playback = state.GetBufferTypeHandle<Playback>(false);
+            _side = state.GetBufferTypeHandle<PlaybackSideState>(false);
+            _entities = state.GetEntityTypeHandle();
             _playbackQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<Playback>().Build(ref state);
             state.RequireForUpdate<TimelineLibrary>();
         }
@@ -102,7 +110,10 @@ namespace Tl.Unity
                 return;
             var view = library.View;
             var forward = !SystemAPI.TryGetSingleton<TimelineStep>(out var step) || step.Forward;
-            state.Dependency = TimelineJobs.ScheduleAdvance(ref state, _playbackQuery, view, forward, state.Dependency, library.Generation);
+            _playback.Update(ref state);
+            _side.Update(ref state);
+            _entities.Update(ref state);
+            state.Dependency = TimelineJobs.ScheduleAdvance(_playbackQuery, view, forward, state.Dependency, library.Generation, _playback, _side, _entities);
         }
     }
 
@@ -112,20 +123,34 @@ namespace Tl.Unity
     public partial struct TimelineEventSystem : ISystem
     {
         EntityQuery _closedQuery;
+        BufferTypeHandle<ClosedPlayback> _closed;
 
         [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
             _closedQuery = new EntityQueryBuilder(Allocator.Temp).WithAllRW<ClosedPlayback>().Build(ref state);
+            _closed = state.GetBufferTypeHandle<ClosedPlayback>(false);
+            state.RequireForUpdate(_closedQuery);
         }
 
         [BurstCompile]
         public void OnUpdate(ref SystemState state)
         {
-            var holders = _closedQuery.ToEntityArray(Allocator.Temp);
-            var manager = state.EntityManager;
-            for (var i = 0; i < holders.Length; i++)
-                manager.GetBuffer<ClosedPlayback>(holders[i]).Clear();
+            _closed.Update(ref state);
+            state.Dependency = new ClearClosedJob { Closed = _closed }.ScheduleParallel(_closedQuery, state.Dependency);
+        }
+
+        [BurstCompile]
+        struct ClearClosedJob : IJobChunk
+        {
+            public BufferTypeHandle<ClosedPlayback> Closed;
+
+            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in global::Unity.Burst.Intrinsics.v128 chunkEnabledMask)
+            {
+                var buffers = chunk.GetBufferAccessor(ref Closed);
+                for (var i = 0; i < chunk.Count; i++)
+                    buffers[i].Clear();
+            }
         }
     }
 }

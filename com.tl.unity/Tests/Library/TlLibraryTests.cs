@@ -317,6 +317,28 @@ namespace Tl.Unity.Library.Tests
         }
 
         [Test]
+        public void EventCleanupFindsNewHoldersAcrossArchetypesWithoutClearingPlayback()
+        {
+            using var world = new World("timeline event cleanup");
+            var manager = world.EntityManager;
+            var events = world.CreateSystem<TimelineEventSystem>();
+            events.Update(world.Unmanaged);
+            var first = manager.CreateEntity(typeof(ClosedPlayback));
+            manager.GetBuffer<ClosedPlayback>(first).Add(new ClosedPlayback { Slot = 1 });
+            events.Update(world.Unmanaged);
+            Assert.AreEqual(0, manager.GetBuffer<ClosedPlayback>(first).Length);
+
+            var second = manager.CreateEntity(typeof(ClosedPlayback), typeof(Playback));
+            manager.GetBuffer<Playback>(second).Add(new Playback { Timeline = 2, Tick = 7 });
+            manager.GetBuffer<ClosedPlayback>(first).Add(new ClosedPlayback { Slot = 2 });
+            manager.GetBuffer<ClosedPlayback>(second).Add(new ClosedPlayback { Slot = 3 });
+            events.Update(world.Unmanaged);
+            Assert.AreEqual(0, manager.GetBuffer<ClosedPlayback>(first).Length);
+            Assert.AreEqual(0, manager.GetBuffer<ClosedPlayback>(second).Length);
+            Assert.AreEqual(7, manager.GetBuffer<Playback>(second)[0].Tick);
+        }
+
+        [Test]
         public void PublicKindFreeAdvanceKeepsThePublishedReturnPointAfterRebinding()
         {
             var names = new[] { "first", "second" };

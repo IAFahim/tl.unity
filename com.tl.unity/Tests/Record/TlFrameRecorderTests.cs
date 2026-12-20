@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Tl.Generated;
 using Tl.Unity.Editor;
+using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Scenes;
 using UnityEditor;
@@ -177,6 +178,7 @@ namespace Tl.Unity.Record.Tests
 
             EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
             yield return new EnterPlayMode();
+            yield return PrepareCamera();
             yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
             {
                 Frames = frames,
@@ -193,6 +195,7 @@ namespace Tl.Unity.Record.Tests
 
             EditorSceneManager.OpenScene(SessionState.GetString(ScenePathKey, string.Empty), OpenSceneMode.Single);
             yield return new EnterPlayMode();
+            yield return PrepareCamera();
             yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
             {
                 Frames = frames,
@@ -237,7 +240,51 @@ namespace Tl.Unity.Record.Tests
                 Assert.AreEqual(0x50, bytesA[1]);
                 Assert.AreEqual(0x4E, bytesA[2]);
                 Assert.AreEqual(0x47, bytesA[3]);
+                AssertActorVisible(bytesA, name);
                 CollectionAssert.AreEqual(bytesA, bytesB, "PNG bytes are identical across runs for " + name);
+            }
+        }
+
+        static IEnumerator PrepareCamera()
+        {
+            var dir = NewTempDirectory();
+            try
+            {
+                yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
+                {
+                    Frames = 10,
+                    Every = 10,
+                    Width = 320,
+                    Height = 180,
+                    OutputFolder = dir
+                });
+                var result = TlFrameRecorder.LastResult;
+                Assert.IsTrue(result != null && result.Succeeded, result?.Error);
+                Assert.AreEqual(1, result.PicturesWritten);
+            }
+            finally
+            {
+                DeleteDirectoryIfPresent(dir);
+            }
+        }
+
+        static void AssertActorVisible(byte[] bytes, string name)
+        {
+            var image = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                Assert.IsTrue(image.LoadImage(bytes), name);
+                Assert.AreEqual(320, image.width, name);
+                Assert.AreEqual(180, image.height, name);
+                var visible = 0;
+                foreach (var pixel in image.GetPixels32())
+                    if (pixel.r > 180 && pixel.g > 180 && pixel.b < 60)
+                        visible++;
+                Assert.GreaterOrEqual(visible, 16, "yellow actor visible in " + name);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(image);
             }
         }
 
@@ -329,6 +376,18 @@ namespace Tl.Unity.Record.Tests
                 Directory.Delete(dir, true);
         }
 
+        static void SetUnlit(GameObject target, Color color)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Assert.IsNotNull(shader);
+            var material = new Material(shader) { color = color };
+            AssetDatabase.CreateAsset(material, TempAssetsFolder + "/" + target.name + ".mat");
+            var renderer = target.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+
         static string BuildTestScene()
         {
             if (Directory.Exists(TempAssetsFolder))
@@ -362,6 +421,7 @@ namespace Tl.Unity.Record.Tests
             cube.name = "Actor";
             UnityEngine.Object.DestroyImmediate(cube.GetComponent<Collider>());
             cube.transform.position = new Vector3(0f, 0.5f, 0f);
+            SetUnlit(cube, Color.yellow);
             var director = cube.AddComponent<PlayableDirector>();
             director.playableAsset = timeline;
             director.playOnAwake = true;
@@ -369,10 +429,6 @@ namespace Tl.Unity.Record.Tests
             EditorSceneManager.SaveScene(objects, objectsPath);
 
             var main = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
-            RenderSettings.skybox = null;
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = Color.white;
-            RenderSettings.reflectionIntensity = 0f;
             var camera = Camera.main;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.18f, 0.28f, 0.42f, 1f);
@@ -384,6 +440,7 @@ namespace Tl.Unity.Record.Tests
             ground.transform.position = new Vector3(3.75f, 0f, 0f);
             ground.transform.localScale = new Vector3(2f, 1f, 0.6f);
 
+            SetUnlit(ground, Color.gray);
             var host = new GameObject("Objects");
             var subScene = host.AddComponent<SubScene>();
             subScene.SceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(objectsPath);

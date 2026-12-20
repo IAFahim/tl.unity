@@ -69,17 +69,19 @@ namespace Tl.Unity
                 library.Validate();
                 generation = library.Generation;
             }
-            return ScheduleAdvance(ref state, query, view, forward, dependsOn, generation);
+            return ScheduleAdvance(query, view, forward, dependsOn, generation,
+                state.GetBufferTypeHandle<Playback>(false), state.GetBufferTypeHandle<PlaybackSideState>(false), state.GetEntityTypeHandle());
         }
 
-        internal static JobHandle ScheduleAdvance(ref SystemState state, EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn, uint generation)
+        internal static JobHandle ScheduleAdvance(EntityQuery query, global::Tl.LibraryView view, bool forward, JobHandle dependsOn,
+            uint generation, BufferTypeHandle<Playback> playback, BufferTypeHandle<PlaybackSideState> side, EntityTypeHandle entities)
         {
             var job = new TimelineAdvanceJob
             {
                 View = view,
-                PlaybackHandle = state.GetBufferTypeHandle<Playback>(false),
-                SideHandle = state.GetBufferTypeHandle<PlaybackSideState>(false),
-                EntityHandle = state.GetEntityTypeHandle(),
+                PlaybackHandle = playback,
+                SideHandle = side,
+                EntityHandle = entities,
                 OwnsHistory = true,
                 Backward = !forward,
                 Generation = generation,
