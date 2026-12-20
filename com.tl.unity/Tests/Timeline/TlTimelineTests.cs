@@ -1619,6 +1619,30 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void AdjacentClipsWarnOnlyWhenAnOverlapSurvivesTickRounding()
+        {
+            var track = ForceTrack(Timeline("Strike"));
+            Clip(track, 1d, 70 / 60d, 4f);
+            Clip(track, 130 / 60d, 83 / 60d, 0f);
+            var first = track.GetClips().First();
+            var next = track.GetClips().Last();
+            double excess = first.end - next.start;
+            Assert.Greater(excess, 0d);
+            first.blendOutDuration = next.blendInDuration = excess;
+            first.blendOutCurveMode = next.blendInCurveMode = TimelineClip.BlendCurveMode.Manual;
+            Assert.IsTrue(first.hasBlendOut && next.hasBlendIn);
+            Assert.IsNull(TlClipTimelineEditor.OverlapKeepsTheFirstClip(first));
+            Assert.IsNull(TlClipTimelineEditor.OverlapKeepsTheFirstClip(next));
+            Assert.IsNull(TlClipTimelineEditor.IgnoredByTl(first));
+            Assert.IsNull(TlClipTimelineEditor.IgnoredByTl(next));
+            first.blendOutDuration = next.blendInDuration = 1 / 60d;
+            StringAssert.EndsWith(TlClipTimelineEditor.KeepsTheFirstClip, TlClipTimelineEditor.OverlapKeepsTheFirstClip(first));
+            StringAssert.EndsWith(TlClipTimelineEditor.KeepsTheFirstClip, TlClipTimelineEditor.OverlapKeepsTheFirstClip(next));
+            Assert.AreEqual(TlClipTimelineEditor.BlendCurveDoesNothing, TlClipTimelineEditor.IgnoredByTl(first));
+            Assert.AreEqual(TlClipTimelineEditor.BlendCurveDoesNothing, TlClipTimelineEditor.IgnoredByTl(next));
+        }
+
+        [Test]
         public void ARatedPlaybackHandsOverToTheNextTimelineLikeOneXOverTheCrossedTicks()
         {
             var push = Timeline("Push");

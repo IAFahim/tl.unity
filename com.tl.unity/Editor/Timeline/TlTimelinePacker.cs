@@ -249,7 +249,7 @@ namespace Tl.Unity.Editor
                         Debug.LogWarning("The clip at " + Seconds(clip.start) + " in " + name + " (" + NameOf(context) + ") has no " + TlMenu.ShortName(tl.Template.MenuName) + " values. The clip is skipped.", clip.asset);
                         continue;
                     }
-                    var ignored = TlClipTimelineEditor.IgnoredByTl(clip);
+                    var ignored = TlClipTimelineEditor.IgnoredByTl(clip, tickRate);
                     if (ignored != null)
                         Debug.LogWarning("The clip at " + Seconds(clip.start) + " in " + name + " (" + NameOf(context) + "): " + ignored, clip.asset);
                     var start = Ticks(clip.start, tickRate);

@@ -20,19 +20,28 @@ namespace Tl.Unity.Editor
             return options;
         }
 
-        public static string IgnoredByTl(TimelineClip clip)
+        static bool OverlapsIn(TimelineClip clip, uint rate) => clip.hasBlendIn &&
+            TlTimelinePacker.Ticks(clip.start, rate) < TlTimelinePacker.Ticks(clip.start + clip.blendInDuration, rate);
+
+        static bool OverlapsOut(TimelineClip clip, uint rate) => clip.hasBlendOut &&
+            TlTimelinePacker.Ticks(clip.end - clip.blendOutDuration, rate) < TlTimelinePacker.Ticks(clip.end, rate);
+
+        public static string IgnoredByTl(TimelineClip clip) => IgnoredByTl(clip, TlProjectSettings.instance.TicksPerSecond);
+
+        internal static string IgnoredByTl(TimelineClip clip, uint rate)
         {
             if (clip.easeInDuration > 0 && !clip.hasBlendIn || clip.easeOutDuration > 0 && !clip.hasBlendOut)
                 return EaseDoesNothing;
-            if (clip.hasBlendIn && clip.blendInCurveMode == TimelineClip.BlendCurveMode.Manual
-                || clip.hasBlendOut && clip.blendOutCurveMode == TimelineClip.BlendCurveMode.Manual)
+            if (OverlapsIn(clip, rate) && clip.blendInCurveMode == TimelineClip.BlendCurveMode.Manual
+                || OverlapsOut(clip, rate) && clip.blendOutCurveMode == TimelineClip.BlendCurveMode.Manual)
                 return BlendCurveDoesNothing;
             return null;
         }
 
         public static string OverlapKeepsTheFirstClip(TimelineClip clip)
         {
-            if (!clip.hasBlendIn && !clip.hasBlendOut)
+            var rate = TlProjectSettings.instance.TicksPerSecond;
+            if (!OverlapsIn(clip, rate) && !OverlapsOut(clip, rate))
                 return null;
             var clipType = (clip.asset as TlClip)?.Data?.ClipType;
             if (clipType == null || Blends(clipType))
