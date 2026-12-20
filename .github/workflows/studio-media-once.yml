@@ -1,0 +1,129 @@
+name: Upload reviewed preview assets
+on:
+  push:
+    branches: [codex/31-release-strength]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'IAFahim/tl.unity' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: IAFahim/tl.unity
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch and verify the reviewed media
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api /repos/IAFahim/studio/actions/artifacts/17364358501/zip > source.zip
+          echo "46587290b09f6a6f54d409c7338d10d060113ef45edcc0da9ed5021692f476cc  source.zip" | sha256sum -c -
+          unzip -q source.zip 'previews/tl.unity - Force Demo - Strength [48].jpg'
+          unzip -p source.zip 'previews/tl.unity - Force Demo - Strength 4.png' > force-four-v2.png
+          unzip -p source.zip 'previews/tl.unity - Force Demo - Strength 8.png' > force-eight-v2.png
+          if ! command -v djpeg; then sudo apt-get update -qq && sudo apt-get install -y libjpeg-turbo-progs; fi
+          cat > tile.py <<'TILES'
+          #!/usr/bin/env python3
+          import argparse
+          import hashlib
+          import os
+          from pathlib import Path
+          import struct
+          import subprocess
+          import zlib
+          
+          TILE_WIDTH = 400
+          TILE_HEIGHT = 224
+          COLUMNS = 5
+          ROWS = 8
+          WIDTH = COLUMNS * TILE_WIDTH
+          HEIGHT = ROWS * TILE_HEIGHT
+          CHANNELS = 3
+          STRIDE = WIDTH * CHANNELS
+          SOURCE_COUNT = COLUMNS * ROWS
+          HALF = SOURCE_COUNT // 2
+          SOURCE_FRAMES = tuple((index * (SOURCE_COUNT - 1) + (HALF - 1) // 2) // (HALF - 1) for index in range(HALF))
+          NAME = 'tl.unity - Force Demo - Strength {}.jpg'
+          SIGNATURE = b'\x89PNG\r\n\x1a\n'
+          
+          
+          def decode_source(decoder, path):
+              command = [decoder, '-strict', '-dct', 'int', '-pnm', str(path)]
+              data = subprocess.check_output(command, env={**os.environ, 'JSIMD_FORCENONE': '1'})
+              magic, dimensions, depth, pixels = data.split(b'\n', 3)
+              if (magic, tuple(map(int, dimensions.split())), depth, len(pixels)) != (b'P6', (WIDTH, HEIGHT), b'255', STRIDE * HEIGHT):
+                  raise ValueError(f'Expected a {WIDTH}x{HEIGHT} RGB JPEG sheet at {path}')
+              return pixels
+          
+          
+          def copy_frames(sources):
+              output = bytearray(STRIDE * HEIGHT)
+              span = TILE_WIDTH * CHANNELS
+              for half, source in enumerate(sources):
+                  for offset, frame in enumerate(SOURCE_FRAMES):
+                      destination = half * HALF + offset
+                      source_y, source_x = divmod(frame, COLUMNS)
+                      target_y, target_x = divmod(destination, COLUMNS)
+                      for row in range(TILE_HEIGHT):
+                          take = (source_y * TILE_HEIGHT + row) * STRIDE + source_x * span
+                          put = (target_y * TILE_HEIGHT + row) * STRIDE + target_x * span
+                          output[put:put + span] = source[take:take + span]
+              return output
+          
+          
+          def chunk(kind, data):
+              return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+          
+          
+          def png(pixels):
+              scanlines = b''.join(b'\x00' + pixels[row:row + STRIDE] for row in range(0, len(pixels), STRIDE))
+              header = struct.pack('>IIBBBBB', WIDTH, HEIGHT, 8, 2, 0, 0, 0)
+              return SIGNATURE + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(scanlines, 9)) + chunk(b'IEND', b'')
+          
+          
+          def main():
+              parser = argparse.ArgumentParser()
+              parser.add_argument('previews', type=Path)
+              parser.add_argument('output', type=Path)
+              parser.add_argument('--djpeg', default='djpeg')
+              parser.add_argument('--expect-pixel-sha256')
+              parser.add_argument('--expect-png-sha256')
+              args = parser.parse_args()
+              if args.output.suffix.lower() != '.png':
+                  parser.error('Use a .png output to preserve the decoded source pixels.')
+              sources = [decode_source(args.djpeg, args.previews / NAME.format(strength)) for strength in (4, 8)]
+              pixels = copy_frames(sources)
+              result = png(pixels)
+              checks = [('RGB', pixels, args.expect_pixel_sha256), ('PNG', result, args.expect_png_sha256)]
+              for name, data, expected in checks:
+                  digest = hashlib.sha256(data).hexdigest()
+                  if expected is not None and digest != expected:
+                      parser.exit(1, f'{name} SHA-256 mismatch: expected {expected}, got {digest}\n')
+                  print(f'{name} SHA-256 {digest}')
+              if len(result) > 8 * 1024 * 1024:
+                  parser.exit(1, 'The sheet exceeds the Studio media cache limit.\n')
+              args.output.write_bytes(result)
+              print(f'{args.output}  {WIDTH}x{HEIGHT}  {len(result)} bytes')
+              print(f'Strength 4 then 8, source frames per half: {", ".join(map(str, SOURCE_FRAMES))}')
+          
+          
+          if __name__ == '__main__':
+              main()
+          
+          TILES
+          python3 tile.py ./previews ./force-compare-v2.png --expect-pixel-sha256 08877f0ed252b8b6b829fdaec386f648de569030c9dbfcb174621e2623a9c015
+          echo "4e709dcdce2397075fe6a94b4b8b53650c445d1dba6c7e0433451e7c4577be8b  force-compare-v2.png" | sha256sum -c -
+          echo "0836db3e7263908c3294e522fd229eaf4c7f00514c925e889fd57220d77ca21c  force-four-v2.png" | sha256sum -c -
+          echo "97b2c5a4f7fb107bf1a880faf1c09dea24b50ba7a45c5ca8dbf02f981a986908  force-eight-v2.png" | sha256sum -c -
+      - name: Add only new release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view media --json isPrerelease >/dev/null 2>&1; then
+            gh release create media --target bbdb916bab9b82435344b4c6aaa08b420ca254d8 --prerelease --latest=false --title "Studio demo media" --notes "Silent previews and stills for the Studio demo browser. This pre-release contains media only."
+          fi
+          test "$(gh release view media --json isPrerelease --jq .isPrerelease)" = true
+          gh release upload media force-compare-v2.png force-four-v2.png force-eight-v2.png
+          gh release view media --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
