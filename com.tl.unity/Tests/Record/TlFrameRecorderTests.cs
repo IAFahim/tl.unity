@@ -369,6 +369,10 @@ namespace Tl.Unity.Record.Tests
             EditorSceneManager.SaveScene(objects, objectsPath);
 
             var main = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            RenderSettings.skybox = null;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.white;
+            RenderSettings.reflectionIntensity = 0f;
             var camera = Camera.main;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.18f, 0.28f, 0.42f, 1f);
