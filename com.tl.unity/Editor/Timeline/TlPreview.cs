@@ -91,6 +91,7 @@ namespace Tl.Unity.Editor
 
         static readonly List<SceneEvaluator> s_Evaluators = new List<SceneEvaluator>();
         static readonly HashSet<PlayableDirector> s_SceneSessions = new HashSet<PlayableDirector>();
+        static readonly HashSet<PlayableDirector> s_Disconnected = new HashSet<PlayableDirector>();
         static readonly Dictionary<PlayableDirector, Session> s_Sessions = new Dictionary<PlayableDirector, Session>();
         static List<Type> s_Systems;
 
@@ -99,6 +100,7 @@ namespace Tl.Unity.Editor
             if (AssetDatabase.IsAssetImportWorkerProcess())
                 return;
             TlPreviewHook.Evaluate = OnEvaluate;
+            TlPreviewHook.MixerDestroyed = MixerDestroyed;
             AssemblyReloadEvents.beforeAssemblyReload += Release;
             EditorApplication.playModeStateChanged += OnPlayMode;
             EditorApplication.update += ForgetStopped;
@@ -110,6 +112,7 @@ namespace Tl.Unity.Editor
         {
             Clear();
             TlPreviewHook.Evaluate = null;
+            TlPreviewHook.MixerDestroyed = null;
             AssemblyReloadEvents.beforeAssemblyReload -= Release;
             EditorApplication.playModeStateChanged -= OnPlayMode;
             EditorApplication.update -= ForgetStopped;
@@ -121,6 +124,7 @@ namespace Tl.Unity.Editor
         {
             if (director == null || EditorApplication.isPlayingOrWillChangePlaymode || !AnimationMode.InAnimationMode())
                 return;
+            if (s_Disconnected.Count != 0) s_Disconnected.Remove(director);
             Evaluated?.Invoke(director);
             var tick = (uint)TickOf(director);
             if (TryScene(director, tick, true, out _))
@@ -242,6 +246,7 @@ namespace Tl.Unity.Editor
         public static void Clear()
         {
             var ended = new HashSet<PlayableDirector>(s_Sessions.Keys);
+            s_Disconnected.Clear();
             ended.UnionWith(s_SceneSessions);
             s_SceneSessions.Clear();
             foreach (var session in s_Sessions.Values)
@@ -251,10 +256,39 @@ namespace Tl.Unity.Editor
                 PreviewEnded?.Invoke(director);
         }
 
+        static void MixerDestroyed(PlayableDirector director)
+        {
+            if (s_SceneSessions.Contains(director) || s_Sessions.ContainsKey(director))
+                s_Disconnected.Add(director);
+        }
+
+        static bool CanPreview(PlayableDirector director)
+        {
+            if (director == null || !director.isActiveAndEnabled || !(director.playableAsset is TimelineAsset timeline)) return false;
+            foreach (var track in timeline.GetOutputTracks())
+                if (track is TlTrack && track.hasClips && !track.mutedInHierarchy) return true;
+            return false;
+        }
+
         static void ForgetStopped()
         {
             if ((s_Sessions.Count > 0 || s_SceneSessions.Count > 0) && !AnimationMode.InAnimationMode())
                 Clear();
+            if (s_Disconnected.Count == 0) return;
+            var disconnected = s_Disconnected.ToArray();
+            s_Disconnected.Clear();
+            foreach (var director in disconnected)
+            {
+                if (CanPreview(director)) continue;
+                bool ended = s_SceneSessions.Remove(director);
+                if (s_Sessions.TryGetValue(director, out var session))
+                {
+                    session.Dispose();
+                    s_Sessions.Remove(director);
+                    ended = true;
+                }
+                if (ended) PreviewEnded?.Invoke(director);
+            }
         }
 
         static Session SessionOf(PlayableDirector director, out bool rebaked)

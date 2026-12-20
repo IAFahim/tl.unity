@@ -9,16 +9,37 @@ namespace Tl.Unity
     public static class TlPreviewHook
     {
         public static Action<PlayableDirector> Evaluate;
+        public static Action<PlayableDirector> MixerDestroyed;
+        static Playable previousRoot;
+        static ulong previousFrame;
+
+        internal static void Dispatch(PlayableGraph graph, ulong frame, ref PlayableDirector owner)
+        {
+            var root = graph.GetRootPlayable(0);
+            if (previousFrame == frame && previousRoot.Equals(root)) return;
+            if (!(graph.GetResolver() is PlayableDirector director)) return;
+            previousRoot = root;
+            previousFrame = frame;
+            owner = director;
+            Evaluate(director);
+        }
     }
 
     public sealed class TlPreviewMixer : PlayableBehaviour
     {
+        PlayableDirector owner;
+
         public override void ProcessFrame(Playable playable, FrameData info, object playerData)
         {
             if (UnityEngine.Application.isPlaying || TlPreviewHook.Evaluate == null)
                 return;
-            if (playable.GetGraph().GetResolver() is PlayableDirector director)
-                TlPreviewHook.Evaluate(director);
+            TlPreviewHook.Dispatch(playable.GetGraph(), info.frameId, ref owner);
+        }
+
+        public override void OnPlayableDestroy(Playable playable)
+        {
+            if (!ReferenceEquals(owner, null)) TlPreviewHook.MixerDestroyed?.Invoke(owner);
+            owner = null;
         }
     }
 }

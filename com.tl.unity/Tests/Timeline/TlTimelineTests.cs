@@ -685,6 +685,100 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void MultipleTracksEvaluateTheSceneOncePerGraphEvaluationEvenAtTheSameTick()
+        {
+            var timeline = GlowTimeline("Scene", 1f);
+            for (int i = 1; i < 4; i++)
+            {
+                var track = timeline.CreateTrack<TlTrack>(null, "Glow" + i);
+                track.Template = new AutoKinds_GlowClip_TlData();
+                track.CreateClip<TlClip>().duration = 1;
+            }
+            var director = Director("First", timeline);
+            var other = Director("Second", timeline);
+            int first = 0;
+            int second = 0;
+            bool Count(PlayableDirector current, uint tick, bool show, out TlPreview.Result result)
+            {
+                result = new TlPreview.Result { Tick = tick, Ran = true };
+                if (!show) return false;
+                if (current == director) first++;
+                else if (current == other) second++;
+                else return false;
+                return true;
+            }
+            TlPreview.ScenePreview += Count;
+            AnimationMode.StartAnimationMode();
+            try
+            {
+                director.time = other.time = 0.5;
+                director.Evaluate();
+                Assert.AreEqual(1, first);
+                director.Evaluate();
+                Assert.AreEqual(2, first);
+                other.Evaluate();
+                Assert.AreEqual(1, second);
+                director.time = 0.25;
+                director.Evaluate();
+                Assert.AreEqual(3, first);
+                director.RebuildGraph();
+                int before = first;
+                director.Evaluate();
+                Assert.AreEqual(before + 1, first);
+                for (int i = 0; i < 16; i++) director.Evaluate();
+                before = first;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 100; i++) director.Evaluate();
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.AreEqual(before + 100, first);
+                Assert.AreEqual(0L, allocated);
+            }
+            finally
+            {
+                AnimationMode.StopAnimationMode();
+                TlPreview.ScenePreview -= Count;
+                TlPreview.Clear();
+            }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator MutingTheFinalMixerEndsOnlyItsScenePreview()
+        {
+            var timeline = GlowTimeline("First", 1f);
+            var director = Director("First", timeline);
+            var other = Director("Second", GlowTimeline("Second", 1f));
+            var ended = new List<PlayableDirector>();
+            bool Handle(PlayableDirector current, uint tick, bool show, out TlPreview.Result result)
+            {
+                result = new TlPreview.Result { Tick = tick, Ran = true };
+                return current == director || current == other;
+            }
+            TlPreview.ScenePreview += Handle;
+            TlPreview.PreviewEnded += ended.Add;
+            AnimationMode.StartAnimationMode();
+            try
+            {
+                director.Evaluate();
+                other.Evaluate();
+                timeline.GetOutputTrack(0).muted = true;
+                director.RebuildGraph();
+                director.Evaluate();
+                for (int i = 0; i < 5 && ended.Count == 0; i++) yield return null;
+                Assert.IsTrue(AnimationMode.InAnimationMode());
+                CollectionAssert.AreEqual(new[] { director }, ended);
+                TlPreview.Clear();
+                CollectionAssert.AreEqual(new[] { director, other }, ended);
+            }
+            finally
+            {
+                AnimationMode.StopAnimationMode();
+                TlPreview.PreviewEnded -= ended.Add;
+                TlPreview.ScenePreview -= Handle;
+                TlPreview.Clear();
+            }
+        }
+
+        [Test]
         public void EvaluatedIsRaisedForADirectorTheTimelineWindowPreviews()
         {
             var director = Director("Previewed", GlowTimeline("Sky", 1f));
