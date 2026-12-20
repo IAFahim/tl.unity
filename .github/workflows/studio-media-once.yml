@@ -1,0 +1,56 @@
+name: Upload reviewed preview assets
+on:
+  push:
+    branches: [codex/31-release-second]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'IAFahim/tl.unity' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: IAFahim/tl.unity
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch and verify the reviewed media
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api /repos/IAFahim/studio/actions/artifacts/17365720641/zip > source.zip
+          echo "edcfcd22bc5925888219785cff887f1f148c896653c57cf8dd0bf787b6af7a89  source.zip" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Crowd Demo.jpg' > crowd-demo-v2.jpg
+          echo "d6ce959d00a28871b066de645e2e8cfcce26c714725721e10116e4763fe7e7b3  crowd-demo-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Crowd Demo.png' > crowd-demo-v2.png
+          echo "ed4bf7785fc21f4db134a73b37464cde4c23d1653d4840968756466ff422698d  crowd-demo-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Events Demo.jpg' > events-demo-v2.jpg
+          echo "3e35c99491cbee21ebacf451ea41048b6a5f79970ce1f5c4a578007bd254968d  events-demo-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Events Demo.png' > events-demo-v2.png
+          echo "e596437edbca6cb361aa0ae00879706cca2cc3f3ce8cf90c7290cbbce39cfb86  events-demo-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Hello.jpg' > hello-v2.jpg
+          echo "ecb325fd1126878a3d6a148853d9ac09015c66ee8360560cb352d8b18af5e594  hello-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Hello.png' > hello-v2.png
+          echo "281d4f39d69626ea7a32dbcb8c76b5dbe65dbe856480bfc0ebcc568afd3778b9  hello-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Inventory Demo.jpg' > inventory-demo-v2.jpg
+          echo "22a2b0b0ed9e8ddfb621a8d64d5b4017929a1078f5b226edef202de1691f1a16  inventory-demo-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Inventory Demo.png' > inventory-demo-v2.png
+          echo "38773a0a0193f3405f5f3b640a718ba4f3a0a6efe42c98d662ee0db4af279c64  inventory-demo-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Motion Demo.jpg' > motion-demo-v2.jpg
+          echo "a9558009caffe2394892fef96aa0d08ed1da28b515724dec6da87d8767101caf  motion-demo-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Motion Demo.png' > motion-demo-v2.png
+          echo "01ada1cb64fd6446073fefe765159749d1abec867e31c37d933d7c565eac80ac  motion-demo-v2.png" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Stats Demo.jpg' > stats-demo-v2.jpg
+          echo "0be7f9bc88de808028f71f881a407f6c327feaa307a360a921e4b96705806787  stats-demo-v2.jpg" | sha256sum -c -
+          unzip -p source.zip 'previews/tl.unity - Stats Demo.png' > stats-demo-v2.png
+          echo "eea663f531f1b42c5f2e3bc64748a6ef229e07daef19983abecfa59ebcacecaf  stats-demo-v2.png" | sha256sum -c -
+      - name: Add only new release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view media --json isPrerelease >/dev/null 2>&1; then
+            gh release create media --target bbdb916bab9b82435344b4c6aaa08b420ca254d8 --prerelease --latest=false --title "Studio demo media" --notes "Silent previews and stills for the Studio demo browser. This pre-release contains media only."
+          fi
+          test "$(gh release view media --json isPrerelease --jq .isPrerelease)" = true
+          gh release upload media crowd-demo-v2.jpg crowd-demo-v2.png events-demo-v2.jpg events-demo-v2.png hello-v2.jpg hello-v2.png inventory-demo-v2.jpg inventory-demo-v2.png motion-demo-v2.jpg motion-demo-v2.png stats-demo-v2.jpg stats-demo-v2.png
+          gh release view media --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
