@@ -196,6 +196,7 @@ namespace Tl.Unity.Editor
                 ResetCaptureFramerate();
                 if (host != null && host.gameObject != null)
                 {
+                    host.OnDestroyed -= ResetCaptureFramerate;
                     if (s_HostObject == host.gameObject)
                         s_HostObject = null;
                     UnityEngine.Object.Destroy(host.gameObject);
@@ -591,6 +592,7 @@ namespace Tl.Unity.Editor
                 StoreResult(result);
                 if (host != null && host.gameObject != null)
                 {
+                    host.OnDestroyed -= ResetCaptureFramerate;
                     if (s_HostObject == host.gameObject)
                         s_HostObject = null;
                     UnityEngine.Object.Destroy(host.gameObject);
