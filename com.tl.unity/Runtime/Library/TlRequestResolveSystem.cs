@@ -54,7 +54,7 @@ namespace Tl.Unity
             if (dropped == _seen)
                 return;
             _seen = dropped;
-            throw new System.InvalidOperationException("Tl: " + dropped + " start(s) dropped so far because the timeline id is not in the library or no Unity system runs a kind the timeline feeds (TimelineKindTick.DroppedStarts). Look timelines up by name, and check that every kind's code compiles in a Unity assembly.");
+            throw new System.InvalidOperationException("Tl: " + dropped + " start(s) dropped so far (TimelineKindTick.DroppedStarts). Check the timeline ID, which systems run its kinds, and the limit of 256 concurrent playback slots per entity.");
         }
     }
 

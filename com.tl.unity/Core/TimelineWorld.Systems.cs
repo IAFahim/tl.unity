@@ -282,7 +282,8 @@ public sealed partial class TimelineWorld
         {
             if (record.Op == RequestOp.Reset) { players.ResetEntity(record.Entity); return; }
             var slots = new PlaybackTable.Slots(players, record.Entity, forward);
-            PlaybackRules.Apply(ref slots, _view.Timelines, _view.TimelineCount, record.Op, record.Timeline, record.At, record.InstanceKey);
+            PlaybackRules.Apply(ref slots, _view.Timelines, _view.TimelineCount, record.Op, record.Timeline, record.At, record.InstanceKey, out var full);
+            if (full) players.DropStart();
             players.SetPlaying(record.Entity, true);
         }
         finally { players.Seal(record.Entity); }

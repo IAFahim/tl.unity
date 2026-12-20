@@ -615,6 +615,28 @@ namespace KindGame
         }
 
         [Test]
+        public void FullPlaybackCountsOverflowAndPreservesTheOccupiedChannel()
+        {
+            var requests = _game.Entities.GetBuffer<TimelineRequest>(_game.Rows[0]);
+            requests.Add(TimelineRequest.Start(0, KindWorld.Run));
+            for (uint key = 1; key < global::Tl.PlaybackTable.MaxSlots; key++)
+                requests.Add(TimelineRequest.Start(0, KindWorld.SpeedBoost, instanceKey: key));
+            requests.Add(TimelineRequest.Start(0, KindWorld.SpeedBoost, instanceKey: 1));
+            _game.Step();
+            Assert.AreEqual(global::Tl.PlaybackTable.MaxSlots, _game.Slots(0).Length);
+            Assert.AreEqual(0, _game.Tick.DroppedStarts);
+
+            _game.Start(0, KindWorld.Jump);
+            _game.Start(0, KindWorld.SpeedBoost);
+            _game.Start(1, KindWorld.Jump);
+            _game.Step();
+            Assert.AreEqual(2, _game.Tick.DroppedStarts);
+            Assert.IsTrue(Plays(0, KindWorld.Run));
+            Assert.IsFalse(Plays(0, KindWorld.Jump));
+            Assert.IsTrue(Plays(1, KindWorld.Jump));
+        }
+
+        [Test]
         public void AStartOfAnIdPastTheLibraryIsDroppedAndCountedAndIdZeroIsANoOp()
         {
             var before = _game.Slots(0).Length;

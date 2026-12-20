@@ -1,3 +1,4 @@
+using Op = Tl.RequestOp;
 using static Tl.PlaybackFlags;
 
 using static Tl.KindStore;
@@ -168,6 +169,7 @@ public sealed unsafe class PlaybackTable : IDisposable
     public int EntityCapacity => _entities;
     public KindStore? Kinds => _kinds;
     public long DroppedStarts { get; private set; }
+    internal void DropStart() => DroppedStarts++;
     public ulong* Playing { get { Escape(); return _playing; } }
     internal ulong* PlayingBits => _playing;
     public int PlayingWords => _playingWords;
@@ -561,7 +563,7 @@ public sealed unsafe class PlaybackTable : IDisposable
 #if TL_CHECKED
             _table._kinds?.ValidateStart(_entity, timeline);
 #else
-            if (_table._kinds is { } kinds && !kinds.Reaches(_entity, timeline)) { _table.DroppedStarts++; return false; }
+            if (_table._kinds is { } kinds && !kinds.Reaches(_entity, timeline)) { _table.DropStart(); return false; }
 #endif
             return true;
         }
@@ -576,23 +578,23 @@ public sealed unsafe class PlaybackTable : IDisposable
     }
 
     void Add(int entity, ushort timeline, ushort at, RequestOp op, uint key = 0) => RequestQueue.Add(_pending, entity, -1, timeline, at, op, key);
-    public void Start(int entity, ushort timeline, ushort at = 0) => Add(entity, timeline, at, RequestOp.Start);
-    public void Start(int entity, ushort timeline, ushort at, uint instanceKey) => Add(entity, timeline, at, RequestOp.Start, instanceKey);
-    public void StopInstance(int entity, uint instanceKey) => Add(entity, 0, 0, RequestOp.StopInstance, instanceKey);
-    public void Stop(int entity, ushort timeline) => Add(entity, timeline, 0, RequestOp.Stop);
-    public void StopChannel(int entity, byte channel) => Add(entity, channel, 0, RequestOp.StopChannel);
-    public void StopAll(int entity) => Add(entity, 0, 0, RequestOp.StopAll);
-    public void Pause(int entity, ushort timeline) => Add(entity, timeline, 0, RequestOp.Pause);
-    public void Resume(int entity, ushort timeline) => Add(entity, timeline, 0, RequestOp.Resume);
-    public void Seek(int entity, ushort timeline, ushort tick) => Add(entity, timeline, tick, RequestOp.Seek);
-    public void Reverse(int entity, ushort timeline, bool reverse) => Add(entity, timeline, reverse ? (ushort)1 : (ushort)0, RequestOp.Reverse);
-    public void PauseChannel(int entity, byte channel) => Add(entity, channel, 0, RequestOp.PauseChannel);
-    public void ResumeChannel(int entity, byte channel) => Add(entity, channel, 0, RequestOp.ResumeChannel);
-    public void SeekChannel(int entity, byte channel, ushort tick) => Add(entity, channel, tick, RequestOp.SeekChannel);
-    public void ReverseChannel(int entity, byte channel, bool reverse) => Add(entity, channel, reverse ? (ushort)1 : (ushort)0, RequestOp.ReverseChannel);
-    public void SetSpeed(int entity, ushort timeline, ushort sixteenths) => Add(entity, timeline, sixteenths, RequestOp.Speed);
-    public void SetChannelSpeed(int entity, byte channel, ushort sixteenths) => Add(entity, channel, sixteenths, RequestOp.SpeedChannel);
-    public void Reset(int entity) => Add(entity, 0, 0, RequestOp.Reset);
+    public void Start(int entity, ushort timeline, ushort at = 0) => Add(entity, timeline, at, Op.Start);
+    public void Start(int entity, ushort timeline, ushort at, uint instanceKey) => Add(entity, timeline, at, Op.Start, instanceKey);
+    public void StopInstance(int entity, uint instanceKey) => Add(entity, 0, 0, Op.StopInstance, instanceKey);
+    public void Stop(int entity, ushort timeline) => Add(entity, timeline, 0, Op.Stop);
+    public void StopChannel(int entity, byte channel) => Add(entity, channel, 0, Op.StopChannel);
+    public void StopAll(int entity) => Add(entity, 0, 0, Op.StopAll);
+    public void Pause(int entity, ushort timeline) => Add(entity, timeline, 0, Op.Pause);
+    public void Resume(int entity, ushort timeline) => Add(entity, timeline, 0, Op.Resume);
+    public void Seek(int entity, ushort timeline, ushort tick) => Add(entity, timeline, tick, Op.Seek);
+    public void Reverse(int entity, ushort timeline, bool reverse) => Add(entity, timeline, reverse ? (ushort)1 : (ushort)0, Op.Reverse);
+    public void PauseChannel(int entity, byte channel) => Add(entity, channel, 0, Op.PauseChannel);
+    public void ResumeChannel(int entity, byte channel) => Add(entity, channel, 0, Op.ResumeChannel);
+    public void SeekChannel(int entity, byte channel, ushort tick) => Add(entity, channel, tick, Op.SeekChannel);
+    public void ReverseChannel(int entity, byte channel, bool reverse) => Add(entity, channel, reverse ? (ushort)1 : (ushort)0, Op.ReverseChannel);
+    public void SetSpeed(int entity, ushort timeline, ushort sixteenths) => Add(entity, timeline, sixteenths, Op.Speed);
+    public void SetChannelSpeed(int entity, byte channel, ushort sixteenths) => Add(entity, channel, sixteenths, Op.SpeedChannel);
+    public void Reset(int entity) => Add(entity, 0, 0, Op.Reset);
 
     public void Save(PlaybackImage image) => Image(image, true);
 

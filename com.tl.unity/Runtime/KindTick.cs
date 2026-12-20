@@ -471,15 +471,16 @@ namespace Tl.Unity
                     BySlot((TimelineRequest*)queue.GetUnsafePtr(), queue.Length);
                     for (var r = 0; r < queue.Length; r++)
                     {
-                        if (queue[r].Op == global::Tl.RequestOp.Start && queue[r].Timeline > Index.TimelineCount)
-                            System.Threading.Interlocked.Increment(ref Counters[KindCounter.DroppedStarts]);
-                        if (queue[r].Op == global::Tl.RequestOp.Reset)
+                        var request = queue[r];
+                        if (request.Op == global::Tl.RequestOp.Reset)
                         {
                             if (TrackResets) Resets.Enqueue(chunk.GetNativeArray(EntityHandle)[row]);
                             ctx.Reset(row);
                         }
-                        global::Tl.PlaybackRules.Apply(ref slots, Index.Timelines, Index.TimelineCount, queue[r].Op, queue[r].Timeline, queue[r].At, queue[r].InstanceKey);
-                        if (queue[r].Op == global::Tl.RequestOp.Reset)
+                        global::Tl.PlaybackRules.Apply(ref slots, Index.Timelines, Index.TimelineCount, request.Op, request.Timeline, request.At, request.InstanceKey, out var full);
+                        if (full || request.Op == global::Tl.RequestOp.Start && request.Timeline > Index.TimelineCount)
+                            System.Threading.Interlocked.Increment(ref Counters[KindCounter.DroppedStarts]);
+                        if (request.Op == global::Tl.RequestOp.Reset)
                         {
                             playbacks[row].Clear();
                             slots = new KindSlots(playbacks[row], &ctx, row);
