@@ -613,7 +613,8 @@ public sealed unsafe class PlaybackTable : IDisposable
         m.Same((uint)~_entities);
         m.Same(_slotsPerEntity);
         if (saving) _kinds?.Sync();
-        m.Same((long)LibraryEpoch, saving || Library == null || Library.PlaybackEpoch == LibraryEpoch);
+        var e = m.Of(LibraryEpoch);
+        if (e != 0 && (e != LibraryEpoch || !saving && Library != null && Library.PlaybackEpoch != e)) PlaybackImage.Mismatch();
         m.Same(_kinds?.Shape ?? -1);
         _kinds?.MatchRows(m);
         if (saving)
