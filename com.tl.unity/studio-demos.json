@@ -1,0 +1,338 @@
+{
+  "demos": [
+    {
+      "sample": "Force demo",
+      "scene": "Control Demo",
+      "shows": "A push turns into a dash halfway across the floor.",
+      "changes": "Crossing a position starts the next move automatically.",
+      "tryIt": "Open the Tl Panel during Play. Watch Dash start as the cube crosses X = 2.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/control-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.15,
+              "text": "Push starts the cube moving"
+            },
+            {
+              "start": 1.15,
+              "end": 3,
+              "text": "At X = 2 the cube triggers Dash"
+            },
+            {
+              "start": 3,
+              "end": 4,
+              "text": "The dash carries it farther"
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/control-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Crowd demo",
+      "scene": "Crowd Demo",
+      "shows": "Thousands of dancers hop and spin in a wave.",
+      "changes": "Different start times turn one dance into a ripple across the crowd.",
+      "tryIt": "Select 100k in Play to fill the floor with more dancers.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/crowd-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.6,
+              "text": "The front rows start the dance"
+            },
+            {
+              "start": 1.6,
+              "end": 4,
+              "text": "Delayed starts send a wave through the crowd"
+            }
+          ],
+          "captionAtTop": true
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/crowd-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Events demo",
+      "scene": "Events Demo",
+      "shows": "A strike makes the target flash and lose health.",
+      "changes": "One impact cue starts a reaction, a spark and damage together.",
+      "tryIt": "Increase Amount on a Strike clip, then replay. Compare the health lost per hit.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/events-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.5,
+              "text": "A strike lands on the dummy"
+            },
+            {
+              "start": 1.5,
+              "end": 4,
+              "text": "The same hit triggers Hurt and removes health"
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/events-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Force demo",
+      "scene": "Force Demo",
+      "shows": "Two pushes move the same cube across a marked floor.",
+      "changes": "Doubling Strength doubles the distance the cube travels before it pauses.",
+      "tryIt": "Select the Push clip on the timeline. Change Strength from 4 to 8 and replay to see the cube travel twice as far.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/force-compare-v2.png",
+          "title": "Watch",
+          "seconds": 5.3,
+          "captions": [
+            {
+              "start": 0,
+              "end": 2.65,
+              "text": "Strength 4. The cube stops at 4.03 m."
+            },
+            {
+              "start": 2.65,
+              "end": 5.3,
+              "text": "Strength 8. The cube stops at 8.07 m."
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/force-four-v2.png",
+          "title": "Strength 4"
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/force-eight-v2.png",
+          "title": "Strength 8"
+        }
+      ]
+    },
+    {
+      "sample": "Hello Tl",
+      "scene": "Hello",
+      "shows": "A player jumps between positions on a timeline.",
+      "changes": "The clip decides exactly when the position changes.",
+      "tryIt": "Open the Tl Panel and scrub across the move. Watch X change at the cue.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/hello-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.44,
+              "text": "Start at X = 0."
+            },
+            {
+              "start": 1.44,
+              "end": 2.09,
+              "text": "The first jump moves the player to 5."
+            },
+            {
+              "start": 2.09,
+              "end": 2.94,
+              "text": "The next cue moves it to 13."
+            },
+            {
+              "start": 2.94,
+              "end": 4,
+              "text": "The player jumps back to 5."
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/hello-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Inventory demo",
+      "scene": "Inventory Demo",
+      "shows": "The bag fills with loot and spends supplies to craft items.",
+      "changes": "Pickups, costs and crafted rewards happen in a fixed order.",
+      "tryIt": "Double Count on the Coin pickup marker and replay. Watch the coin total jump.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/inventory-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 9,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.25,
+              "text": "The bag starts empty."
+            },
+            {
+              "start": 1.25,
+              "end": 5.6,
+              "text": "Pickup markers add coins and supplies."
+            },
+            {
+              "start": 5.6,
+              "end": 9,
+              "text": "Crafting spends wood to make planks."
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/inventory-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Many At Once",
+      "scene": "Many At Once",
+      "shows": "A platform shakes, bobs and rides up.",
+      "changes": "Two timelines add their motion while the lift clips blend.",
+      "tryIt": "Turn off Play On Awake for Shake under Also Plays. Replay to keep the lift and remove the bump.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/many-at-once-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1,
+              "text": "Shake adds a short bump"
+            },
+            {
+              "start": 1,
+              "end": 2.5,
+              "text": "Wave adds a second lift"
+            },
+            {
+              "start": 2.5,
+              "end": 4,
+              "text": "Two overlapping clips lift the platform from 1 m to 5 m"
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/many-at-once-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Motion demo",
+      "scene": "Motion Demo",
+      "shows": "A cube slides, a sphere changes colour and a capsule spins.",
+      "changes": "Each shape follows a different set of timed moves in the same scene.",
+      "tryIt": "Change To on the Tint clip, then replay to see the sphere finish in your colour.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/motion-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 4,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.6,
+              "text": "Watch the cube and capsule start moving."
+            },
+            {
+              "start": 1.6,
+              "end": 3,
+              "text": "The sphere shifts from yellow toward red."
+            },
+            {
+              "start": 3,
+              "end": 4,
+              "text": "The capsule spins and the cube returns."
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/motion-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    },
+    {
+      "sample": "Stats demo",
+      "scene": "Stats Demo",
+      "shows": "A hero takes hits, suffers poison and recovers.",
+      "changes": "A separate Haste effect changes attack while damage and healing change health.",
+      "tryIt": "Increase Amount on a Hit clip and replay. Compare the health left after the blow.",
+      "media": [
+        {
+          "kind": "video",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/stats-demo-v2.jpg",
+          "title": "Watch",
+          "seconds": 10,
+          "captions": [
+            {
+              "start": 0,
+              "end": 1.45,
+              "text": "The duel starts at 100 health."
+            },
+            {
+              "start": 1.45,
+              "end": 4.2,
+              "text": "Haste doubles Attack from 10 to 20."
+            },
+            {
+              "start": 4.2,
+              "end": 8.5,
+              "text": "Hits and poison keep draining health."
+            },
+            {
+              "start": 8.5,
+              "end": 10,
+              "text": "Healing raises health as Haste ends."
+            }
+          ]
+        },
+        {
+          "kind": "image",
+          "url": "https://github.com/IAFahim/tl.unity/releases/download/media/stats-demo-v2.png",
+          "title": "Still"
+        }
+      ]
+    }
+  ]
+}
