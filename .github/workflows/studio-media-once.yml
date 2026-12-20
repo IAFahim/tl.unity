@@ -1,0 +1,66 @@
+name: Upload reviewed preview assets
+on:
+  push:
+    branches: [codex/31-release-baseline]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'IAFahim/tl.unity' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: IAFahim/tl.unity
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch and verify the reviewed media
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Control%20Demo.jpg" -o control-demo-v1.jpg
+          echo "5e668d00b170f321644a206cb9f26215a78a720936b2b06a163493bc65b153b9  control-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/control-demo.png" -o control-demo-v1.png
+          echo "e63765f57b15f897de7ea21bda9b2a3c873fd53ee7561239480e4accb9165c6a  control-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Crowd%20Demo.jpg" -o crowd-demo-v1.jpg
+          echo "bb2e7c93f0e2107cc8ac0f2fb2c4e4cefa96b9f82d16d4bc0a54d76c15d634bf  crowd-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/crowd-demo.png" -o crowd-demo-v1.png
+          echo "b413bd7ac9e2bcf8da9de3204c7b30f866ac38bfe49e5e3a6fc0c6b4a2d3cf4f  crowd-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Events%20Demo.jpg" -o events-demo-v1.jpg
+          echo "e5a6f28f90583c5caf80564be33a96117cb92143842ba86529a5a3e453a9b5c1  events-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/events-demo.png" -o events-demo-v1.png
+          echo "0ed414526e79a34c84a2f24116c060e5a0456b1079dec2897b1acdc70344d518  events-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Force%20Demo.jpg" -o force-demo-v1.jpg
+          echo "7602a23fd1bd64df2b194927c608cbae9bb81bf56eaa28b5af405bc1362db093  force-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/force-demo.png" -o force-demo-v1.png
+          echo "8afb0eac52110647f0cde570934d57c2e34ebb7891e3ef93cf0b1863b093de2a  force-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Hello.jpg" -o hello-v1.jpg
+          echo "4eb4a88f9bc689f6e647420155ae8b23eca3169e39d5c8ee8bd338f50d4e086d  hello-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/hello.png" -o hello-v1.png
+          echo "5a5658828a0374e79432cc2bf269e2db28d663663e85bea6e81b95ba2fe0b388  hello-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Inventory%20Demo.jpg" -o inventory-demo-v1.jpg
+          echo "ce0a382c59878fe567f43c803c42d95c7434c94127fe43766d827942d41252f7  inventory-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/inventory-demo.png" -o inventory-demo-v1.png
+          echo "efef3008efe9534209f079bf42f88baf32d965bac49f4fab2ee21b906a03352f  inventory-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Many%20At%20Once.jpg" -o many-at-once-v1.jpg
+          echo "3217f7ef8f16e89d5079e43a1a4d65c029ca92598b9bda3cf05b2b5a62e2574b  many-at-once-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/many-at-once.png" -o many-at-once-v1.png
+          echo "0cdadb81b751f2579dcb8ed2bd591b03fa712cdb28119bb52bd9597418e41a41  many-at-once-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Motion%20Demo.jpg" -o motion-demo-v1.jpg
+          echo "40aa8751269b7f9eeceaecdece161931ca492e44ed930c54e6578083bd9f2006  motion-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/motion-demo.png" -o motion-demo-v1.png
+          echo "0585fd6b31b206aa787d33fac87f4e1654a8493cce076e8be536e9add4aebdf0  motion-demo-v1.png" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/Assets/Studio/Editor/Previews/tl.unity%20-%20Stats%20Demo.jpg" -o stats-demo-v1.jpg
+          echo "237a1e5131c6de0ece6fccebe5a69c7cd97fd79b686d698d4d96326cb5c9f401  stats-demo-v1.jpg" | sha256sum -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/IAFahim/studio/66f8f60632026e287a854d032b29ba409cb9df9b/docs/previews/stats-demo.png" -o stats-demo-v1.png
+          echo "d8c43c0e38c74eca3811682ac5e3b534396ddbab80bdf75b87547da4615062e7  stats-demo-v1.png" | sha256sum -c -
+      - name: Add only new release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view media --json isPrerelease >/dev/null 2>&1; then
+            gh release create media --target bbdb916bab9b82435344b4c6aaa08b420ca254d8 --prerelease --latest=false --title "Studio demo media" --notes "Silent previews and stills for the Studio demo browser. This pre-release contains media only."
+          fi
+          test "$(gh release view media --json isPrerelease --jq .isPrerelease)" = true
+          gh release upload media control-demo-v1.jpg control-demo-v1.png crowd-demo-v1.jpg crowd-demo-v1.png events-demo-v1.jpg events-demo-v1.png force-demo-v1.jpg force-demo-v1.png hello-v1.jpg hello-v1.png inventory-demo-v1.jpg inventory-demo-v1.png many-at-once-v1.jpg many-at-once-v1.png motion-demo-v1.jpg motion-demo-v1.png stats-demo-v1.jpg stats-demo-v1.png
+          gh release view media --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
