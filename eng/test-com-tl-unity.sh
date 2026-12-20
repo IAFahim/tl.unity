@@ -60,14 +60,15 @@ for mode in "$@"; do
   "$unity" -batchmode -nographics -projectPath "$(native "$probe")" -runTests -testPlatform "$mode" -testResults "$(native "$xml")" -logFile "$(native "$log")"
   code=$?
   errors="$(grep -c 'error CS' "$log" 2>/dev/null || true)"
+  burst="$(grep -icE 'error BC[0-9]+' "$log" 2>/dev/null || true)"
   run="$(grep -m1 -o '<test-run [^>]*>' "$xml" 2>/dev/null || true)"
   attr() { local value; value="$(printf '%s' "$run" | sed -n "s/.* $1=\"\([0-9]*\)\".*/\1/p")"; echo "${value:-0}"; }
   total="$(attr total)"; passed="$(attr passed)"; failed="$(attr failed)"; skipped="$(attr skipped)"
-  echo "$mode exit=$code errorCS=${errors:-0} total=$total passed=$passed failed=$failed skipped=$skipped"
-  if [ "$code" -ne 0 ] || [ "${errors:-0}" -ne 0 ] || [ "$total" -eq 0 ] || [ "$failed" -ne 0 ]; then
+  echo "$mode exit=$code errorCS=${errors:-0} errorBC=${burst:-0} total=$total passed=$passed failed=$failed skipped=$skipped"
+  if [ "$code" -ne 0 ] || [ "${errors:-0}" -ne 0 ] || [ "${burst:-0}" -ne 0 ] || [ "$total" -eq 0 ] || [ "$failed" -ne 0 ]; then
     status=1
     grep -o '<test-case [^>]*result="Failed"[^>]*>' "$xml" 2>/dev/null | sed -n 's/.* fullname="\([^"]*\)".*/failed: \1/p' | head -10 >&2
-    grep -E 'error CS|Failed|Exception' "$log" | sort -u | head -20 >&2
+    grep -E 'error CS|error BC[0-9]+|Failed|Exception' "$log" | sort -u | head -20 >&2
     if [ "$total" -eq 0 ]; then echo "last lines of $log:" >&2; sed '/^[[:space:]]*$/d' "$log" 2>/dev/null | tail -n 25 >&2; fi
   fi
 done

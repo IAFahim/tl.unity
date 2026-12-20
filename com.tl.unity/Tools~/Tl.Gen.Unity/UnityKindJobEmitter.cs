@@ -1411,7 +1411,7 @@ namespace Tl.Gen.Unity
             EmitCases(writer, shape, assignment, assignmentIndex, feeders, "__en->Feeder", false);
             W(writer, "}");
             if (TracksIdlePulses(kind))
-                W(writer, "if (__row < 64) __pulsed.ULong0 |= 1ul << __row; else __pulsed.ULong1 |= 1ul << (__row - 64);");
+                W(writer, "if (__row < 64) __pulsedLo |= 1ul << __row; else __pulsedHi |= 1ul << (__row - 64);");
             if (kind.Each)
                 W(writer, kind.TypeName + ".Apply(in __v" + tail + ");");
             else
@@ -1754,7 +1754,7 @@ namespace Tl.Gen.Unity
             W(writer, "var __stride = sizeof(" + info.Entry + ");");
             W(writer, "var __count = chunk.Count;");
             W(writer, "var __active = chunk.GetEnabledMask(ref " + info.Name + "ActiveHandle);");
-            if (TracksIdlePulses(kind)) W(writer, "var __pulsed = default(global::Unity.Burst.Intrinsics.v128);");
+            if (TracksIdlePulses(kind)) W(writer, "ulong __pulsedLo = 0, __pulsedHi = 0;");
             W(writer, "for (var __kw = 0; __kw < 2; __kw++)");
             W(writer, "{");
             W(writer, "if (__kw == 1 && __count <= 64) break;");
@@ -1875,7 +1875,7 @@ namespace Tl.Gen.Unity
             W(writer, "{");
             W(writer, "if (__iw == 1 && __count <= 64) break;");
             W(writer, "var __ib = __iw == 0 ? ~__ia.ULong0 & __ie.ULong0 : ~__ia.ULong1 & __ie.ULong1;");
-            if (TracksIdlePulses(kind)) W(writer, "__ib &= ~(__iw == 0 ? __pulsed.ULong0 : __pulsed.ULong1);");
+            if (TracksIdlePulses(kind)) W(writer, "__ib &= ~(__iw == 0 ? __pulsedLo : __pulsedHi);");
             W(writer, "while (__ib != 0)");
             W(writer, "{");
             W(writer, "var __row = (__iw << 6) + (int)global::Unity.Mathematics.math.tzcnt(__ib);");
