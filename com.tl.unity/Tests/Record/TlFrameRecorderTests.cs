@@ -164,6 +164,9 @@ namespace Tl.Unity.Record.Tests
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 Assert.Ignore("Requires a real graphics device; run without -nographics to verify deterministic PNG pictures.");
 
+            const int frames = 60;
+            const int every = 10;
+            const int samples = frames / every;
             var scenePath = BuildTestScene();
             var outA = NewTempDirectory();
             var outB = NewTempDirectory();
@@ -176,8 +179,8 @@ namespace Tl.Unity.Record.Tests
             yield return new EnterPlayMode();
             yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
             {
-                Frames = 60,
-                Every = 10,
+                Frames = frames,
+                Every = every,
                 Width = 320,
                 Height = 180,
                 OutputFolder = SessionState.GetString(OutAKey, string.Empty)
@@ -186,14 +189,14 @@ namespace Tl.Unity.Record.Tests
 
             var resultA = TlFrameRecorder.LastResult;
             Assert.IsTrue(resultA != null && resultA.Succeeded, resultA?.Error);
-            Assert.AreEqual(6, resultA.PicturesWritten);
+            Assert.AreEqual(samples, resultA.PicturesWritten);
 
             EditorSceneManager.OpenScene(SessionState.GetString(ScenePathKey, string.Empty), OpenSceneMode.Single);
             yield return new EnterPlayMode();
             yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
             {
-                Frames = 60,
-                Every = 10,
+                Frames = frames,
+                Every = every,
                 Width = 320,
                 Height = 180,
                 OutputFolder = SessionState.GetString(OutBKey, string.Empty)
@@ -204,15 +207,24 @@ namespace Tl.Unity.Record.Tests
             var dirA = SessionState.GetString(OutAKey, string.Empty);
             var dirB = SessionState.GetString(OutBKey, string.Empty);
             Assert.IsTrue(resultB != null && resultB.Succeeded, resultB?.Error);
-            Assert.AreEqual(6, resultB.PicturesWritten);
+            Assert.AreEqual(samples, resultB.PicturesWritten);
             Assert.IsFalse(File.Exists(Path.Combine(dirB, "stale.png")));
+            var csvA = Path.Combine(dirA, "ticks.csv");
             Assert.AreEqual(
-                File.ReadAllText(Path.Combine(dirA, "ticks.csv")),
+                File.ReadAllText(csvA),
                 File.ReadAllText(Path.Combine(dirB, "ticks.csv")),
                 "ticks.csv matches across runs");
 
-            for (var tick = 0; tick < 60; tick += 10)
+            var rows = ParseCsv(csvA);
+            Assert.AreEqual(samples, rows.Count);
+            Assert.AreEqual(samples, Directory.GetFiles(dirA, "*.png").Length);
+            Assert.AreEqual(samples, Directory.GetFiles(dirB, "*.png").Length);
+            for (var i = 0; i < rows.Count; i++)
             {
+                var row = rows[i];
+                Assert.AreEqual(i * every, row.Frame, "capture frame index");
+                Assert.AreEqual(rows[0].Tick + i * every, row.Tick, "timeline ticks between samples");
+                var tick = row.Tick;
                 var name = "tick_" + tick.ToString("D4", CultureInfo.InvariantCulture) + ".png";
                 var pathA = Path.Combine(dirA, name);
                 var pathB = Path.Combine(dirB, name);
