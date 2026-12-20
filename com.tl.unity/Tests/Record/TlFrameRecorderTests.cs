@@ -10,6 +10,7 @@ using Tl.Unity.Editor;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Scenes;
+using Unity.Transforms;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -178,15 +179,7 @@ namespace Tl.Unity.Record.Tests
 
             EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
             yield return new EnterPlayMode();
-            yield return PrepareCamera();
-            yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
-            {
-                Frames = frames,
-                Every = every,
-                Width = 320,
-                Height = 180,
-                OutputFolder = SessionState.GetString(OutAKey, string.Empty)
-            });
+            yield return RecordActor(OutAKey, frames, every);
             yield return new ExitPlayMode();
 
             var resultA = TlFrameRecorder.LastResult;
@@ -195,15 +188,7 @@ namespace Tl.Unity.Record.Tests
 
             EditorSceneManager.OpenScene(SessionState.GetString(ScenePathKey, string.Empty), OpenSceneMode.Single);
             yield return new EnterPlayMode();
-            yield return PrepareCamera();
-            yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
-            {
-                Frames = frames,
-                Every = every,
-                Width = 320,
-                Height = 180,
-                OutputFolder = SessionState.GetString(OutBKey, string.Empty)
-            });
+            yield return RecordActor(OutBKey, frames, every);
             yield return new ExitPlayMode();
 
             var resultB = TlFrameRecorder.LastResult;
@@ -241,29 +226,56 @@ namespace Tl.Unity.Record.Tests
                 Assert.AreEqual(0x4E, bytesA[2]);
                 Assert.AreEqual(0x47, bytesA[3]);
                 AssertActorVisible(bytesA, name);
+                AssertActorVisible(bytesB, name);
                 CollectionAssert.AreEqual(bytesA, bytesB, "PNG bytes are identical across runs for " + name);
             }
         }
 
-        static IEnumerator PrepareCamera()
+        static IEnumerator RecordActor(string folderKey, int frames, int every)
         {
+            var camera = Camera.main;
+            var actor = GameObject.Find("Recorded Actor").transform;
+            var manager = World.DefaultGameObjectInjectionWorld.EntityManager;
+            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<Playback>(), ComponentType.ReadOnly<LocalTransform>());
+            void PlaceActor(Camera rendering)
+            {
+                if (rendering != camera || query.IsEmpty)
+                    return;
+                var position = manager.GetComponentData<LocalTransform>(query.GetSingletonEntity()).Position;
+                actor.position = new Vector3(position.x, position.y, position.z);
+            }
+
+            void BeforeRender(ScriptableRenderContext context, Camera rendering) => PlaceActor(rendering);
             var dir = NewTempDirectory();
+#if !UNITY_7000_0_OR_NEWER
+            Camera.onPreCull += PlaceActor;
+#endif
+            RenderPipelineManager.beginCameraRendering += BeforeRender;
             try
             {
-                yield return TlFrameRecorder.RecordInPlayMode(new TlFrameRecorder.Settings
+                var settings = new TlFrameRecorder.Settings
                 {
-                    Frames = 10,
-                    Every = 10,
+                    Frames = every,
+                    Every = every,
                     Width = 320,
                     Height = 180,
+                    Camera = camera,
                     OutputFolder = dir
-                });
+                };
+                yield return TlFrameRecorder.RecordInPlayMode(settings);
                 var result = TlFrameRecorder.LastResult;
                 Assert.IsTrue(result != null && result.Succeeded, result?.Error);
                 Assert.AreEqual(1, result.PicturesWritten);
+                settings.Frames = frames;
+                settings.OutputFolder = SessionState.GetString(folderKey, string.Empty);
+                yield return TlFrameRecorder.RecordInPlayMode(settings);
             }
             finally
             {
+                RenderPipelineManager.beginCameraRendering -= BeforeRender;
+#if !UNITY_7000_0_OR_NEWER
+                Camera.onPreCull -= PlaceActor;
+#endif
                 DeleteDirectoryIfPresent(dir);
             }
         }
@@ -378,7 +390,9 @@ namespace Tl.Unity.Record.Tests
 
         static void SetUnlit(GameObject target, Color color)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            var shader = GraphicsSettings.currentRenderPipeline == null
+                ? Shader.Find("Unlit/Color")
+                : Shader.Find("Universal Render Pipeline/Unlit");
             Assert.IsNotNull(shader);
             var material = new Material(shader) { color = color };
             AssetDatabase.CreateAsset(material, TempAssetsFolder + "/" + target.name + ".mat");
@@ -417,11 +431,8 @@ namespace Tl.Unity.Record.Tests
             AssetDatabase.SaveAssets();
 
             var objects = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cube.name = "Actor";
-            UnityEngine.Object.DestroyImmediate(cube.GetComponent<Collider>());
+            var cube = new GameObject("Actor");
             cube.transform.position = new Vector3(0f, 0.5f, 0f);
-            SetUnlit(cube, Color.yellow);
             var director = cube.AddComponent<PlayableDirector>();
             director.playableAsset = timeline;
             director.playOnAwake = true;
@@ -434,6 +445,12 @@ namespace Tl.Unity.Record.Tests
             camera.backgroundColor = new Color(0.18f, 0.28f, 0.42f, 1f);
             camera.transform.position = new Vector3(3.75f, 4f, -10f);
             camera.transform.LookAt(new Vector3(3.75f, 0.5f, 0f));
+
+            var visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            visual.name = "Recorded Actor";
+            UnityEngine.Object.DestroyImmediate(visual.GetComponent<Collider>());
+            visual.transform.position = new Vector3(0f, -100f, 0f);
+            SetUnlit(visual, Color.yellow);
 
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             ground.name = "Ground";
