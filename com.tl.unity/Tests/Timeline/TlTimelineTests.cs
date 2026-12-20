@@ -707,6 +707,76 @@ namespace Tl.Unity.Tracks.Tests
         }
 
         [Test]
+        public void ASceneBakeIdentifiesActorsByEntityIdEvenWithDuplicateNames()
+        {
+            var first = Director("Actor", GlowTimeline("First", 1f));
+            var second = Director("Actor", GlowTimeline("Second", 1f));
+            second.transform.SetParent(first.transform, false);
+            using var blobs = new BlobAssetStore(64);
+            using var baked = new World("Tl actor IDs", WorldFlags.Editor);
+            TlPreview.Bake(baked, first.gameObject, blobs, true);
+            using var query = baked.EntityManager.CreateEntityQuery(typeof(EntityGuid), typeof(TlTimelineSet));
+            using var ids = query.ToComponentDataArray<EntityGuid>(Allocator.Temp);
+            CollectionAssert.AreEquivalent(new[] { first.gameObject.GetEntityId(), second.gameObject.GetEntityId() },
+                ids.ToArray().Select(id => id.OriginatingEntityId).ToArray());
+        }
+
+        [Test]
+        public void ASceneEvaluatorCanOwnOneDirectorAndReleasesOnce()
+        {
+            var director = Director("Scoped", GlowTimeline("Scope", 1f));
+            var other = Director("Plain", GlowTimeline("Plain", 1f));
+            var writes = 0;
+            var reads = 0;
+            var ended = 0;
+            bool Handle(PlayableDirector current, uint tick, bool show, out TlPreview.Result result)
+            {
+                result = default;
+                if (current != director)
+                    return false;
+                if (show) writes++;
+                else reads++;
+                result = new TlPreview.Result { Tick = tick, Steps = 37, Ran = true };
+                return true;
+            }
+            void Ended(PlayableDirector current)
+            {
+                if (current == director) ended++;
+            }
+            TlPreview.ScenePreview += Handle;
+            TlPreview.PreviewEnded += Ended;
+            try
+            {
+                var sample = TlPreview.Evaluate(director, 0.5);
+                Assert.AreEqual(37, sample.Steps);
+                Assert.AreEqual(30u, sample.Tick);
+                Assert.AreEqual(1, reads);
+                Assert.AreEqual(0, writes);
+                Assert.AreEqual(15u, TlPreview.Evaluate(other, 0.25).Tick);
+                AnimationMode.StartAnimationMode();
+                try
+                {
+                    director.time = 0.5;
+                    director.Evaluate();
+                }
+                finally
+                {
+                    AnimationMode.StopAnimationMode();
+                }
+                Assert.Greater(writes, 0);
+                TlPreview.Clear();
+                TlPreview.Clear();
+                Assert.AreEqual(1, ended);
+            }
+            finally
+            {
+                TlPreview.ScenePreview -= Handle;
+                TlPreview.PreviewEnded -= Ended;
+                TlPreview.Clear();
+            }
+        }
+
+        [Test]
         public void AnAssemblyThatOptsInGetsTimelineMenuStubsForItsClips()
         {
             var wanted = TlMenuStubFiles.Wanted();

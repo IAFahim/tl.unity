@@ -16,6 +16,12 @@ Then Package Manager > **Tl Unity Playback** > **Samples** > **Hello Tl** > **Im
 
 ## Also in this package
 
+### Preview several actors together
+
+An Editor integration can subscribe to `Tl.Unity.Editor.TlPreview.ScenePreview` to evaluate several interacting actors when the designer scrubs one director. Check the director before doing any work. Return false for directors outside the integration so normal Tl preview still runs. A handled request supplies a `TlPreview.Result` at the requested fixed tick. Only write to the scene if `showOnObject` is true. The read-only `TlPreview.Evaluate` path uses the same registration.
+
+Use `TlPreview.Bake` to bake the common hierarchy into an isolated Editor world. Set `includeEntityGuids` to resolve a source GameObject by its entity ID. `TlPreview.InstallSystems` installs the Tl groups and the requested integration systems in a separate simulation world. `TlPreview.Write` registers the original transform properties with Unity Animation Mode. Dispose cached worlds and blob stores on `PreviewEnded` and unsubscribe on assembly reload. The frame recorder keeps its own single-director behavior.
+
 - [Glossary](Documentation~/GLOSSARY.md): the words Tl uses, in plain language.
 - [Rewind and speed](Documentation~/REWIND-AND-SPEED.md): what comes back when time runs backward, and what does not.
 - [Frame recorder](Documentation~/FRAME-RECORDER.md): deterministic capture via **Tools > Tl > Record Frames** or `-executeMethod Tl.Unity.Editor.TlFrameRecorder.RecordFromCommandLine` (PNG pictures require a real graphics device; `-nographics` writes `ticks.csv` only).

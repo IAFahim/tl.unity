@@ -77,6 +77,20 @@ namespace Tl.Unity.Editor
 
         public static event Action<PlayableDirector> Evaluated;
 
+        public delegate bool SceneEvaluator(PlayableDirector director, uint tick, bool showOnObject, out Result result);
+
+        public static event SceneEvaluator ScenePreview
+        {
+            add
+            {
+                if (value != null && !s_Evaluators.Contains(value))
+                    s_Evaluators.Add(value);
+            }
+            remove => s_Evaluators.Remove(value);
+        }
+
+        static readonly List<SceneEvaluator> s_Evaluators = new List<SceneEvaluator>();
+        static readonly HashSet<PlayableDirector> s_SceneSessions = new HashSet<PlayableDirector>();
         static readonly Dictionary<PlayableDirector, Session> s_Sessions = new Dictionary<PlayableDirector, Session>();
         static List<Type> s_Systems;
 
@@ -108,10 +122,12 @@ namespace Tl.Unity.Editor
             if (director == null || EditorApplication.isPlayingOrWillChangePlaymode || !AnimationMode.InAnimationMode())
                 return;
             Evaluated?.Invoke(director);
+            var tick = (uint)TickOf(director);
+            if (TryScene(director, tick, true, out _))
+                return;
             var session = SessionOf(director, out var rebaked);
             if (session == null)
                 return;
-            var tick = (uint)TickOf(director);
             if (!rebaked && tick == session.LastTick)
                 return;
             session.LastTick = tick;
@@ -122,10 +138,35 @@ namespace Tl.Unity.Editor
 
         public static Result Evaluate(PlayableDirector director, double time)
         {
+            if (director == null)
+                return default;
+            var tick = TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond);
+            if (TryScene(director, tick, false, out var result))
+                return result;
             var session = SessionOf(director, out _);
             if (session == null)
                 return default;
-            return Simulate(session, TlTimelinePacker.Ticks(time, TlProjectSettings.instance.TicksPerSecond), director, false);
+            return Simulate(session, tick, director, false);
+        }
+
+        static bool TryScene(PlayableDirector director, uint tick, bool show, out Result result)
+        {
+            for (var i = 0; i < s_Evaluators.Count; i++)
+            {
+                if (!s_Evaluators[i](director, tick, show, out result))
+                    continue;
+                if (s_Sessions.TryGetValue(director, out var previous))
+                {
+                    previous.Dispose();
+                    s_Sessions.Remove(director);
+                }
+                s_SceneSessions.Add(director);
+                return true;
+            }
+            if (s_SceneSessions.Remove(director))
+                PreviewEnded?.Invoke(director);
+            result = default;
+            return false;
         }
 
         public static long Version(PlayableDirector director) => director == null ? 0 : VersionOf(director);
@@ -200,7 +241,9 @@ namespace Tl.Unity.Editor
 
         public static void Clear()
         {
-            var ended = new List<PlayableDirector>(s_Sessions.Keys);
+            var ended = new HashSet<PlayableDirector>(s_Sessions.Keys);
+            ended.UnionWith(s_SceneSessions);
+            s_SceneSessions.Clear();
             foreach (var session in s_Sessions.Values)
                 session.Dispose();
             s_Sessions.Clear();
@@ -210,7 +253,7 @@ namespace Tl.Unity.Editor
 
         static void ForgetStopped()
         {
-            if (s_Sessions.Count > 0 && !AnimationMode.InAnimationMode())
+            if ((s_Sessions.Count > 0 || s_SceneSessions.Count > 0) && !AnimationMode.InAnimationMode())
                 Clear();
         }
 
@@ -361,7 +404,7 @@ namespace Tl.Unity.Editor
             return result;
         }
 
-        static void Write(Transform target, Result result)
+        public static void Write(Transform target, Result result)
         {
             Set(target, "m_LocalPosition.x", result.Position.x);
             Set(target, "m_LocalPosition.y", result.Position.y);
@@ -422,11 +465,21 @@ namespace Tl.Unity.Editor
             return false;
         }
 
-        static void Bake(World world, GameObject root, BlobAssetStore blobs)
+        public static void InstallSystems(World world, params Type[] additional)
+        {
+            var systems = new List<Type>(Systems());
+            foreach (var type in additional)
+                if (!systems.Contains(type))
+                    systems.Add(type);
+            DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, systems);
+        }
+
+        public static void Bake(World world, GameObject root, BlobAssetStore blobs, bool includeEntityGuids = false)
         {
             var hybrid = typeof(Baker<>).Assembly;
             var utility = hybrid.GetType("Unity.Entities.BakingUtility", true);
-            var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic), "AssignName");
+            var flags = Enum.Parse(utility.GetNestedType("BakingFlags", BindingFlags.Public | BindingFlags.NonPublic),
+                includeEntityGuids ? "AssignName, AddEntityGUID" : "AssignName");
             var settings = Activator.CreateInstance(hybrid.GetType("Unity.Entities.BakingSettings", true), flags, blobs);
             utility.GetMethod("BakeGameObjects", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { world, new[] { root }, settings });
         }
