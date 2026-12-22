@@ -16,8 +16,8 @@ jobs:
           cd "$(mktemp -d "$RUNNER_TEMP/duel.XXXXXX")"
           git clone -q --branch "$TL_HEAD" https://github.com/IAFahim/tl.git tl-duel
           git -C tl-duel log --oneline -1
-          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,11 --rounds 3
-          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE^" HEAD --workers 1,11 --rounds 1
+          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,6,11 --rounds 3 --warmup 200
+          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE^" HEAD --workers 1,11 --rounds 1 --warmup 200
           for ref in "$TL_BASE" HEAD; do
             git -C tl-duel worktree add -q --detach "$PWD/tl-$ref" "$ref"
             dotnet build "tl-$ref/benchmarks/KindShape" -c Release -p:NuGetAudit=false -o "bin-$ref" | grep -E 'error|Error'
