@@ -1,0 +1,21 @@
+name: net duel
+on:
+  push:
+    branches: [claude/project-thread-j9i7md]
+    paths: ['.github/workflows/net-duel.yml']
+concurrency:
+  group: net-duel-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  duel:
+    runs-on: [self-hosted, unity]
+    timeout-minutes: 45
+    steps:
+      - run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)|L3'; uptime; dotnet --list-sdks
+          rm -rf "$RUNNER_TEMP/tl-duel" && git clone -q --branch "$TL_HEAD" https://github.com/IAFahim/tl.git "$RUNNER_TEMP/tl-duel"
+          git -C "$RUNNER_TEMP/tl-duel" log --oneline -1
+          cd "$RUNNER_TEMP" && python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,6,11 --rounds 2
+        env:
+          TL_BASE: 3463954675b006853c93202fd2689bc7d60b56b6
+          TL_HEAD: claude/project-thread-j9i7md
