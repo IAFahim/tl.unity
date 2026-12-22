@@ -13,13 +13,13 @@ jobs:
     steps:
       - run: |
           lscpu | grep -E 'Model name|^CPU\(s\)|L3'; uptime; dotnet --list-sdks
-          rm -rf "$RUNNER_TEMP"/tl-* "$RUNNER_TEMP"/bin-* && git clone -q --branch "$TL_HEAD" https://github.com/IAFahim/tl.git "$RUNNER_TEMP/tl-duel"
-          git -C "$RUNNER_TEMP/tl-duel" log --oneline -1
-          cd "$RUNNER_TEMP"
+          cd "$(mktemp -d "$RUNNER_TEMP/duel.XXXXXX")"
+          git clone -q --branch "$TL_HEAD" https://github.com/IAFahim/tl.git tl-duel
+          git -C tl-duel log --oneline -1
           python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,11 --rounds 3
           python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE^" HEAD --workers 1,11 --rounds 1
           for ref in "$TL_BASE" HEAD; do
-            git -C tl-duel worktree add -q --detach "$RUNNER_TEMP/tl-$ref" "$ref"
+            git -C tl-duel worktree add -q --detach "$PWD/tl-$ref" "$ref"
             dotnet build "tl-$ref/benchmarks/KindShape" -c Release -p:NuGetAudit=false -o "bin-$ref" | grep -E 'error|Error'
             for shape in '10000 40' '50000 100' '1000000 2' '1000000 4'; do
               set -- $shape; echo "$ref $(dotnet "bin-$ref/KindShape.dll" --domain pure --runs 1 --rows "$1" --active "$2" | grep -o 'rows=.*active=[0-9]*\|residentBytesPerRow=[0-9]*\|setupMs=[0-9]*' | tr '\n' ' ')"
