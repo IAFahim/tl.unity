@@ -16,12 +16,11 @@ jobs:
           cd "$(mktemp -d "$RUNNER_TEMP/duel.XXXXXX")"
           git clone -q --branch "$TL_HEAD" https://github.com/IAFahim/tl.git tl-duel
           git -C tl-duel log --oneline -1
-          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,6,11 --rounds 3 --warmup 200
-          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE^" HEAD --workers 1,11 --rounds 1 --warmup 200
+          python3 tl-duel/benchmarks/KindDuel/duel.py "$TL_BASE" HEAD --workers 1,6,11 --rounds 3 --warmup 200 --shapes 10000x40x960x32,50000x100x192x8,1000000x1x64,1000000x2x64,1000000x4x64
           for ref in "$TL_BASE" HEAD; do
             git -C tl-duel worktree add -q --detach "$PWD/tl-$ref" "$ref"
             dotnet build "tl-$ref/benchmarks/KindShape" -c Release -p:NuGetAudit=false -o "bin-$ref" | grep -E 'error|Error'
-            for shape in '10000 40' '50000 100' '1000000 2' '1000000 4'; do
+            for shape in '10000 40' '50000 100' '1000000 1' '1000000 2' '1000000 4'; do
               set -- $shape; echo "$ref $(dotnet "bin-$ref/KindShape.dll" --domain pure --runs 1 --rows "$1" --active "$2" | grep -o 'rows=.*active=[0-9]*\|residentBytesPerRow=[0-9]*\|setupMs=[0-9]*' | tr '\n' ' ')"
             done
           done
