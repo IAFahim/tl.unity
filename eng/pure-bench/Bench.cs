@@ -19,6 +19,7 @@ namespace PureBench
             var arm = Arg("-pureArm", "head");
             var shapes = Arg("-pureShapes", "10000x40,50000x100,1000000x2,1000000x4");
             var workers = Arg("-pureWorkers", "11,0");
+            s_random = Arg("-pureRandom", "0") == "1";
             var warm = int.Parse(Arg("-pureWarm", "72"), CultureInfo.InvariantCulture);
             var measure = int.Parse(Arg("-pureMeasure", "64"), CultureInfo.InvariantCulture);
             Unity.Burst.BurstCompiler.Options.EnableBurstCompileSynchronously = true;
@@ -34,6 +35,19 @@ namespace PureBench
                 foreach (var count in workers.Split(','))
                     Cell(writer, arm, library, int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(count), warm, measure);
             }
+        }
+
+        static bool s_random;
+
+        static PureWorld Make(byte[] library, int rows, int active)
+        {
+            if (!s_random) return PureShapeBench.World(library, rows, active);
+            var game = new PureWorld(rows, library, true);
+            var state = 0xC0FFEE11u;
+            uint Next() { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
+            for (var e = 0; e < rows; e++)
+                for (var k = 0; k < active; k++) game.Start(e, (ushort)(1 + Next() % 500), (ushort)(Next() % 30));
+            return game;
         }
 
         static string Arg(string name, string fallback)
@@ -59,7 +73,7 @@ namespace PureBench
             var resident = Resident();
             var memory = Memory();
             var clock = Stopwatch.StartNew();
-            using var game = PureShapeBench.World(library, rows, active);
+            using var game = Make(library, rows, active);
             var built = clock.Elapsed.TotalMilliseconds;
             memory += Memory();
             clock.Restart();
@@ -145,7 +159,7 @@ namespace PureBench
             var end = game.Hash();
             if (writer == null) return;
             var line = string.Format(CultureInfo.InvariantCulture,
-                "TlPureBench: arm={0} shape={1}x{2} workers={3} step={4:F3} mean={5:F3} min={6:F3} max={7:F3} ms | tick={20:F3} kinds={21:F3} ms | world={8:F0} first={9:F0} second={10:F1} third={11:F1} warmest={12:F2} turn={22:F2} ms turnAlloc={23} busy={24:F3} ms | alloc={13} heldPerRow={14:F0} rssPerRow={15:F0} chunkRows={16} chunks={17} dense={18} hash={19:X16} end={25:X16}",
+                (s_random ? "TlPureRandom: arm={0}" : "TlPureBench: arm={0}") + " shape={1}x{2} workers={3} step={4:F3} mean={5:F3} min={6:F3} max={7:F3} ms | tick={20:F3} kinds={21:F3} ms | world={8:F0} first={9:F0} second={10:F1} third={11:F1} warmest={12:F2} turn={22:F2} ms turnAlloc={23} busy={24:F3} ms | alloc={13} heldPerRow={14:F0} rssPerRow={15:F0} chunkRows={16} chunks={17} dense={18} hash={19:X16} end={25:X16}",
                 arm, rows, active, JobsUtility.JobWorkerCount, samples[measure / 2], mean, samples[0], samples[measure - 1], built, first - built, second - first, third - slept, warmest,
                 allocated, (double)bytes / rows, grown * 1048576.0 / rows, chunks.ChunkCapacity, chunks.ChunkCount, packed, hash, ticks[measure / 2], reads[measure / 2], turn, turnBytes, busy[16], end);
             writer.WriteLine(line);

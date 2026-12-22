@@ -1,7 +1,7 @@
 name: pure bench
 on:
   push:
-    branches: [claude/project-thread-jxyhct]
+    branches: [claude/project-thread-jonxh2]
     paths: ['eng/pure-bench/**', 'eng/pure-bench.sh', '.github/workflows/pure-bench.yml']
 concurrency:
   group: pure-bench-${{ github.ref }}
@@ -13,8 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {submodules: recursive, fetch-depth: 0}
-      - run: bash eng/pure-bench.sh
+      - run: bash eng/pure-bench.sh -pureWorkers 11
         env:
           TL_BENCH_BASE: 06a87de
-          TL_BENCH_ROUNDS: 1
-          TL_BENCH_SHAPES: 10000x40,50000x100,50000x100,1000000x2,1000000x2
+          TL_BENCH_ROUNDS: 3
+          TL_BENCH_SHAPES: 10000x40,10000x150,50000x100,1000000x1,1000000x2,1000000x4,1000x4,100x2
+      - run: bash eng/pure-bench.sh -pureWorkers 11 -pureRandom 1
+        env:
+          TL_BENCH_BASE: 06a87de
+          TL_BENCH_ROUNDS: 2
+          TL_BENCH_SHAPES: 10000x40,50000x100,1000000x2,1000000x4
