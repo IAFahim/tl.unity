@@ -29,19 +29,9 @@ namespace System.Diagnostics.CodeAnalysis
 #endif
 namespace Tl
 {
-    using System.Runtime.CompilerServices;
-    using System.Runtime.InteropServices;
-
+#if !NET
     internal static unsafe class NativeAlloc
     {
-#if NET
-        public static void* Alloc(nuint size) => NativeMemory.Alloc(size);
-        public static void* AllocZeroed(nuint size) => NativeMemory.AllocZeroed(size);
-        public static void* AlignedAlloc(nuint size, nuint alignment) => NativeMemory.AlignedAlloc(size, alignment);
-        public static void AlignedFree(void* ptr) => NativeMemory.AlignedFree(ptr);
-        public static void Free(void* ptr) => NativeMemory.Free(ptr);
-        public static void Clear(void* ptr, nuint bytes) => new Span<byte>(ptr, (int)bytes).Clear();
-#else
         public static void* Alloc(nuint size) => AlignedAlloc(size, 16);
 
         public static void* AllocZeroed(nuint size)
@@ -65,16 +55,10 @@ namespace Tl
             Marshal.FreeHGlobal((nint)((byte*)ptr - ((nuint*)ptr)[-1]));
         }
 
-        public static void Free(void* ptr)
-        {
-            if (ptr == null) return;
-            Marshal.FreeHGlobal((nint)((byte*)ptr - ((nuint*)ptr)[-1]));
-        }
+        public static void Free(void* ptr) => AlignedFree(ptr);
         public static void Clear(void* ptr, nuint bytes) => new Span<byte>(ptr, (int)bytes).Clear();
-#endif
     }
 
-#if !NET
     internal static unsafe class UPoly
     {
         public static T ReadUnaligned<T>(void* source) where T : unmanaged

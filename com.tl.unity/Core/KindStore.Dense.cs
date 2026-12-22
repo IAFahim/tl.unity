@@ -1,5 +1,5 @@
 #if NET
-using System.Runtime.Intrinsics;using N=System.Runtime.Intrinsics.Arm.AdvSimd;using A=System.Runtime.Intrinsics.Arm.AdvSimd.Arm64;
+using System.Runtime.Intrinsics;using V=System.Runtime.Intrinsics.Vector256;using X=System.Runtime.Intrinsics.X86;using Y=System.Runtime.Intrinsics.X86.Avx2;
 #endif
 
 using static Tl.PlaybackFlags;
@@ -9,23 +9,35 @@ namespace Tl;
 public sealed unsafe partial class KindStore
 {
     internal const MethodImplOptions Optimized = (MethodImplOptions)512, Inline = MethodImplOptions.AggressiveInlining;
+
+    [MethodImpl(Inline | Optimized)]
+    public static bool Pick(ushort* org, nint n, ushort clk, byte* head, nuint stride, int bit, byte* f, int s, int b, out uint any, out nuint at)
+    {
+        nint r = -1; long best = any = 0;
+#if NET
+        if(Y.IsSupported&&n>7&&stride<32768){Vector256<int> v=V.Create(int.MinValue),x=v,a=default,I=Vector256<int>.Indices;for(nint i=0;;i=Math.Min(i+8,n-8)){var o=((Y.ConvertToVector256Int32(org+i)+V.Create((int)clk))&V.Create(0xFFFF))*V.Create((int)stride);var m=Y.GatherVector256((int*)head,o,1);var w=(Y.GatherVector256((int*)f,o,1)^V.Create(b))>>s;var u=V.AndNot(m<<31-bit>>31,V.GreaterThan(v,w));(a,v,x)=(a|m,V.ConditionalSelect(u,w,v),V.ConditionalSelect(u,V.Create((int)i)+I,x));if(i==n-8)break;}
+        for(var k=4;k>0;k>>=1){var q=I^V.Create(k);var(w,y)=(Y.PermuteVar8x32(v,q),Y.PermuteVar8x32(x,q));var g=V.GreaterThan(w,v)|V.Equals(w,v)&V.GreaterThan(y,x);(a,v,x)=(a|Y.PermuteVar8x32(a,q),V.ConditionalSelect(g,w,v),V.ConditionalSelect(g,y,x));}(any,r)=((uint)a.ToScalar(),x.ToScalar());}else
+#endif
+        for (nint i = 0; i < n; i++)
+        {
+            var o = (nuint)(ushort)(org[i] + clk) * stride; int m = *(int*)(head + o), w = (*(int*)(f + o) ^ b) >> s;
+            any |= (uint)m; if ((m >> bit & 1) != 0 && (r < 0 || w >= best)) (best, r) = (w, i);
+        }
+        at = r < 0 ? 0 : (nuint)(ushort)(org[r] + clk) * stride;
+        return r >= 0;
+    }
     const ulong WrapBoundary = 1ul << 63;
     const int WordSlots = 8192;
     byte* _eligible;
     int* _rowBase;
     int _rowHalf = -1;
-    ushort* _gap;
     ulong* _leave;
     KindPulseBuffer* _lanes;
     int _laneCount;
-    int _denseEpoch;
-    int _eligibleEpoch = -1;
-    int _denseDir;
+    int _denseEpoch, _eligibleEpoch = -1, _denseDir;
     ulong _pulseKinds;
     bool _directWraps, _denseReady, _denseValues;
-    internal bool DenseEnabled = true;
-    internal bool PulseHitsEnabled = true;
-    internal bool SpanValuesEnabled = true;
+    internal bool DenseEnabled = true, PulseHitsEnabled = true, SpanValuesEnabled = true;
 
     void BuildRows()
     {
@@ -39,7 +51,7 @@ public sealed unsafe partial class KindStore
     void BuildLeave()
     {
         var rows = 1 + 2 * _rowHalf;
-        _gap = Zeroed<ushort>(2 * _rowHalf);
+        var gaps = Zeroed<ushort>(2 * _rowHalf);
         _leave = Zeroed<ulong>(2 * rows);
         _leave[0] = 0xFFFF0001ul;
         _leave[rows] = 0x10001ul;
@@ -52,7 +64,7 @@ public sealed unsafe partial class KindStore
             {
                 var dir = 1 - 2 * d;
                 var row = _rowBase[t];
-                var gap = _gap + d * _rowHalf + row - 1;
+                var gap = gaps + d * _rowHalf + row - 1;
                 var front = _leave + d * rows + row;
                 var back = _leave + (1 - d) * rows + row + _rowHalf + duration - 1;
                 for (var tick = dir > 0 ? duration - 1 : 0; (uint)tick < (uint)duration; tick -= dir)
@@ -78,11 +90,12 @@ public sealed unsafe partial class KindStore
                 back[-closing] |= incoming;
             }
         }
+        Free4(gaps, null);
     }
 
     void ReleaseRows()
     {
-        Free4(_rowBase, _gap, _leave, _eligible);
+        Free4(_rowBase, _leave, _eligible);
         for (var i = 0; i < _laneCount; i++) _lanes[i].Free();
         NativeMemory.AlignedFree(_lanes);
         _pulseKinds = 0;
@@ -90,7 +103,6 @@ public sealed unsafe partial class KindStore
         _lanes = null;
         _laneCount = 0;
         _rowBase = null;
-        _gap = null;
         _leave = null;
         _eligible = null;
         _rowHalf = -1;
@@ -129,8 +141,6 @@ public sealed unsafe partial class KindStore
 
     [MethodImpl(Inline)]
     int RowOf(int t, bool reverse, int tick) => _rowBase[t] + (reverse ? _rowHalf + Duration(t) - 1 - tick : tick);
-
-    ushort GapOf(int t, int direction, int tick) => _gap[(direction > 0 ? 0 : _rowHalf) + _rowBase[t] - 1 + tick];
 
     internal void Settle(int entity)
     {
@@ -175,17 +185,15 @@ public sealed unsafe partial class KindStore
         for (var i = 0; i < n; i++)
         {
             var s = slots + i;
+            dues[i] = (byte)(clock + step);
             if (s->Timeline == 0)
             {
                 origins[i] = (ushort)(0 - clock);
-                dues[i] = (ushort)(clock + step);
                 continue;
             }
             var t = s->Timeline - 1;
             if ((s->Flags & ~allowed) != 0 || s->Rate != 0 || _eligible[t] == 0) return;
-            var reverse = (s->Flags & Reverse) != 0;
-            origins[i] = (ushort)(RowOf(t, reverse, s->Tick) - clock);
-            dues[i] = (ushort)(clock + step * GapOf(t, reverse ? -step : step, s->Tick));
+            origins[i] = (ushort)(RowOf(t, (s->Flags & Reverse) != 0, s->Tick) - clock);
             live = true;
         }
         if (!live) return;
@@ -198,130 +206,179 @@ public sealed unsafe partial class KindStore
         _players.SetDense(entity, true);
     }
 
-    struct Landing
-    {
-        internal ulong Record;
-        internal ushort At;
-        internal byte Row, Slot;
-    }
-
+    [MethodImpl(Optimized)]
     void DenseRange(int step, int first, int end, KindPulseBuffer* buffers)
     {
-        if (_directWraps && _t.EntryPulse == null && _t.DisabledPulses == 0)
-        {
-            var view = _players.RawView;
-            var remaining = view.EntityCount - (first << 6);
-            for (var w = first; w < end; w++, remaining -= 64)
-                if (view.Dense[w] != ~0ul >> Math.Max(0, 64 - remaining) || view.Spilled[w] != 0) goto exact;
-            DenseRange<byte>(step, first, end, buffers);
-            return;
-        }
-    exact:
-        if (_t.DisabledPulses == 0) DenseRange<int>(step, first, end, buffers);
-        else DenseRange<bool>(step, first, end, buffers);
-    }
-
-    [MethodImpl(Optimized)]
-    void DenseRange<T>(int step, int first, int end, KindPulseBuffer* buffers)
-    {
-        var direct = typeof(T) == typeof(byte);
-        var playing = _players.PlayingBits;
         var view = _players.RawView;
-        var stride = view.SlotsPerEntity;
+        var stride = (uint)view.SlotsPerEntity;
         var from = _players.DenseClock;
         var to = (ushort)(from + step);
         var leave = _leave + (step > 0 ? 0 : 1 + 2 * _rowHalf);
-        var fastPulse = _t.FastPulseMask;
-        var landings = stackalloc Landing[direct ? 0 : 64 * stride];
-        var map = stackalloc ulong[stride];
-        var magic = (ulong)uint.MaxValue / (ulong)stride + 1;
-        for (var w = first; w < end; w++)
+        var list = stackalloc ushort[WordSlots + 4];
+        var hits = stackalloc ulong[WordSlots + 8];
+        var magic = (1u << 24) / stride + 1;
+        var direct = _directWraps && _t.EntryPulse == null && _t.DisabledPulses == 0;
+        for (var w = first; direct && w < end; w++)
+            direct = view.Dense[w] == ~0ul >> Math.Max(0, 64 - view.EntityCount + (w << 6)) && view.Spilled[w] == 0;
+        var group = direct ? WordSlots / 64 / (int)stride : 1;
+        for (var w = first; w < end; w += group)
         {
-            var bits = playing[w];
-            if (!direct && bits == 0) continue;
             var entity = w << 6;
-            var fast = direct ? bits : view.Dense[w] & bits & ~view.Spilled[w];
-            var offset = (nuint)entity * (nuint)stride;
-            var due = _players.InlineDues + offset;
+            var bits = direct ? 0 : _players.PlayingBits[w];
+            var fast = direct ? ~0ul : view.Dense[w] & bits & ~view.Spilled[w];
+            var pending = bits & ~fast;
+            var offset = (nuint)entity * stride;
             var origins = view.Origins + offset;
-            var count = 0;
-            var bad = 0ul;
-            if (direct || fast != 0)
+            var due = _players.InlineDues + offset;
+            int count = 0, h = 0;
+            var union = 0ul;
+            if (fast != 0)
             {
-                var closed = _t.EntryPulse == null ? 0 : _t.EntryPulse[w];
-                var words = DueMap(due, Math.Min(64, view.EntityCount - entity) * stride, to, map);
-                for (var m = 0; m < words; m++)
-                    for (var hits = map[m]; hits != 0; hits &= hits - 1)
-                    {
-                        var at = (m << 6) + Tz(hits);
-                        var row = (int)((ulong)(uint)at * magic >> 32);
-                        var slot = at - row * stride;
-                        if (slot >= view.Counts[entity + row] || !direct && (fast >> row & 1) == 0) continue;
-                        var record = leave[(ushort)(origins[at] + from)];
-                        if (direct)
-                        {
-                            Land<T>(entity + row, slot, record, step, to, origins + at, due + at, buffers);
-                            continue;
-                        }
-                        if (!CanLand(record, (closed >> row & 1) == 0 ? fastPulse : 0, entity + row, slot)) bad |= 1ul << row;
-                        ref var hit = ref landings[count++];
-                        hit.Record = record;
-                        hit.At = (ushort)at;
-                        hit.Row = (byte)row;
-                        hit.Slot = (byte)slot;
-                    }
+                count = Hits(due, Math.Min(Math.Min(group, end - w) << 6, view.EntityCount - entity) * (int)stride, (byte)to, list);
+                if (!direct) pending |= Look(list, count, origins, view.Counts + entity, leave, magic, stride, fast, entity);
+                union = Arrive(list, count, due, origins, view.Counts + entity, leave, magic, stride, from, step, ~fast | pending, hits);
             }
-            if (direct) continue;
-            var pending = (bits & ~fast) | bad;
-            for (var h = 0; h < count;)
+            for (; ; pending &= pending - 1)
             {
-                var next = pending == 0 ? 64 : Tz(pending);
-                for (; h < count && landings[h].Row < next; h++)
-                {
-                    ref var hit = ref landings[h];
-                    Land<T>(entity + hit.Row, hit.Slot, hit.Record, step, to, origins + hit.At, due + hit.At, buffers);
-                }
-                if (h == count) break;
-                AdvanceRow<T>(entity + next, step, to, buffers);
-                pending &= pending - 1;
-                while (h < count && landings[h].Row == next) h++;
+                var e = count;
+                if (pending != 0)
+                    for (e = h; e < count && list[e] < Tz(pending) * stride;) e++;
+                Pulses(hits + h, e - h, union, (uint)entity, buffers);
+                h = e;
+                if (pending == 0) break;
+                AdvanceRow(entity + Tz(pending), step, to, leave, buffers);
             }
-            for (; pending != 0; pending &= pending - 1) AdvanceRow<T>(entity + Tz(pending), step, to, buffers);
         }
     }
 
-    void AdvanceRow<T>(int entity, int step, ushort to, KindPulseBuffer* buffers)
+    void Pulses(ulong* hits, int count, ulong union, uint entity, KindPulseBuffer* buffers)
     {
-        if (_players.IsDense(entity) && _players.IsSpilled(entity) && StepSpill<T>(entity, step, to, buffers)) return;
-        if (buffers != _pulseHits)
+        var masks = union == 0x3FFF ? _pulseMasks : null;
+        if (union == 0x3FFF) union = ~0ul >> 64 - _kindCount;
+        for (; union != 0; union &= union - 1)
         {
-            buffers[_kindCount].Push(entity, 0);
-            return;
+            var k = Tz(union);
+            var b = buffers + k;
+            var on = (_t.DisabledPulses >> k & 1) != 0 ? _tables[k]->Enabled : null;
+            b->Room(count + 8);
+            b->Count += Emit(hits, count, b->Items + b->Count, k, masks, on, entity);
         }
-        Exact(entity, step, to);
     }
 
-    bool StepSpill<T>(int entity, int step, ushort to, KindPulseBuffer* buffers)
+    [MethodImpl(Optimized)]
+    static ulong Arrive(ushort* list, int count, byte* due, ushort* origins, int* counts, ulong* leave, uint magic, uint stride, ushort from, int step, ulong skip, ulong* hits)
     {
-        var from = _players.DenseClock;
+        var union = 0ul;
+        for (var j = 0; j < count; j++)
+        {
+            uint at = list[j];
+            var row = (uint)((ulong)at * magic >> 24);
+            var slot = at - row * stride;
+            var record = slot < (uint)counts[row] && (skip >> (int)row & 1) == 0 ? leave[(ushort)(origins[at] + from)] : 0;
+            origins[at] += (ushort)(record >> 16);
+            due[at] = (byte)(from + step * (1 + (ushort)record));
+            hits[j] = (record & 0x3FFF_FFFF_0000_0000ul) | row << 8 | slot;
+            union |= record;
+        }
+        return union >> 48 & 0x3FFF;
+    }
+
+    [MethodImpl(Optimized)]
+    static int Emit(ulong* hits, int count, KindPulseHit* items, int k, ulong* masks, ulong* enabled, uint entity)
+    {
+        var c = 0;
+#if NET
+        if (masks == null && enabled == null && X.Avx512F.IsSupported)
+        {
+            for (var bit = Vector512.Create(1ul << 48 + k); count > 0; hits += 8, count -= 8)
+            {
+                var e = Vector512.Load(hits);
+                var m = Vector512.Equals(e & bit, bit) & Vector512.LessThan(Vector512<ulong>.Indices, Vector512.Create((ulong)count));
+                e = X.Avx512F.Compress(e, m, e);
+                var a = ((e & Vector512.Create(0xFFFF_0000_0000ul)) + (e >> 8 & Vector512.Create(0xFFFFFFul)) + Vector512.Create(entity - (1ul << 32))).AsUInt32();
+                var s = (e & Vector512.Create(0xFFul)).AsUInt32();
+                var p = (uint*)(items + c);
+                X.Avx512F.PermuteVar16x32x2(a, Vector512.Create(0u, 1, 16, 2, 3, 18, 4, 5, 20, 6, 7, 22, 8, 9, 24, 10), s).Store(p);
+                X.Avx512F.PermuteVar16x32x2(a, Vector512.Create(11u, 26, 12, 13, 28, 14, 15, 30, 0, 0, 0, 0, 0, 0, 0, 0), s).GetLower().Store(p + 16);
+                c += Pop(m.ExtractMostSignificantBits());
+            }
+            return c;
+        }
+#endif
+        for (var j = 0; j < count; j++)
+        {
+            var e = hits[j];
+            var kinds = e >> 48;
+            if (kinds == 0x3FFF) kinds = masks[(ushort)(e >> 32) - 1];
+            var row = entity + ((uint)e >> 8);
+            *(ulong*)(items + c) = (e & 0xFFFF_0000_0000ul) + row - (1ul << 32);
+            *(uint*)((byte*)(items + c) + 8) = (byte)e;
+            c += (int)(kinds >> k) & (enabled == null ? 1 : (int)(enabled[row >> 6] >> (int)row) & 1);
+        }
+        return c;
+    }
+
+    [MethodImpl(Inline)]
+    static int Hits(byte* dues, int n, byte at, ushort* list)
+    {
+        int c = 0, i = 0;
+#if NET
+        if (Vector128.IsHardwareAccelerated)
+            for (var t = Vector128.Create(at); i + 16 <= n; i += 16)
+            {
+                ulong bits = Vector128.Equals(Vector128.Load(dues + i), t).ExtractMostSignificantBits();
+                var e = c + Pop(bits);
+                for (; c < e; c += 4, bits &= bits - 1)
+                {
+                    list[c] = (ushort)(i + Tz(bits));
+                    list[c + 1] = (ushort)(i + Tz(bits &= bits - 1));
+                    list[c + 2] = (ushort)(i + Tz(bits &= bits - 1));
+                    list[c + 3] = (ushort)(i + Tz(bits &= bits - 1));
+                }
+                c = e;
+            }
+#endif
+        for (; i < n; i++)
+            if (dues[i] == at) list[c++] = (ushort)i;
+        return c;
+    }
+
+    ulong Look(ushort* list, int count, ushort* origins, int* counts, ulong* leave, uint magic, uint stride, ulong fast, int entity)
+    {
+        var bad = 0ul;
+        for (var j = 0; j < count; j++)
+        {
+            uint at = list[j];
+            var row = (int)((ulong)at * magic >> 24);
+            var slot = (int)(at - row * stride);
+            var e = entity + row;
+            if (slot >= counts[row] || (fast >> row & 1) == 0) continue;
+            var record = leave[(ushort)(origins[at] + _players.DenseClock)];
+            var kinds = record >> 48 & 0x3FFF;
+            if (kinds == 0x3FFF) kinds = _pulseMasks[(ushort)(record >> 32) - 1];
+            if ((ushort)record == 0 || (kinds & ~(_t.EntryPulse != null && (_t.EntryPulse[e >> 6] >> e & 1) != 0 ? 0 : _t.FastPulseMask)) != 0 ||
+                (record & WrapBoundary) != 0 && (_players.SlotsOf(e)[slot].Flags & HasSideState) != 0) bad |= 1ul << row;
+        }
+        return bad;
+    }
+
+    void AdvanceRow(int entity, int step, ushort to, ulong* leave, KindPulseBuffer* buffers)
+    {
+        if (_players.IsDense(entity) && _players.IsSpilled(entity) && StepSpill(entity, step, to, leave, buffers)) return;
+        if (buffers != _pulseHits) buffers[_kindCount].Push(entity, 0);
+        else Exact(entity, step, to);
+    }
+
+    bool StepSpill(int entity, int step, ushort to, ulong* leave, KindPulseBuffer* buffers)
+    {
         var origins = _players.OriginsOf(entity);
         var dues = _players.DenseDuesOf(entity);
-        var leave = _leave + (step > 0 ? 0 : 1 + 2 * _rowHalf);
-        var available = _t.EntryPulse != null && (_t.EntryPulse[entity >> 6] >> entity & 1) != 0 ? 0ul : _t.FastPulseMask;
-        var map = stackalloc ulong[PlaybackTable.MaxSlots / 64];
-        var words = DueMap(dues, _players.CountOf(entity), to, map);
-        for (var w = 0; w < words; w++)
-            for (var hits = map[w]; hits != 0; hits &= hits - 1)
-            {
-                var slot = (w << 6) + Tz(hits);
-                if (!CanLand(leave[(ushort)(origins[slot] + from)], available, entity, slot)) return false;
-            }
-        for (var w = 0; w < words; w++)
-            for (var hits = map[w]; hits != 0; hits &= hits - 1)
-            {
-                var slot = (w << 6) + Tz(hits);
-                Land<T>(entity, slot, leave[(ushort)(origins[slot] + from)], step, to, origins + slot, dues + slot, buffers);
-            }
+        var n = _players.CountOf(entity);
+        var list = stackalloc ushort[PlaybackTable.MaxSlots + 4];
+        var hits = stackalloc ulong[PlaybackTable.MaxSlots];
+        var count = Hits(dues, n, (byte)to, list);
+        if (Look(list, count, origins, &n, leave, 0, 1, 1, entity) != 0) return false;
+        Pulses(hits, count, Arrive(list, count, dues, origins, &n, leave, 0, 1, _players.DenseClock, step, 0, hits), (uint)entity, buffers);
         return true;
     }
 
@@ -332,49 +389,6 @@ public sealed unsafe partial class KindStore
         if (KindRules.TickEntity(in _t, _players.SlotsOf(entity), _players.CountOf(entity), ref _kindRows, entity, step, ref sink))
             Densify(entity, to, step);
         else _players.PlayingBits[entity >> 6] &= ~(1ul << entity);
-    }
-
-    bool CanLand(ulong record, ulong available, int entity, int slot)
-    {
-        var kinds = KindsOf(record);
-        return (ushort)record != 0 && (kinds & ~available) == 0 &&
-            ((record & WrapBoundary) == 0 || (_players.SlotsOf(entity)[slot].Flags & HasSideState) == 0);
-    }
-
-    [MethodImpl(Inline)]
-    void Land<T>(int entity, int slot, ulong record, int step, ushort clock, ushort* origin, ushort* due, KindPulseBuffer* buffers)
-    {
-        var cell = (ushort)(record >> 32) - 1;
-        var kinds = KindsOf(record);
-        for (var m = typeof(T) == typeof(bool) ? kinds & _t.DisabledPulses : 0; m != 0; m &= m - 1)
-        {
-            var k = Tz(m);
-            if (!_tables[k]->IsEnabled(entity)) kinds &= ~(1ul << k);
-        }
-        for (; kinds != 0; kinds &= kinds - 1) buffers[Tz(kinds)].Push(entity, cell, slot);
-        if ((ushort)(record >> 16) != 0) *origin += (ushort)(record >> 16);
-        *due = (ushort)(clock + step * (ushort)record);
-    }
-
-    [MethodImpl(Inline)]
-    ulong KindsOf(ulong record)
-    {
-        var mask = record >> 48 & 0x3FFF;
-        return mask == 0x3FFF ? _pulseMasks[(ushort)(record >> 32) - 1] : mask;
-    }
-
-    [MethodImpl(Inline)]
-    static int DueMap(ushort* dues, int n, ushort at, ulong* map)
-    {
-        var words = (n + 63) >> 6;
-        for (var m = 0; m < words; m++) map[m] = 0;
-        var i = 0;
-#if NET
-        if(BitConverter.IsLittleEndian&&Vector256.IsHardwareAccelerated)for(var t=Vector256.Create(at);i+16<=n;i+=16)((ushort*)map)[i>>4]=(ushort)Vector256.Equals(Vector256.Load(dues+i),t).ExtractMostSignificantBits();else if(BitConverter.IsLittleEndian&&A.IsSupported)for(var t=Vector128.Create(at);i+16<=n;i+=16){var e0=Vector128.Equals(Vector128.Load(dues+i),t);var e1=Vector128.Equals(Vector128.Load(dues+i+8),t);if(A.MaxAcross(e0|e1).ToScalar()==0)continue;var p=N.ExtractNarrowingUpper(N.ExtractNarrowingLower(e0),e1)&Vector128.Create(0x8040201008040201ul).AsByte();p=A.AddPairwise(p,p);p=A.AddPairwise(p,p);((ushort*)map)[i>>4]=A.AddPairwise(p,p).AsUInt16().ToScalar();}
-#endif
-        for (; i < n; i++)
-            if (dues[i] == at) map[i >> 6] |= 1ul << (i & 63);
-        return words;
     }
 
     void Lanes(int step, int words, TlWorkers workers)
@@ -397,9 +411,8 @@ public sealed unsafe partial class KindStore
         for (var k = 0; k < _kindCount; k++) start[k] = _pulseHits[k].Count;
         for (var c = _kindCount; c < n; c += per)
         {
-            var from = _players.DenseClock;
             for (var i = 0; i < _lanes[c].Count; i++)
-                Exact(_lanes[c].Items[i].Entity, step, (ushort)(from + step));
+                Exact(_lanes[c].Items[i].Entity, step, (ushort)(_players.DenseClock + step));
             _lanes[c].Count = 0;
         }
         for (var k = 0; k < _kindCount; k++)

@@ -14,6 +14,7 @@ Newest first. Taken from the commit history since the zero-config plan started (
 - Motion pack Spin turns the object on top of its rest rotation and writes the rotation only while the yaw changes; before, one Spin clip replaced the whole rotation with a yaw every frame for the rest of the object's life. Tint now also colours renderers on child objects of the director (the ones with no nearer Playable Director). The README says why the Clock pack has no Unity adapter. Studio audit 2026-12-18, gap 38.
 
 ### Changed
+- Pins tl at main `3463954` (#744) and syncs Core, the Tlb packer and the generators. The copied Core's dense tick lands due slots in batched vector passes with one-byte dues, `KindStore.Pick` takes an entity's origins and gathers 8 slots per AVX2 step (code made by an older Plain generator must be regenerated), and Plain worker systems split chunks without settling every dense entity first. The Burst generator's output is unchanged (the 4 Unity generator fixtures match).
 - Tl clips in the Timeline window are marked with a warning icon (its tooltip says why) when they set something Tl does not bake: **Ease In** / **Ease Out**, a Manual blend curve, or an overlap of a clip type without `IBlend` (Tl keeps the earlier clip). Baking logs one warning for ease and Manual curves. Before, the Timeline window offered these on every Tl clip and they were dropped without a word. Studio audit 2026-12-18, gap 23.
 
 ## 0.3.0-preview.2

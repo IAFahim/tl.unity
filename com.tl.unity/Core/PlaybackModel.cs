@@ -196,15 +196,15 @@ public sealed unsafe class PlaybackTable : IDisposable
 
     internal ushort* OriginsOf(int entity) => IsSpilled(entity) ? _blockOrigins + *(int*)InlineRun(entity) : _origins + (nuint)entity * (nuint)_slotsPerEntity;
 
-    internal ushort* InlineDues => _origins + (nuint)_entities * (nuint)_slotsPerEntity;
+    internal byte* InlineDues => (byte*)(_origins + (nuint)_entities * (nuint)_slotsPerEntity);
 
-    internal ushort* DenseDuesOf(int entity) => IsSpilled(entity) ? _blockOrigins + _blocksCapacity + *(int*)InlineRun(entity) : InlineDues + (nuint)entity * (nuint)_slotsPerEntity;
+    internal byte* DenseDuesOf(int entity) => IsSpilled(entity) ? (byte*)(_blockOrigins + _blocksCapacity) + *(int*)InlineRun(entity) : InlineDues + (nuint)entity * (nuint)_slotsPerEntity;
 
     internal void EnsureDense()
     {
         if (_dense != null) return;
         _dense = Zeroed<ulong>(_playingWords);
-        _origins = (ushort*)Zeroed((nuint)_entities * (nuint)_slotsPerEntity * 4u);
+        _origins = (ushort*)Zeroed((nuint)_entities * (nuint)_slotsPerEntity * 3u);
         if (_blocksCapacity != 0) _blockOrigins = (ushort*)Zeroed((nuint)_blocksCapacity * 4u);
     }
 
