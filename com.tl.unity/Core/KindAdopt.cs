@@ -28,6 +28,7 @@ public sealed unsafe partial class KindStore
         internal Slotted* Items;
         internal int Count, Room, Samples;
         internal KindCrossing* Copies;
+        internal byte* At;
 
         public KindEntry* Append(int row, LibraryFeeder* feeder, KindProvenance provenance) => null;
         public void Purge(int row, byte slot) { }
@@ -35,13 +36,13 @@ public sealed unsafe partial class KindStore
         public MotionHistory HistoryOf(int row, int slot)
         {
             var held = Store.Hold();
-            try { return Store._kindRows.HistoryOf(row, slot); }
+            try { return Store._kindRows.HistoryOf(row, At[slot]); }
             finally { Store.Release(held); }
         }
 
         void Push(int slot, in MotionHistory history, bool clears)
         {
-            if (Count < Room) Items[Count] = new() { Slot = slot, History = history, Clears = clears };
+            if (Count < Room) Items[Count] = new() { Slot = At[slot], History = history, Clears = clears };
             Count++;
         }
 
@@ -58,6 +59,7 @@ public sealed unsafe partial class KindStore
         public void Sampled(int row, ushort samples)
         {
             Samples = samples;
+            for (var i = 0; i < samples; i++) Copies[i].Slot = At[Copies[i].Slot];
             var held = Store.Hold();
             try { Store._kindRows.Sampled(row, samples); }
             finally { Store.Release(held); }
@@ -210,6 +212,12 @@ public sealed unsafe partial class KindStore
             _mixes = true;
             return -1;
         }
+        return Take(p, t, reverse, tick);
+    }
+
+    [MethodImpl(Inline)]
+    int Take(KindPack* p, int t, bool reverse, int tick)
+    {
         if (Volatile.Read(ref p->Used[t]) == 0) lock (_joinGate) p->Set(t);
         int cell = p->CellOf(t, reverse, tick, 0), v = reverse ? t + p->Timelines : t;
         if (!p->Marks(v, cell)) lock (_joinGate) p->Mark(v, cell);
@@ -217,13 +225,18 @@ public sealed unsafe partial class KindStore
     }
 
     [MethodImpl(Optimized)]
-    bool Seats(int n, Playback* slots, int* cells, bool back, KindCrossing* copies, int samples, ref PackEdge seen)
+    bool Seats(int count, Playback* hot, byte* at, int n, Playback* slots, int* cells, bool back, KindCrossing* copies, int samples, ref PackEdge seen)
     {
         var tie = n;
-        for (var i = 0; i < n; i++)
+        for (var i = 0; samples != 0 && _pack->Ties != 0 && i < n; i++)
         {
             var s = slots + i;
-            cells[i] = KindPack.Empty;
+            if (cells[i] != KindPack.Empty && (_pack->EdgeOf(s->Timeline - 1, s->Flags != 0, s->Tick, back) & PackEdge.Ties) != 0) tie = Math.Min(tie, i);
+        }
+        for (var h = 0; h < count; h++)
+        {
+            var s = hot + h;
+            int i = at[h];
             if (s->Timeline == 0 || !KindScore.Listed(s->Flags)) continue;
             PackEdge edge = 0;
             if (s->Rate == 0) cells[i] = Seat(s->Timeline, s->Tick, s->Flags, false, back, ref edge);
@@ -257,35 +270,59 @@ public sealed unsafe partial class KindStore
         var w = entity >> 6;
         var bit = 1ul << entity;
         var packed = (_packed[w] & bit) != 0;
-        if (packed) Settle(entity);
-        else if (_hasClosed && (_closedEntity[w] & bit) != 0 && Speaks(entity)) return false;
+        if (!packed && _hasClosed && (_closedEntity[w] & bit) != 0 && Speaks(entity)) return false;
         var slots = _players.SlotsOf(entity);
         var n = _players.CountOf(entity);
-        bool rated = false, edge = false;
+        var saved = stackalloc Playback[n];
+        var hot = stackalloc Playback[n];
+        var at = stackalloc byte[n];
+        var cells = stackalloc int[n];
+        int count = 0, due = Never;
+        var lazy = packed && !_players.Settled && (_sides[w].Fixed & bit) == 0;
+        bool rated = false, edge = false, live = false, back = step < 0, fits = true;
         for (var i = 0; i < n; i++)
         {
             var s = slots + i;
+            var cell = KindPack.Empty;
+            cells[i] = cell;
+            saved[i] = *s;
             if (s->Timeline == 0) continue;
+            var t = s->Timeline - 1;
+            if (lazy && Shows(s)) saved[i].Tick = s->Tick = (ushort)_pack->TickOf(t, (s->Flags & Reverse) != 0, cell = CellOf(entity, i), _packLead);
+            if ((s->Flags & ~Reverse) == 0 && s->Rate == 0 && _pack->Duration[t] != 0)
+            {
+                var reverse = s->Flags != 0;
+                int calm = _pack->CalmOf(t, reverse, s->Tick, back);
+                if (calm > 1 && _pack->First[reverse ? t + _pack->Timelines : t] != 0)
+                {
+                    int tick = s->Tick + (reverse != back ? -1 : 1), duration = _pack->Duration[t];
+                    s->Tick = (ushort)(tick < 0 ? duration - 1 : tick == duration ? 0 : tick);
+                    cells[i] = cell != KindPack.Empty ? cell : Take(_pack, t, reverse, s->Tick);
+                    if (calm != ushort.MaxValue) due = Math.Min(due, calm - 1);
+                    live = true;
+                    continue;
+                }
+            }
+            hot[count] = *s;
+            at[count++] = (byte)i;
             rated |= s->Rate != 0;
             var side = (s->Flags & HasSideState) != 0;
-            if (!side && _tls[s->Timeline - 1].Next == 0) continue;
-            if (side && s->Tick == 0 && (s->Flags & Reverse) != 0 != step < 0) return false;
-            edge |= s->Tick + 1 >= _tls[s->Timeline - 1].Duration || s->Tick == 0;
+            if (!side && _tls[t].Next == 0) continue;
+            fits &= !side || s->Tick != 0 || (s->Flags & Reverse) != 0 == back;
+            edge |= s->Tick + 1 >= _tls[t].Duration || s->Tick == 0;
         }
-        var saved = stackalloc Playback[n];
-        var cells = stackalloc int[n];
         var kept = edge && !rated ? Histories : 0;
         var items = stackalloc Slotted[kept];
-        for (var i = 0; i < n; i++) saved[i] = slots[i];
-        var rows = new Quiet { Store = this, Items = items, Room = kept };
+        var rows = new Quiet { Store = this, Items = items, Room = kept, At = at };
         var none = default(NoPulseSink);
-        var live = KindRules.TickEntity(in _still, slots, n, ref rows, entity, step, ref none);
         PackEdge seen = 0;
-        if (rows.Count > kept || !Seats(n, slots, cells, step < 0, rows.Copies, rows.Samples, ref seen))
+        if (fits) live |= KindRules.TickEntity(in _still, hot, count, ref rows, entity, step, ref none);
+        if (!fits || rows.Count > kept || !Seats(count, hot, at, n, slots, cells, back, rows.Copies, rows.Samples, ref seen))
         {
-            for (var i = 0; i < n; i++) slots[i] = saved[i];
+            Copy(saved, slots, n);
             return false;
         }
+        for (var h = 0; h < count; h++) slots[at[h]] = hot[h];
         rows.Commit(entity);
         if (!live)
         {
@@ -302,8 +339,8 @@ public sealed unsafe partial class KindStore
             if (_pack->Wide) ((int*)c->Cells)[i * 64 + lane] = cell;
             else ((ushort*)c->Cells)[i * 64 + lane] = (ushort)cell;
         }
-        var due = rows.Samples != 0 ? 1 : Never;
-        for (var i = 0; i < n; i++) due = Math.Min(due, Wait(slots + i, step));
+        if (rows.Samples != 0) due = 1;
+        for (var h = 0; h < count; h++) due = Math.Min(due, Wait(slots + at[h], step));
         SetDue(c, entity, due + 1, step);
         if (!packed) c->Load += (ushort)n;
         if (due < Near) c->Near |= bit;

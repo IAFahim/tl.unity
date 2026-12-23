@@ -35,7 +35,7 @@ namespace KindPure
     {
         public const ushort Arc = 1, End = 2, Hold = 3, Loop = 4, Walk = 5;
         public const int Rows = 24;
-        public const int MixedDenseRowSteps = 5130;
+        public const int MixedDenseRowSteps = 5141;
         public const uint Seed = 0x2545F491u;
 
         public static int StepsOf(PureControl control) => control == PureControl.Mixed ? 240 : 160;
