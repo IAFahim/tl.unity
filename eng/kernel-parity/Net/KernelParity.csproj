@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);TL_SIMD</DefineConstants>
+    <NoWarn>$(NoWarn);CS8981;CS1591;CS8632</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Game/Cases.cs;../Game/Probe.cs" />
+    <Compile Include="$(Tl)/src/Tl.Core/*.cs" Exclude="$(Tl)/src/Tl.Core/AssemblyInfo.cs" />
+  </ItemGroup>
+</Project>
