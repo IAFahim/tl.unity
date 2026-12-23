@@ -12,9 +12,15 @@ bash eng/kernel-parity/prepare.sh ../tl "$project"
 "$unity" -batchmode -nographics -quit -projectPath "$project" -buildTarget Android -executeMethod BuildKernelParity.Android -logFile build.log
 adb install -r "$project/Builds/KernelParity.apk"
 adb logcat -c
-adb shell monkey -p tl.kernelparity 1
-adb logcat -s Unity | grep --line-buffered KERNEL
+timeout 60 adb logcat -s Unity > kernels.txt &
+adb shell am start -W -n tl.kernelparity/com.unity3d.player.UnityPlayerGameActivity
+wait
+grep KERNEL kernels.txt
 ```
+
+Start `adb logcat` before the app: a phone's log buffer can be as small as 64 KiB, and the lines are gone when the app has quit. The app shows over a locked screen, so the phone does not have to be unlocked. Without `com.unity.modules.androidjni` in the manifest the Android player ends with SIGTRAP before its first log line.
+
+Passed on 2026-12-24 with tl `b7ac21c6` on an OPPO A6x (CPH2819, Snapdragon SM6225, Android 17): 13 of 13 through Burst and 13 of 13 through IL2CPP.
 
 The last line must read `KERNEL RESULT PASS burst=True il2cpp=True`. A kernel that differs prints `DIFFERS from` and the expected hash. The numbers were made at tl `b7ac21c6`.
 
