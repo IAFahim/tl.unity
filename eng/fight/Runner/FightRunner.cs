@@ -104,8 +104,8 @@ namespace FightHost
                     "trace" => Trace(routes[0], shapes[0], Number("steps", 600, 600)),
                     "check" => Check(routes, shapes),
                     "measure" => Measure(routes, shapes, workers, Number("runs", 5, 3), Number("steps", 1200, 1200), Number("warm", 300, 300)),
-                    "frames" => Play(quick, paced, Number("seconds", 60, 120), 60),
-                    "nonstop" => Play(quick, paced, Number("seconds", 60, 120), 0),
+                    "frames" => Play(quick, paced, workers, Number("seconds", 60, 60), 60),
+                    "nonstop" => Play(quick, paced, new[] { _allWorkers }, Number("nonstop", 60, 120), 0),
                     _ => throw new ArgumentException("No mode '" + mode + "'. The modes are trace, check, measure, frames and nonstop."),
                 };
                 while (work.MoveNext()) yield return work.Current;
@@ -284,7 +284,7 @@ namespace FightHost
             return result;
         }
 
-        IEnumerator Play(Route[] routes, Shape[] shapes, int seconds, int framesPerSecond)
+        IEnumerator Play(Route[] routes, Shape[] shapes, int[] workers, int seconds, int framesPerSecond)
         {
             const int window = 10;
             const double burst = 0.1;
@@ -292,33 +292,40 @@ namespace FightHost
             Application.targetFrameRate = framesPerSecond == 0 ? -1 : framesPerSecond;
             var at = new long[Phase.Count + 1];
             var tl = new List<double>(1 << 20);
-            var game = new List<double>(1 << 20);
+            var parts = new List<double>[Phase.Count];
+            for (var p = 0; p < Phase.Count; p++) parts[p] = new List<double>(1 << 20);
             foreach (var shape in shapes)
                 foreach (var route in routes)
-                {
-                    using var fight = route.Create(shape);
-                    for (var from = 0; from < seconds; from += window)
+                    foreach (var count in workers)
                     {
-                        tl.Clear();
-                        game.Clear();
-                        var clock = Stopwatch.StartNew();
-                        while (clock.Elapsed.TotalSeconds < window)
+                        using var fight = route.Create(shape);
+                        for (var from = 0; from < seconds; from += window)
                         {
-                            yield return null;
-                            var until = clock.Elapsed.TotalSeconds + burst;
-                            do
+                            tl.Clear();
+                            foreach (var part in parts) part.Clear();
+                            var clock = Stopwatch.StartNew();
+                            while (clock.Elapsed.TotalSeconds < window)
                             {
-                                fight.Run(at, false);
-                                tl.Add(Milliseconds(at[Phase.Systems + 1] - at[Phase.Send]));
-                                game.Add(Milliseconds(at[Phase.Send] - at[Phase.Decide] + at[Phase.Move + 1] - at[Phase.Move]));
+                                yield return null;
+                                JobsUtility.JobWorkerCount = count;
+                                var until = clock.Elapsed.TotalSeconds + burst;
+                                do
+                                {
+                                    fight.Run(at, false);
+                                    tl.Add(Milliseconds(at[Phase.Systems + 1] - at[Phase.Send]));
+                                    for (var p = 0; p < Phase.Count; p++) parts[p].Add(Milliseconds(at[p + 1] - at[p]));
+                                }
+                                while (framesPerSecond == 0 && clock.Elapsed.TotalSeconds < until);
+                                JobsUtility.JobWorkerCount = _allWorkers;
                             }
-                            while (framesPerSecond == 0 && clock.Elapsed.TotalSeconds < until);
+                            var values = tl.ToArray();
+                            Say((framesPerSecond == 0 ? "NONSTOP " : "FRAMES ") + new Row().Add("route", route.Name).Add("shape", shape.Name).Add("fighters", shape.Fighters).Add("workers", count).Add("fromSecond", from).Add("steps", values.Length)
+                                .Add("medianMs", Stats.Median(values)).Add("p99Ms", Stats.At(values, 0.99)).Add("slowestMs", Stats.Most(values)).Add("sendMs", Middle(parts, Phase.Send)).Add("tickScheduleMs", Middle(parts, Phase.Tick)).Add("systemsAndWaitMs", Middle(parts, Phase.Systems))
+                                .Add("decideMs", Middle(parts, Phase.Decide)).Add("moveMs", Middle(parts, Phase.Move)).Add("thermalStatus", Probe.ThermalStatus()));
                         }
-                        var values = tl.ToArray();
-                        Say((framesPerSecond == 0 ? "NONSTOP " : "FRAMES ") + new Row().Add("route", route.Name).Add("shape", shape.Name).Add("fighters", shape.Fighters).Add("workers", _allWorkers).Add("fromSecond", from).Add("steps", values.Length)
-                            .Add("medianMs", Stats.Median(values)).Add("p99Ms", Stats.At(values, 0.99)).Add("slowestMs", Stats.Most(values)).Add("gameMs", Stats.Median(game.ToArray())).Add("thermalStatus", Probe.ThermalStatus()));
                     }
-                }
         }
+
+        static double Middle(List<double>[] parts, int phase) => Stats.Median(parts[phase].ToArray());
     }
 }

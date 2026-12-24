@@ -56,10 +56,11 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 | `routes` | all three | all three | |
 | `workers` | `0,all` | `0,all` | job workers beside the main thread |
 | `runs`, `steps`, `warm` | 5, 1200, 300 | 3, 1200, 300 | for `measure`, the same steps as in .NET |
-| `paced`, `seconds` | `horde`, 60 | `pack,horde`, 120 | for `frames` and `nonstop` |
+| `paced` | `horde` | `pack,horde` | the shapes for `frames` and `nonstop` |
+| `seconds`, `nonstop` | 60, 60 | 60, 120 | how long each lasts. `frames` runs once per worker count, `nonstop` with all workers |
 
 ## Output
 
 - `CHECK`: the state of every fighter against .NET after steps 1, 2, 10, 60, 300, 600, 900 and 1,200. The run fails when a column differs, or when tl dropped a request or a pulse.
 - `RESULT`: `medianMs`, `p99Ms` and `slowestStepMs` are tl's cost for one step: sending the requests and hits, the tick, and the kind system. Each step's time is its median over the runs, and `slowestSeenMs` is the slowest single time. `gameMs` is the game's own code. `sendMs`, `tickMs` and `systemsMs` come from separate runs that wait for the jobs after each part. `packed` is the share of fighters whose row took the fast path. `managedBytes` is -1 where the player can't count allocations.
-- `FRAMES` and `NONSTOP`: one line for every 10 seconds, with Android's thermal status (0 is cool, -1 is unknown).
+- `FRAMES` and `NONSTOP`: one line for every 10 seconds. `tickScheduleMs` is only the time to hand the tick to the job system, and `systemsAndWaitMs` includes the wait for all jobs. Each line ends with Android's thermal status (0 is cool, -1 is unknown).
