@@ -325,12 +325,17 @@ public void Combine(ref int total, in int next) { }
 public unsafe struct VitalsPulseJob_0 : IJobParallelFor
 {
 [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.KindIndex Index;
-public int Kind;
 public int OrderVersion;
-[ReadOnly] [global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] public ComponentTypeHandle<global::KindGame.DamageEnabled> EnabledHandle;
+public int Kind_0;
+[ReadOnly] [global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] public ComponentTypeHandle<global::KindGame.DamageEnabled> DamageEnabledHandle;
 [global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] public ComponentTypeHandle<Vitals_HealthData> HealthHandle;
 public void Execute(int threadIndex)
 {
+Hits_0(threadIndex);
+}
+void Hits_0(int threadIndex)
+{
+var Kind = Kind_0;
 if (Kind < 0 || Index.TickFastPulses == null || (*Index.TickFastPulses >> Kind & 1) == 0) return;
 if (Index.TickOrderVersion == null || *Index.TickOrderVersion != OrderVersion) return;
 var lane = Index.PulseLanes + (Kind * Index.ThreadCount + threadIndex);
@@ -358,7 +363,7 @@ if (!lastValid || !chunk.Equals(lastChunk))
 {
 lastChunk = chunk;
 lastValid = true;
-lastEn = lastChunk.GetEnableableBits(ref EnabledHandle);
+lastEn = lastChunk.GetEnableableBits(ref DamageEnabledHandle);
 __c0 = (global::KindGame.Health*)lastChunk.GetComponentDataPtrRW(ref HealthHandle);
 }
 var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;
@@ -389,19 +394,24 @@ if (kept > 0) global::System.Threading.Interlocked.Increment(ref Index.SpillCoun
 }
 }
 [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]
-public unsafe struct VitalsFinishJob_0 : IJob
+public unsafe struct VitalsFinishJob : IJob
 {
 [global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.KindIndex Index;
-public int Kind;
 public int OrderVersion;
 [ReadOnly] public EntityStorageInfoLookup Storage;
-public BufferTypeHandle<global::KindGame.DamageEntry> EntryHandle;
 public BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> ProvenanceHandle;
-public ComponentTypeHandle<global::KindGame.DamageActive> ActiveHandle;
-[ReadOnly] public ComponentTypeHandle<global::KindGame.DamageEnabled> EnabledHandle;
+public int Kind_0;
+public BufferTypeHandle<global::KindGame.DamageEntry> DamageEntryHandle;
+public ComponentTypeHandle<global::KindGame.DamageActive> DamageActiveHandle;
+[ReadOnly] public ComponentTypeHandle<global::KindGame.DamageEnabled> DamageEnabledHandle;
 public ComponentTypeHandle<Vitals_HealthData> HealthHandle;
 public void Execute()
 {
+Hits_0();
+}
+void Hits_0()
+{
+var Kind = Kind_0;
 if (Kind < 0 || Index.HeldBufferKinds == null) return;
 var fast = Index.TickFastPulses != null && (*Index.TickFastPulses >> Kind & 1) != 0;
 var direct = Index.TickOrderVersion != null && *Index.TickOrderVersion == OrderVersion;
@@ -438,13 +448,13 @@ while (end < n && items[end].Entity == e) end++;
 if (!Storage.Exists(e)) { i = end; continue; }
 var info = Storage[e];
 var chunk = info.Chunk;
-if (!chunk.Has(ref EnabledHandle)) { i = end; continue; }
+if (!chunk.Has(ref DamageEnabledHandle)) { i = end; continue; }
 var __row = info.IndexInChunk;
 if (!lastValid || !chunk.Equals(lastChunk))
 {
 lastChunk = chunk;
 lastValid = true;
-lastEn = lastChunk.GetEnableableBits(ref EnabledHandle);
+lastEn = lastChunk.GetEnableableBits(ref DamageEnabledHandle);
 __c0 = (global::KindGame.Health*)lastChunk.GetComponentDataPtrRW(ref HealthHandle);
 }
 var enBit = (((__row < 64 ? lastEn.ULong0 : lastEn.ULong1) >> (__row & 63)) & 1) != 0;
@@ -463,13 +473,13 @@ else { __total = vals[p]; __has = true; }
 }
 if (__has) global::KindGame.Damage.Apply(in __total, ref __c0[__row]);
 }
-else if (enBit && chunk.Has(ref EntryHandle))
+else if (enBit && chunk.Has(ref DamageEntryHandle))
 {
 var added = 0;
 for (var j = i; j < end; j++) { var c = items[j].Cell; var cnt = starts[c + 1] - starts[c]; if (cnt > 0) added += cnt; }
 if (added > 0)
 {
-var acc = chunk.GetBufferAccessor(ref EntryHandle);
+var acc = chunk.GetBufferAccessor(ref DamageEntryHandle);
 var buf = acc[__row];
 var sides = new global::Tl.Unity.KindEntrySides(chunk.GetBufferAccessor(ref ProvenanceHandle)[__row], Kind);
 var len = buf.Length;
@@ -493,7 +503,7 @@ global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.Value
 at++;
 }
 }
-if (len == 0) chunk.SetComponentEnabled(ref ActiveHandle, __row, true);
+if (len == 0) chunk.SetComponentEnabled(ref DamageActiveHandle, __row, true);
 spilled = true;
 }
 }
@@ -527,12 +537,12 @@ for (var i = 0; i < n; i++)
 var e = items[i].Entity;
 if (!Storage.Exists(e)) continue;
 var info = Storage[e];
-if (!info.Chunk.Has(ref EntryHandle)) continue;
+if (!info.Chunk.Has(ref DamageEntryHandle)) continue;
 var c = items[i].Cell;
 var s = starts[c];
 var cnt = starts[c + 1] - s;
 if (cnt <= 0) continue;
-var acc = info.Chunk.GetBufferAccessor(ref EntryHandle);
+var acc = info.Chunk.GetBufferAccessor(ref DamageEntryHandle);
 var buf = acc[info.IndexInChunk];
 var sides = new global::Tl.Unity.KindEntrySides(info.Chunk.GetBufferAccessor(ref ProvenanceHandle)[info.IndexInChunk], Kind);
 var len = buf.Length;
@@ -547,7 +557,7 @@ global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemClear(dst, stride);
 sides.Set(len + p, (global::Tl.KindEntry*)dst, 12, items[i].Provenance);
 global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(dst + Index.ValueOffset(Kind), src + (long)p * vbytes, vbytes);
 }
-if (len == 0) info.Chunk.SetComponentEnabled(ref ActiveHandle, info.IndexInChunk, true);
+if (len == 0) info.Chunk.SetComponentEnabled(ref DamageActiveHandle, info.IndexInChunk, true);
 spilled = true;
 }
 lane->Clear();
@@ -659,8 +669,8 @@ public JobHandle Pulses(ref SystemState state, global::Tl.Unity.KindIndex index,
 {
 var __id0 = index.KindOf(804387256);
 var __orderVer = state.EntityManager.GetComponentOrderVersion<global::Tl.Unity.Playback>();
-__dep = new VitalsPulseJob_0 { Index = index, Kind = __id0, OrderVersion = __orderVer, EnabledHandle = _DamageEnabledHandle, HealthHandle = _HealthHandle }.Schedule(index.ThreadCount, 1, __dep);
-__dep = new VitalsFinishJob_0 { Index = index, Kind = __id0, OrderVersion = __orderVer, Storage = _Storage, ProvenanceHandle = _ProvenanceHandle, EntryHandle = _DamageEntryHandle, ActiveHandle = _DamageActiveHandle, EnabledHandle = _DamageEnabledHandle, HealthHandle = _HealthHandle }.Schedule(__dep);
+__dep = new VitalsPulseJob_0 { Index = index, OrderVersion = __orderVer, Kind_0 = __id0, DamageEnabledHandle = _DamageEnabledHandle, HealthHandle = _HealthHandle }.Schedule(index.ThreadCount, 1, __dep);
+__dep = new VitalsFinishJob { Index = index, OrderVersion = __orderVer, Storage = _Storage, ProvenanceHandle = _ProvenanceHandle, Kind_0 = __id0, DamageEntryHandle = _DamageEntryHandle, DamageActiveHandle = _DamageActiveHandle, DamageEnabledHandle = _DamageEnabledHandle, HealthHandle = _HealthHandle }.Schedule(__dep);
 return __dep;
 }
 }

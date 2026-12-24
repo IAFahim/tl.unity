@@ -382,11 +382,9 @@ namespace Tl.Gen.Unity
             if (events.Count != 0)
                 EmitEvents(writer, events, eventConsumers, assignmentIndex);
             W(writer, "}");
-            foreach (var k in pulseFast)
-            {
-                EmitPulseJob(writer, model, shape, kinds[k], k);
-                EmitFinishJob(writer, model, shape, kinds[k], k);
-            }
+            var hitGroups = HitGroups(shape, kinds, pulseFast);
+            for (var g = 0; g < hitGroups.Count; g++) EmitHitJob(writer, model, shape, kinds, hitGroups[g], "PulseJob_" + g, false);
+            if (pulseFast.Count != 0) EmitHitJob(writer, model, shape, kinds, pulseFast, "FinishJob", true);
             EmitEntry(writer, model, shape, events, kinds, values, fusedKinds, pulseFast, packs);
             W(writer, "}");
             return writer.ToString().Replace("\r\n", "\n");
@@ -626,33 +624,89 @@ namespace Tl.Gen.Unity
             W(writer, "}");
         }
 
-        static void EmitPulseJob(StringBuilder writer, UnitySystemModel model, Shape shape, UnityKindInfo info, int ordinal)
+        static List<List<int>> HitGroups(Shape shape, IReadOnlyList<UnityKindInfo> kinds, List<int> pulseFast)
+        {
+            var groups = new List<List<int>>();
+            var used = new HashSet<int>();
+            var written = new HashSet<int>();
+            foreach (var k in pulseFast)
+            {
+                var columns = ApplyColumnIndices(shape, kinds[k].Decl.ApplyParams);
+                var clashes = kinds[k].Decl.ApplyParams.Any(static p => p.Kind == ConsumerParamKind.Context);
+                foreach (var ci in columns) clashes |= written.Contains(ci) || !shape.Columns[ci].ReadOnly && used.Contains(ci);
+                if (groups.Count == 0 || clashes)
+                {
+                    groups.Add(new List<int>());
+                    used.Clear();
+                    written.Clear();
+                }
+                groups[groups.Count - 1].Add(k);
+                foreach (var ci in columns)
+                {
+                    used.Add(ci);
+                    if (!shape.Columns[ci].ReadOnly) written.Add(ci);
+                }
+                if (kinds[k].Decl.ApplyParams.Any(static p => p.Kind == ConsumerParamKind.Context)) written.UnionWith(Enumerable.Range(0, shape.Columns.Count));
+            }
+            return groups;
+        }
+
+        static void EmitHitJob(StringBuilder writer, UnitySystemModel model, Shape shape, IReadOnlyList<UnityKindInfo> kinds, List<int> group, string job, bool finish)
+        {
+            const string Loose = "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] ";
+            W(writer, "[BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]");
+            W(writer, "public unsafe struct " + model.SystemTypeName + job + " : " + (finish ? "IJob" : "IJobParallelFor"));
+            W(writer, "{");
+            W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.KindIndex Index;");
+            W(writer, "public int OrderVersion;");
+            if (finish)
+            {
+                W(writer, "[ReadOnly] public EntityStorageInfoLookup Storage;");
+                W(writer, "public BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> ProvenanceHandle;");
+            }
+            var columns = new SortedSet<int>();
+            var contexts = new SortedSet<int>();
+            foreach (var k in group)
+            {
+                var info = kinds[k];
+                W(writer, "public int Kind_" + k + ";");
+                if (finish)
+                {
+                    W(writer, "public BufferTypeHandle<" + info.Entry + "> " + info.Name + "EntryHandle;");
+                    W(writer, "public ComponentTypeHandle<" + info.Active + "> " + info.Name + "ActiveHandle;");
+                }
+                W(writer, "[ReadOnly] " + (finish ? "" : Loose) + "public ComponentTypeHandle<" + info.Enabled + "> " + info.Name + "EnabledHandle;");
+                columns.UnionWith(ApplyColumnIndices(shape, info.Decl.ApplyParams));
+                contexts.UnionWith(ApplyContextIndices(shape, info.Decl.ApplyParams));
+            }
+            foreach (var ci in columns) EmitColumnHandles(writer, model, shape.Columns[ci], finish ? "" : Loose);
+            foreach (var xi in contexts) W(writer, "public " + shape.Contexts[xi].TypeName + " " + shape.Contexts[xi].Name + ";");
+            W(writer, finish ? "public void Execute()" : "public void Execute(int threadIndex)");
+            W(writer, "{");
+            foreach (var k in group) W(writer, "Hits_" + k + "(" + (finish ? "" : "threadIndex") + ");");
+            W(writer, "}");
+            foreach (var k in group)
+            {
+                W(writer, "void Hits_" + k + "(" + (finish ? "" : "int threadIndex") + ")");
+                W(writer, "{");
+                W(writer, "var Kind = Kind_" + k + ";");
+                var body = new StringBuilder();
+                if (finish) EmitFinish(body, model, shape, kinds[k]);
+                else EmitPulse(body, model, shape, kinds[k]);
+                foreach (var handle in new[] { "EntryHandle", "ActiveHandle", "EnabledHandle" }) body.Replace("ref " + handle, "ref " + kinds[k].Name + handle);
+                writer.Append(body);
+                W(writer, "}");
+            }
+            W(writer, "}");
+        }
+
+        static void EmitPulse(StringBuilder writer, UnitySystemModel model, Shape shape, UnityKindInfo info)
         {
             var kind = info.Decl;
             var value = kind.ValueTypeName;
             var applyCols = ApplyColumnIndices(shape, kind.ApplyParams);
-            var applyCtxs = ApplyContextIndices(shape, kind.ApplyParams);
             var applyArgs = CallArgs(shape, kind.ApplyParams, "", "__row", "");
             var tail = applyArgs.Length == 0 ? "" : ", " + applyArgs;
-            W(writer, "[BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]");
-            W(writer, "public unsafe struct " + model.SystemTypeName + "PulseJob_" + ordinal + " : IJobParallelFor");
-            W(writer, "{");
-            W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.KindIndex Index;");
-            W(writer, "public int Kind;");
-            W(writer, "public int OrderVersion;");
-            W(writer, "[ReadOnly] [global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] public ComponentTypeHandle<" + info.Enabled + "> EnabledHandle;");
-            foreach (var ci in applyCols)
-            {
-                var col = shape.Columns[ci];
-                EmitColumnHandles(writer, model, col, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableContainerSafetyRestriction] ");
-            }
-            foreach (var xi in applyCtxs)
-            {
-                var ctx = shape.Contexts[xi];
-                W(writer, "public " + ctx.TypeName + " " + ctx.Name + ";");
-            }
-            W(writer, "public void Execute(int threadIndex)");
-            W(writer, "{");
             W(writer, "if (Kind < 0 || Index.TickFastPulses == null || (*Index.TickFastPulses >> Kind & 1) == 0) return;");
             W(writer, "if (Index.TickOrderVersion == null || *Index.TickOrderVersion != OrderVersion) return;");
             W(writer, "var lane = Index.PulseLanes + (Kind * Index.ThreadCount + threadIndex);");
@@ -732,41 +786,15 @@ namespace Tl.Gen.Unity
             W(writer, "}");
             W(writer, "lane->Keep(kept);");
             W(writer, "if (kept > 0) global::System.Threading.Interlocked.Increment(ref Index.SpillCount[Kind]);");
-            W(writer, "}");
-            W(writer, "}");
         }
 
-        static void EmitFinishJob(StringBuilder writer, UnitySystemModel model, Shape shape, UnityKindInfo info, int ordinal)
+        static void EmitFinish(StringBuilder writer, UnitySystemModel model, Shape shape, UnityKindInfo info)
         {
             var kind = info.Decl;
             var value = kind.ValueTypeName;
             var applyCols = ApplyColumnIndices(shape, kind.ApplyParams);
-            var applyCtxs = ApplyContextIndices(shape, kind.ApplyParams);
             var applyArgs = CallArgs(shape, kind.ApplyParams, "", "__row", "");
             var tail = applyArgs.Length == 0 ? "" : ", " + applyArgs;
-            W(writer, "[BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.Standard)]");
-            W(writer, "public unsafe struct " + model.SystemTypeName + "FinishJob_" + ordinal + " : IJob");
-            W(writer, "{");
-            W(writer, "[global::Unity.Collections.LowLevel.Unsafe.NativeDisableUnsafePtrRestriction] public global::Tl.Unity.KindIndex Index;");
-            W(writer, "public int Kind;");
-            W(writer, "public int OrderVersion;");
-            W(writer, "[ReadOnly] public EntityStorageInfoLookup Storage;");
-            W(writer, "public BufferTypeHandle<" + info.Entry + "> EntryHandle;");
-            W(writer, "public BufferTypeHandle<global::Tl.Unity.KindEntryProvenance> ProvenanceHandle;");
-            W(writer, "public ComponentTypeHandle<" + info.Active + "> ActiveHandle;");
-            W(writer, "[ReadOnly] public ComponentTypeHandle<" + info.Enabled + "> EnabledHandle;");
-            foreach (var ci in applyCols)
-            {
-                var col = shape.Columns[ci];
-                EmitColumnHandles(writer, model, col);
-            }
-            foreach (var xi in applyCtxs)
-            {
-                var ctx = shape.Contexts[xi];
-                W(writer, "public " + ctx.TypeName + " " + ctx.Name + ";");
-            }
-            W(writer, "public void Execute()");
-            W(writer, "{");
             W(writer, "if (Kind < 0 || Index.HeldBufferKinds == null) return;");
             W(writer, "var fast = Index.TickFastPulses != null && (*Index.TickFastPulses >> Kind & 1) != 0;");
             W(writer, "var direct = Index.TickOrderVersion != null && *Index.TickOrderVersion == OrderVersion;");
@@ -942,8 +970,6 @@ namespace Tl.Gen.Unity
             W(writer, "if (Index.HeldBufferKinds[Kind] != held) Index.HeldBufferKinds[Kind] = held;");
             W(writer, "Index.HeldSeen[Kind] = 0;");
             W(writer, "Index.SlowCount[Kind] = 0;");
-            W(writer, "}");
-            W(writer, "}");
         }
 
         static void EmitEntry(StringBuilder writer, UnitySystemModel model, Shape shape, List<UnityContext> events, IReadOnlyList<UnityKindInfo> kinds, List<int> values, HashSet<int> fusedKinds, List<int> pulseFast, bool packs)
@@ -1079,55 +1105,42 @@ namespace Tl.Gen.Unity
                 foreach (var k in pulseFast)
                     W(writer, "var __id" + k + " = index.KindOf(" + KindId(kinds[k].Key) + ");");
                 W(writer, "var __orderVer = state.EntityManager.GetComponentOrderVersion<global::Tl.Unity.Playback>();");
-                foreach (var k in pulseFast)
-                {
-                    var info = kinds[k];
-                    var pArgs = new List<string>
-                    {
-                        "Index = index",
-                        "Kind = __id" + k,
-                        "OrderVersion = __orderVer",
-                        "EnabledHandle = _" + info.Name + "EnabledHandle"
-                    };
-                    var fArgs = new List<string>
-                    {
-                        "Index = index",
-                        "Kind = __id" + k,
-                        "OrderVersion = __orderVer",
-                        "Storage = _Storage",
-                        "ProvenanceHandle = _ProvenanceHandle",
-                        "EntryHandle = _" + info.Name + "EntryHandle",
-                        "ActiveHandle = _" + info.Name + "ActiveHandle",
-                        "EnabledHandle = _" + info.Name + "EnabledHandle"
-                    };
-                    foreach (var ci in ApplyColumnIndices(shape, info.Decl.ApplyParams))
-                    {
-                        var col = shape.Columns[ci];
-                        var item = col.Name + "Handle = _" + col.Name + "Handle";
-                        pArgs.Add(item);
-                        fArgs.Add(item);
-                        if (HasWrapperFallback(model, col))
-                        {
-                            var direct = col.Name + "DirectHandle = _" + col.Name + "DirectHandle";
-                            pArgs.Add(direct);
-                            fArgs.Add(direct);
-                        }
-                    }
-                    foreach (var xi in ApplyContextIndices(shape, info.Decl.ApplyParams))
-                    {
-                        var ctx = shape.Contexts[xi];
-                        var item = ctx.Name + " = " + ctx.Name;
-                        pArgs.Add(item);
-                        fArgs.Add(item);
-                    }
-                    W(writer, "__dep = new " + name + "PulseJob_" + k + " { " + string.Join(", ", pArgs) + " }.Schedule(index.ThreadCount, 1, __dep);");
-                    W(writer, "__dep = new " + name + "FinishJob_" + k + " { " + string.Join(", ", fArgs) + " }.Schedule(__dep);");
-                }
+                var groups = HitGroups(shape, kinds, pulseFast);
+                for (var g = 0; g < groups.Count; g++)
+                    W(writer, "__dep = new " + name + "PulseJob_" + g + " { " + HitArgs(model, shape, kinds, groups[g], false) + " }.Schedule(index.ThreadCount, 1, __dep);");
+                W(writer, "__dep = new " + name + "FinishJob { " + HitArgs(model, shape, kinds, pulseFast, true) + " }.Schedule(__dep);");
                 W(writer, "return __dep;");
             }
             W(writer, "}");
             W(writer, "}");
             W(writer, "}");
+        }
+
+        static string HitArgs(UnitySystemModel model, Shape shape, IReadOnlyList<UnityKindInfo> kinds, List<int> group, bool finish)
+        {
+            var args = new List<string> { "Index = index", "OrderVersion = __orderVer" };
+            if (finish)
+            {
+                args.Add("Storage = _Storage");
+                args.Add("ProvenanceHandle = _ProvenanceHandle");
+            }
+            var columns = new SortedSet<int>();
+            var contexts = new SortedSet<int>();
+            foreach (var k in group)
+            {
+                args.Add("Kind_" + k + " = __id" + k);
+                foreach (var handle in finish ? new[] { "EntryHandle", "ActiveHandle", "EnabledHandle" } : new[] { "EnabledHandle" })
+                    args.Add(kinds[k].Name + handle + " = _" + kinds[k].Name + handle);
+                columns.UnionWith(ApplyColumnIndices(shape, kinds[k].Decl.ApplyParams));
+                contexts.UnionWith(ApplyContextIndices(shape, kinds[k].Decl.ApplyParams));
+            }
+            foreach (var ci in columns)
+            {
+                args.Add(shape.Columns[ci].Name + "Handle = _" + shape.Columns[ci].Name + "Handle");
+                if (HasWrapperFallback(model, shape.Columns[ci])) args.Add(shape.Columns[ci].Name + "DirectHandle = _" + shape.Columns[ci].Name + "DirectHandle");
+            }
+            foreach (var xi in contexts) args.Add(shape.Contexts[xi].Name + " = " + shape.Contexts[xi].Name);
+            return string.Join(", ", args);
         }
 
         static void EmitTables(StringBuilder writer, string name, IReadOnlyList<UnityKindInfo> kinds, List<int> values)
