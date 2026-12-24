@@ -43,7 +43,7 @@ adb shell am start -W -n tl.fight/com.unity3d.player.UnityPlayerGameActivity
 
 Stop `adb logcat` when the line `FIGHT DONE` is there. The log buffer of a phone can be as small as 64 KiB, so start `adb logcat` before the app. The app also writes every line to `/sdcard/Android/data/tl.fight/files/fight.log`. It shows over a locked screen. The manifest needs `com.unity.modules.androidjni`: without it the player ends with SIGTRAP before its first line.
 
-A phone checks the states, plays 60 steps a second as a game does, measures, and then steps without a pause so that the heat shows. This takes about 20 minutes.
+A phone checks the states, plays 60 steps a second as a game does, times empty jobs, measures, and then steps without a pause so that the heat shows. This takes about 20 minutes.
 
 ## Options
 
@@ -51,16 +51,18 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 
 | Option | PC | Phone | |
 |---|---|---|---|
-| `modes` | `check,measure` | `check,frames,measure,nonstop` | run in this order. `trace` prints the state hashes of every step of the first shape, in the form of `trace` in .NET |
+| `modes` | `check,frames,jobs,measure` | `check,frames,jobs,measure,nonstop` | run in this order. `trace` prints the state hashes of every step of the first shape, in the form of `trace` in .NET |
 | `shapes` | all six | `duel,pack,arena,horde` | 2, 24, 120, 500, 2,000 and 10,000 fighters: `duel`, `pack`, `arena`, `horde`, `raid`, `battle` |
 | `routes` | all three | all three | |
 | `workers` | `0,all` | `0,all` | job workers beside the main thread |
 | `runs`, `steps`, `warm` | 5, 1200, 300 | 3, 1200, 300 | for `measure`, the same steps as in .NET |
-| `paced` | `horde` | `pack,horde` | the shapes for `frames` and `nonstop` |
-| `seconds`, `nonstop` | 60, 60 | 60, 120 | how long each lasts. `frames` runs once per worker count, `nonstop` with all workers |
+| `paced`, `seconds` | `duel,pack,horde,battle`, 30 | `duel,pack,horde`, 30 | for `frames`, which plays each shape, route and worker count this long |
+| `hot`, `hotSeconds` | `horde`, 120 | `horde`, 120 | for `nonstop`, with all workers |
+| `frames` | 300 | 300 | for `jobs` |
 
 ## Output
 
 - `CHECK`: the state of every fighter against .NET after steps 1, 2, 10, 60, 300, 600, 900 and 1,200. The run fails when a column differs, or when tl dropped a request or a pulse.
 - `RESULT`: `medianMs`, `p99Ms` and `slowestStepMs` are tl's cost for one step: sending the requests and hits, the tick, and the kind system. Each step's time is its median over the runs, and `slowestSeenMs` is the slowest single time. `gameMs` is the game's own code. `sendMs`, `tickMs` and `systemsMs` come from separate runs that wait for the jobs after each part. `packed` is the share of fighters whose row took the fast path. `managedBytes` is -1 where the player can't count allocations.
+- `JOBS`: what a chain of jobs that do nothing costs once per frame, to tell how much of a small fight is the job system. An empty loop is an `IJobParallelFor` with one turn per thread, the way tl hands out hits.
 - `FRAMES` and `NONSTOP`: one line for every 10 seconds. `tickScheduleMs` is only the time to hand the tick to the job system, and `systemsAndWaitMs` includes the wait for all jobs. Each line ends with Android's thermal status (0 is cool, -1 is unknown).

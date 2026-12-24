@@ -95,18 +95,20 @@ namespace FightHost
             var shapes = Option("shapes", "duel,pack,arena,horde,raid,battle", "duel,pack,arena,horde").Split(',').Select(Of).ToArray();
             var workers = Option("workers", "0,all", "0,all").Split(',').Select(w => w == "all" ? _allWorkers : int.Parse(w, CultureInfo.InvariantCulture)).ToArray();
             var quick = routes.Where(static r => r.Name != "fused-exact").ToArray();
-            var paced = Option("paced", "horde", "pack,horde").Split(',').Select(Of).ToArray();
+            var paced = Option("paced", "duel,pack,horde,battle", "duel,pack,horde").Split(',').Select(Of).ToArray();
+            var hot = Option("hot", "horde", "horde").Split(',').Select(Of).ToArray();
             yield return null;
-            foreach (var mode in Option("modes", "check,measure", "check,frames,measure,nonstop").Split(','))
+            foreach (var mode in Option("modes", "check,frames,jobs,measure", "check,frames,jobs,measure,nonstop").Split(','))
             {
                 var work = mode switch
                 {
                     "trace" => Trace(routes[0], shapes[0], Number("steps", 600, 600)),
                     "check" => Check(routes, shapes),
                     "measure" => Measure(routes, shapes, workers, Number("runs", 5, 3), Number("steps", 1200, 1200), Number("warm", 300, 300)),
-                    "frames" => Play(quick, paced, workers, Number("seconds", 60, 60), 60),
-                    "nonstop" => Play(quick, paced, new[] { _allWorkers }, Number("nonstop", 60, 120), 0),
-                    _ => throw new ArgumentException("No mode '" + mode + "'. The modes are trace, check, measure, frames and nonstop."),
+                    "frames" => Play(routes, paced, workers, Number("seconds", 30, 30), 60),
+                    "jobs" => Jobs(workers, Number("frames", 300, 300)),
+                    "nonstop" => Play(quick, hot, new[] { _allWorkers }, Number("hotSeconds", 120, 120), 0),
+                    _ => throw new ArgumentException("No mode '" + mode + "'. The modes are trace, check, measure, frames, jobs and nonstop."),
                 };
                 while (work.MoveNext()) yield return work.Current;
             }
@@ -324,6 +326,28 @@ namespace FightHost
                                 .Add("decideMs", Middle(parts, Phase.Decide)).Add("moveMs", Middle(parts, Phase.Move)).Add("thermalStatus", Probe.ThermalStatus()));
                         }
                     }
+        }
+
+        IEnumerator Jobs(int[] workers, int frames)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var times = new double[frames];
+            var threads = JobsUtility.ThreadIndexCount;
+            foreach (var count in workers)
+                foreach (var (jobs, loops) in new[] { (0, 0), (1, 0), (8, 0), (16, 0), (0, 1), (0, 8), (4, 4), (8, 8) })
+                {
+                    for (var f = 0; f < frames; f++)
+                    {
+                        yield return null;
+                        JobsUtility.JobWorkerCount = count;
+                        var from = Stopwatch.GetTimestamp();
+                        EmptyJobs.Chain(jobs, loops, threads).Complete();
+                        times[f] = Milliseconds(Stopwatch.GetTimestamp() - from);
+                        JobsUtility.JobWorkerCount = _allWorkers;
+                    }
+                    Say("JOBS " + new Row().Add("workers", count).Add("emptyJobs", jobs).Add("emptyLoops", loops).Add("threads", threads).Add("frames", frames).Add("medianMs", Stats.Median(times)).Add("p99Ms", Stats.At(times, 0.99)));
+                }
         }
 
         static double Middle(List<double>[] parts, int phase) => Stats.Median(parts[phase].ToArray());

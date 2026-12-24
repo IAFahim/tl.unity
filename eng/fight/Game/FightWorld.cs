@@ -28,7 +28,7 @@ namespace Fight
         readonly FightState* _state;
 
         public int Step => _state->Step;
-        public bool Full => _state->Orders.Count == _state->Orders.Capacity;
+        public bool Full => _state->Orders.Full;
         public int ChunkCapacity => _entities.GetChunk(_state->Fighters[0]).Capacity;
 
         public long Dropped
