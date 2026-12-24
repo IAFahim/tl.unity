@@ -1,0 +1,34 @@
+SPEED env burst=True il2cpp=True workers=4 cores=8 cpu=ARM64 FP ASIMD AES memoryMb=3589 device=OPPO CPH2819 engine=tlnew unity=7000.0.0a23 scenario=synthetic-looping seconds=15 hz=0
+SPEED start 1000x4
+SPEED setup 1000x4 setupMs=599 firstStepMs=22.04
+SPEED window 1000x4 t=0.0s steps=56 medianMs=0.273 p95Ms=0.598 maxMs=1.445
+SPEED hash 1000x4 step=57 B391615F6FF311B7 allocatedMb=193
+SPEED window 1000x4 t=1.0s steps=9038 medianMs=0.104 p95Ms=0.146 maxMs=0.720
+SPEED window 1000x4 t=2.0s steps=9191 medianMs=0.103 p95Ms=0.141 maxMs=0.447
+SPEED window 1000x4 t=3.0s steps=9215 medianMs=0.103 p95Ms=0.138 maxMs=0.468
+SPEED window 1000x4 t=4.0s steps=9236 medianMs=0.103 p95Ms=0.138 maxMs=0.382
+SPEED window 1000x4 t=5.0s steps=9220 medianMs=0.103 p95Ms=0.138 maxMs=0.420
+SPEED window 1000x4 t=6.0s steps=9219 medianMs=0.103 p95Ms=0.140 maxMs=0.443
+SPEED window 1000x4 t=7.0s steps=9263 medianMs=0.103 p95Ms=0.137 maxMs=0.402
+SPEED window 1000x4 t=8.1s steps=9257 medianMs=0.103 p95Ms=0.137 maxMs=0.537
+SPEED window 1000x4 t=9.1s steps=9249 medianMs=0.103 p95Ms=0.138 maxMs=0.375
+SPEED window 1000x4 t=10.1s steps=9239 medianMs=0.103 p95Ms=0.140 maxMs=0.405
+SPEED window 1000x4 t=15.1s steps=44047 medianMs=0.104 p95Ms=0.161 maxMs=1.401
+SPEED end 1000x4 steps=136231 hash=69C3E6440DD71C1A
+SPEED start 2000x12
+SPEED setup 2000x12 setupMs=412 firstStepMs=46.47
+SPEED window 2000x12 t=0.0s steps=56 medianMs=0.220 p95Ms=2.055 maxMs=10.247
+SPEED hash 2000x12 step=57 D226FEB987A27FD4 allocatedMb=206
+SPEED window 2000x12 t=1.0s steps=5253 medianMs=0.174 p95Ms=0.330 maxMs=1.574
+SPEED window 2000x12 t=2.0s steps=5800 medianMs=0.169 p95Ms=0.239 maxMs=0.542
+SPEED window 2000x12 t=3.0s steps=5812 medianMs=0.168 p95Ms=0.238 maxMs=0.576
+SPEED window 2000x12 t=4.0s steps=5177 medianMs=0.179 p95Ms=0.309 maxMs=0.694
+SPEED window 2000x12 t=5.0s steps=5506 medianMs=0.172 p95Ms=0.279 maxMs=0.652
+SPEED window 2000x12 t=6.0s steps=5917 medianMs=0.167 p95Ms=0.219 maxMs=0.593
+SPEED window 2000x12 t=7.0s steps=5939 medianMs=0.166 p95Ms=0.223 maxMs=1.132
+SPEED window 2000x12 t=8.1s steps=6046 medianMs=0.165 p95Ms=0.210 maxMs=0.462
+SPEED window 2000x12 t=9.1s steps=5565 medianMs=0.171 p95Ms=0.264 maxMs=1.858
+SPEED window 2000x12 t=10.1s steps=6031 medianMs=0.166 p95Ms=0.208 maxMs=0.627
+SPEED window 2000x12 t=15.1s steps=30155 medianMs=0.166 p95Ms=0.211 maxMs=0.745
+SPEED end 2000x12 steps=87258 hash=67CF0578B383D1AC
+SPEED RESULT done

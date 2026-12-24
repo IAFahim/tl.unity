@@ -1,0 +1,1 @@
+{ "name": "Tl.Phone.Editor", "references": ["Tl.Phone", "Tl.Core", "Tl.Unity", "Tl.Unity.KindsPure", "Tl.Unity.KindsPure.Bench"], "includePlatforms": ["Editor"], "allowUnsafeCode": true, "autoReferenced": false, "defineConstraints": ["UNITY_INCLUDE_TESTS"] }
