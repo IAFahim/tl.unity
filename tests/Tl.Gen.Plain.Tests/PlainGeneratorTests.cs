@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Tl.Gen.Unity;
 using Tl.Gen.Tlb;
 using Xunit;
@@ -711,6 +712,59 @@ public sealed class PlainGeneratorTests
         var warning = Assert.Single(driver.GetRunResult().Diagnostics, diagnostic => diagnostic.Id == "TLUNITY9110");
         Assert.Contains("declares no Combine", warning.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.DoesNotContain("TimelineJobs.Fused", GeneratedMap(driver)["TlUnity.AutoSystem.g.cs"], StringComparison.Ordinal);
+    }
+
+    const string ReadsTicks = """
+        namespace Hud
+        {
+            public static class Readout
+            {
+                public static int Raw(Tl.Unity.Playback[] slots) => slots[0].Tick;
+                public static ref ushort Held(ref Tl.Unity.Playback slot) => ref slot.Tick;
+                public static unsafe int Read(Tl.Playback* slots) => slots[0].Tick;
+                public static Tl.Unity.Playback Made(ushort at) { var slot = new Tl.Unity.Playback { Tick = at }; slot.Tick = at; return slot; }
+                public static string Name() => nameof(Tl.Unity.Playback.Tick);
+            }
+        }
+        """;
+
+    const string Slots = "namespace Unity.Entities { public interface IComponentData { } } namespace Tl.Unity { public struct Playback { public ushort Timeline; public ushort Tick; } }";
+
+    [Fact]
+    public async Task ARawTickReadWarnsInAGameThatPacksItsRows()
+    {
+        var game = PackedGame.Replace("COMBINE", "Combine = KindCombine.Sum", StringComparison.Ordinal);
+        Assert.Empty(await TickWarnings(Generated("Game", Slots, game, ReadsTicks)));
+        var warnings = await TickWarnings(Generated("Game", Slots, game, PackedRows, ReadsTicks));
+        Assert.Equal(["slots[0].Tick", "slot.Tick"], warnings.Select(static w => w.Location.SourceTree!.GetText().ToString(w.Location.SourceSpan)));
+        Assert.All(warnings, static w => Assert.Contains("'Game' packs its rows. Read ticks with TimelineTicks.Read.", w.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("[assembly: System.Reflection.AssemblyMetadata(\"Tl.PacksRows\", \"1\")]", 2)]
+    [InlineData("[assembly: System.Reflection.AssemblyMetadata(\"Author\", \"1\")]", 0)]
+    public async Task ARawTickReadWarnsWhereAReferencedAssemblyPacksItsRows(string attribute, int count)
+    {
+        var library = Compiled("Library", [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], attribute, Slots);
+        var hud = Compiled("Hud", [library.ToMetadataReference()], ReadsTicks);
+        Assert.Equal(count, (await TickWarnings(hud)).Length);
+    }
+
+    static CSharpCompilation Compiled(string name, IEnumerable<MetadataReference> more, params string[] sources)
+        => CSharpCompilation.Create(name, sources.Select(static (text, i) => CSharpSyntaxTree.ParseText(text, new CSharpParseOptions(LanguageVersion.Latest), $"Source{i}.cs")), References().AddRange(more),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+
+    static Compilation Generated(string name, params string[] sources)
+    {
+        CSharpGeneratorDriver.Create([new TlGenUnityGenerator().AsSourceGenerator()], parseOptions: new CSharpParseOptions(LanguageVersion.Latest)).RunGeneratorsAndUpdateCompilation(Compiled(name, [], sources), out var output, out _);
+        return output;
+    }
+
+    static async Task<ImmutableArray<Diagnostic>> TickWarnings(Compilation compilation)
+    {
+        var found = await compilation.WithAnalyzers([new PlaybackTickAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.All(found, static d => Assert.Equal("TLUNITY9112", d.Id));
+        return [.. found.OrderBy(static d => d.Location.SourceSpan.Start)];
     }
 
     static Dictionary<string, string> GeneratedMap(GeneratorDriver driver)

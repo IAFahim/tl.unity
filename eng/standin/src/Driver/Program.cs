@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Text;
 
@@ -81,6 +82,7 @@ static class Program
         made ??= Array.Empty<Type>();
         generators = made.Where(static t => typeof(ISourceGenerator).IsAssignableFrom(t)).Select(static t => (ISourceGenerator)Activator.CreateInstance(t)).ToArray();
         incremental = made.Where(static t => typeof(IIncrementalGenerator).IsAssignableFrom(t)).Select(static t => (IIncrementalGenerator)Activator.CreateInstance(t)).ToArray();
+        analyzers = made.Where(static t => typeof(DiagnosticAnalyzer).IsAssignableFrom(t)).Select(static t => (DiagnosticAnalyzer)Activator.CreateInstance(t)).ToImmutableArray();
         var errors = 0;
         var tasks = new Dictionary<Unit, Task>();
         foreach (var unit in order)
@@ -170,6 +172,8 @@ static class Program
         return unit.Files.AsParallel().AsOrdered().Select(file => CSharpSyntaxTree.ParseText(SourceText.From(File.ReadAllText(file), Encoding.UTF8), options, file)).ToList();
     }
 
+    static ImmutableArray<DiagnosticAnalyzer> analyzers;
+
     static void Compile(Unit unit, Dictionary<string, Unit> units, List<SyntaxTree> trees, List<MetadataReference> platform, ISourceGenerator[] generators, IIncrementalGenerator[] incremental, string output, bool warn)
     {
         var closure = new List<Unit>();
@@ -219,6 +223,7 @@ static class Program
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded));
         diagnostics.AddRange(emitted.Diagnostics);
+        if (emitted.Success && !analyzers.IsEmpty && closure.Any(static c => c.Name == "Tl.Unity")) diagnostics.AddRange(compilation.WithAnalyzers(analyzers).GetAnalyzerDiagnosticsAsync().Result);
         var faults = diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error).ToList();
         lock (Console.Out)
         {
@@ -322,6 +327,6 @@ static class Program
         foreach (var diagnostic in emitted.Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error).Take(80)) Console.WriteLine(diagnostic.ToString());
         if (!emitted.Success) return null;
         var assembly = Assembly.Load(image.ToArray());
-        return assembly.GetTypes().Where(static t => !t.IsAbstract && t.GetCustomAttributes(typeof(GeneratorAttribute), false).Length != 0).ToArray();
+        return assembly.GetTypes().Where(static t => !t.IsAbstract && (t.GetCustomAttributes(typeof(GeneratorAttribute), false).Length != 0 || typeof(DiagnosticAnalyzer).IsAssignableFrom(t))).ToArray();
     }
 }

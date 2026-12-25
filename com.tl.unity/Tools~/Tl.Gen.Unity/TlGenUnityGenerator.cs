@@ -304,9 +304,10 @@ namespace Tl.Gen.Unity
                 if (packs) fused.Add(new UnityKindJobEmitter.FusedSystem { Model = auto, Assignment = assignments[index], Kinds = own });
                 else exact = "the system Tl generates can't pack: " + exact;
             }
+            var schedules = packs || compilation.SyntaxTrees.Any(static tree => tree.GetText().ToString().Contains("TimelineJobs.Fused"));
             if (exact.Length == 0 && fused.Count != 0)
-                context.AddSource(UnityKindJobEmitter.FusedFileName, SourceText.From(UnityKindJobEmitter.EmitFused(fused), System.Text.Encoding.UTF8));
-            else if (exact.Length != 0 && (asked || compilation.SyntaxTrees.Any(static tree => tree.GetText().ToString().Contains("TimelineJobs.Fused"))))
+                context.AddSource(UnityKindJobEmitter.FusedFileName, SourceText.From(UnityKindJobEmitter.EmitFused(fused, schedules), System.Text.Encoding.UTF8));
+            else if (exact.Length != 0 && (asked || schedules))
                 context.ReportDiagnostic(Diagnostic.Create(
                     new DiagnosticDescriptor("TLUNITY9110", "TimelineJobs.Fused is not generated", "TimelineJobs.Fused is not generated, so the rows of this assembly are not packed: {0}. Schedule each system's own jobs, or change that system.", "Tl.Unity", DiagnosticSeverity.Warning, true),
                     Microsoft.CodeAnalysis.Location.None, exact));

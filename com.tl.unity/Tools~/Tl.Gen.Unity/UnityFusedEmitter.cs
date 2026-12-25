@@ -66,7 +66,7 @@ namespace Tl.Gen.Unity
             return groups;
         }
 
-        internal static string EmitFused(IReadOnlyList<FusedSystem> systems)
+        internal static string EmitFused(IReadOnlyList<FusedSystem> systems, bool schedules)
         {
             var first = systems[0].Model;
             var ns = first.Namespace.StartsWith("global::") ? first.Namespace.Substring(8) : first.Namespace;
@@ -79,6 +79,7 @@ namespace Tl.Gen.Unity
             W(writer, "using Unity.Collections;");
             W(writer, "using Unity.Entities;");
             W(writer, "using Unity.Jobs;");
+            if (schedules) W(writer, "[assembly: global::System.Reflection.AssemblyMetadata(\"" + PlaybackTickAnalyzer.PacksRows + "\", \"1\")]");
             W(writer, "namespace " + ns);
             W(writer, "{");
             var groups = Groups(systems);

@@ -1092,13 +1092,14 @@ Things to know:
 | Pressing Play twice gives two copies | no channel set: playbacks stack | set a **Channel**, or Stop first |
 | `TLUNITY9107` | `[TlState]` struct not `partial`, or nested in another type | make it a `partial struct` that is not inside another type |
 | `TLUNITY9111` | `[TlKind(Inline = ...)]` is below 1, which Unity ignores | use `Inline = 1` for the smallest buffer, or remove `Inline` |
+| `TLUNITY9112` | your code reads `Playback.Tick`, and this assembly or one it references packs its rows (`TlPackedRows` or `TimelineJobs.Fused`) | read ticks with `TimelineTicks.Read` |
 | Warning "plays a timeline that feeds X, but no Unity system runs it" | the kind's code did not compile | fix the compile errors; check the **Console** |
 | Object invisible | project is Built-in render pipeline; SubScene objects need URP/HDRP | create the project from **Universal 3D** |
 | Nothing plays | the object with the Playable Director is not inside a **SubScene** | put it in a SubScene |
 | Pulse at clip end fires "early" | `ClipEvent.End` fires on the clip's **last tick** (119 for a clip ending at 120) | account for it |
 | A kind sees last tick's value from another kind | it ran first | set `Order` (7.4) |
 | Codegen errors in your `IJobEntity` | your namespace starts with `Tl` | name your namespace something else |
-| `Playback.Tick` holds a number you do not expect | the object is packed (`TimelineJobs.Fused`) or has a `TimelineClock`, and its slots store a phase | read slots with `TimelineTicks.Read` |
+| `Playback.Tick` holds a number you do not expect | the object is packed (`TimelineJobs.Fused`) or has a `TimelineClock`, and its slots store a phase; `TLUNITY9112` warns where the compiler can see that rows are packed | read slots with `TimelineTicks.Read` |
 | .NET: wrong timeline plays | ids follow name order and a timeline was added | keep ids in one place |
 | Two playbacks of the same timeline after a world rewind | rewind can step back into the previous timeline in a **Next** chain | Stop all, then replay |
 | Authoring component ignored | class name differs from its file name, or it is in an Editor assembly | one class per file, runtime assembly (chapter 9.2) |

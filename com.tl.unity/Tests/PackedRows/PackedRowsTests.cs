@@ -114,12 +114,13 @@ namespace PackedRows
                 for (var e = 0; e < Rows; e++)
                 {
                     var raw = entities.GetBuffer<Playback>(rows[e], true);
-                    if (raw.Length != 0 && DenseSlots.IsDense((global::Tl.Playback*)raw.GetUnsafeReadOnlyPtr(), raw.Length)) packed++;
+                    var stored = (global::Tl.Playback*)raw.GetUnsafeReadOnlyPtr();
+                    if (raw.Length != 0 && DenseSlots.IsDense(stored, raw.Length)) packed++;
                     var count = TimelineTicks.Read(entities, rows[e], slots, 4);
                     Assert.AreEqual(1 + e % 3, count);
                     for (var i = 0; i < count; i++)
                     {
-                        if (raw[i].Tick != slots[i].Tick) moved++;
+                        if (stored[i].Tick != slots[i].Tick) moved++;
                         light[e] += Amount(slots[i].Tick);
                         if (step != 0 && slots[i].Tick is First or Second) beats[e]++;
                     }

@@ -16,6 +16,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="$(TlGenSource)/Analysis/SystemReader.cs" LinkBase="Linked" />
     <Compile Include="$(TlGenSource)/Analysis/SystemModels.cs" LinkBase="Linked" />
     <Compile Include="$(TlGenSource)/Analysis/SystemReader.Models.cs" LinkBase="Linked" />

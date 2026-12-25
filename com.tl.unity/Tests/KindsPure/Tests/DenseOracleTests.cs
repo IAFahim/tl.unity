@@ -106,8 +106,8 @@ namespace KindPure
                 {
                     var p = *(Playback*)(px + i);
                     var q = *(Playback*)(py + i);
-                    if (p.Timeline != q.Timeline || p.Tick != q.Tick || p.Channel != q.Channel || p.Flags != q.Flags || p.Rate != q.Rate || p.Phase != q.Phase)
-                        return at + "slot " + i + " dense " + Slot(in p, p.Tick) + ", explicit " + Slot(in q, q.Tick);
+                    if (p.Timeline != q.Timeline || px[i].Tick != py[i].Tick || p.Channel != q.Channel || p.Flags != q.Flags || p.Rate != q.Rate || p.Phase != q.Phase)
+                        return at + "slot " + i + " dense " + Slot(in p, px[i].Tick) + ", explicit " + Slot(in q, py[i].Tick);
                 }
             }
             return "";

@@ -183,7 +183,8 @@ loads instead of walking each row's playbacks.
   generates then schedules the packed jobs. Nothing else changes.
 - **Your own `[TimelineSystem]` structs:** schedule one generated `TimelineJobs.Fused` job set per library.
 
-It is not on by itself, because packing changes what a raw `Playback.Tick` holds: read ticks with `TimelineTicks.Read`. Without the
+It is not on by itself, because packing changes what a raw `Playback.Tick` holds: read ticks with `TimelineTicks.Read`. A read of
+`Playback.Tick` warns `TLUNITY9112` in an assembly that packs its rows and in every assembly that references one. Without the
 attribute, the generated `TlKindSystem` and a system's own `TimelineJobs.<System>` jobs keep the exact path.
 
 Your own system looks like `VitalsSystem` above, with a `TimelineJobs.Fused` field in place of the one job set: `_jobs.Create(ref state)` in
