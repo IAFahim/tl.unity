@@ -55,7 +55,7 @@ Memory and going back are measured only when you ask for them:
 adb shell am start -W -n tl.fight/com.unity3d.player.UnityPlayerGameActivity -e fight "'modes=check,memory,rewind shapes=duel,pack,arena,horde,raid,battle'"
 ```
 
-For 1,000 steps the rewind buffer took 1,117 MB in the `battle` and 275 MB in the `raid` on a PC (MB of 1,048,576 bytes, as in tl's docs). A phone with little memory may stop the app there. `kept=200` keeps fewer steps.
+For 1,000 steps the rewind buffer took 1,117 MB in the `battle` and up to 290 MB in the `raid` on a PC (MB of 1,048,576 bytes, as in tl's docs). A phone with little memory may stop the app there. `kept=200` keeps fewer steps.
 
 ## What one track costs
 
@@ -114,7 +114,7 @@ bash eng/fight/arms.sh prepare artifacts/fight-files <commit to compare with>
 bash eng/fight/arms.sh measure artifacts/fight-files <commit to compare with>
 ```
 
-The player needs the rewind buffer, so the oldest commit on `main` that it can compare with is `4b17ed6`.
+The oldest commit on `main` that it can compare with is `635e115`: the fight's sources need its engine.
 
 `prepare` needs a .NET 10 SDK, and `measure` needs the newest Unity 7 and builds a Linux player for each commit. The workflow "fight in a built player" does both: `prepare` on GitHub's machine, `measure` on the project's.
 
