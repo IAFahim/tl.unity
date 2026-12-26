@@ -31,7 +31,7 @@ find "$here/Net/generated" -name 'TlOnDemand.*.cs' -exec cp {} "$assets/OnDemand
 
 cp "$here"/Game/*.cs "$assets/OnDemand/Game/"
 cp "$here"/Runner/*.cs "$assets/OnDemand/Runner/"
-cp "$here"/Editor/*.cs "$assets/Editor/"
+cp "$here"/Editor/*.cs "$here/../fight/Editor/ShowOverLockScreen.cs" "$assets/Editor/"
 printf '%s\n' System System.Collections.Generic System.IO System.Linq System.Threading System.Threading.Tasks | sed 's/.*/global using global::&;/' > "$assets/OnDemand/Usings.cs"
 cp "$here/../../com.tl.unity/Core/csc.rsp" "$assets/OnDemand/csc.rsp"
 printf '%s\n' '{ "name": "Tl.OnDemandPlayer", "references": ["Unity.Burst", "Unity.Collections"], "allowUnsafeCode": true, "autoReferenced": true }' > "$assets/OnDemand/Tl.OnDemandPlayer.asmdef"

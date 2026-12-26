@@ -18,6 +18,16 @@ jobs:
           bash eng/fight/prepare.sh external/tl-kinds fight --package .
           sed -i "s#file:$PWD/#file:@PACKAGE@/#" fight/Packages/manifest.json
           grep @PACKAGE@ fight/Packages/manifest.json
+      - uses: actions/checkout@v7
+        with: {repository: IAFahim/tl, path: tl-main}
+      - name: Bake the on-demand games of tl's main
+        run: bash eng/ondemand/prepare.sh tl-main ondemand
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ondemand-project
+          path: |
+            ondemand/Assets
+            ondemand/Packages
       - uses: actions/upload-artifact@v7
         with:
           name: fight-project
@@ -33,7 +43,9 @@ jobs:
         with: {submodules: recursive}
       - uses: actions/download-artifact@v8
         with: {name: fight-project, path: artifacts/fight-files}
-      - name: Build both apps with Burst and IL2CPP for ARM64
+      - uses: actions/download-artifact@v8
+        with: {name: ondemand-project, path: artifacts/ondemand-files}
+      - name: Build the three apps with Burst and IL2CPP for ARM64
         run: |
           newest="$(python3 eng/unity_editor.py editor)"
           unity=""
@@ -47,17 +59,20 @@ jobs:
             local name="$1" project="$2" method="$3"
             "$unity" -batchmode -nographics -quit -projectPath "$project" -buildTarget Android -executeMethod "$method" -logFile "artifacts/$name.log" && echo "$name: built" \
               || { failed=1; echo "$name: failed"; grep -aE 'error CS|error:|Burst error|BuildFailed|Exception' "artifacts/$name.log" | sort -u | head -40; }
-            grep -aE 'KERNEL BUILD|FIGHT BUILD' "artifacts/$name.log" | sort -u
+            grep -aE 'KERNEL BUILD|FIGHT BUILD|ONDEMAND (BUILD|CHECK|FAILED)' "artifacts/$name.log" | sort -u
             ls -l "$project/Builds" || true
           }
-          rm -rf artifacts/kernels artifacts/fight
-          for project in kernels fight; do "$unity" -batchmode -nographics -quit -createProject "$PWD/artifacts/$project" -logFile "artifacts/$project.create.log"; done
+          rm -rf artifacts/kernels artifacts/fight artifacts/ondemand
+          for project in kernels fight ondemand; do "$unity" -batchmode -nographics -quit -createProject "$PWD/artifacts/$project" -logFile "artifacts/$project.create.log"; done
           bash eng/kernel-parity/prepare.sh external/tl-kinds "$PWD/artifacts/kernels"
           build kernel-parity "$PWD/artifacts/kernels" BuildKernelParity.Android
           rm -rf artifacts/fight/Assets artifacts/fight/Packages
           cp -r artifacts/fight-files/Assets artifacts/fight-files/Packages artifacts/fight/
           sed -i "s#@PACKAGE@#$PWD#" artifacts/fight/Packages/manifest.json
           build fight "$PWD/artifacts/fight" BuildFight.Android
+          rm -rf artifacts/ondemand/Assets artifacts/ondemand/Packages
+          cp -r artifacts/ondemand-files/Assets artifacts/ondemand-files/Packages artifacts/ondemand/
+          build ondemand "$PWD/artifacts/ondemand" BuildOnDemand.Android
           exit $failed
       - uses: actions/upload-artifact@v7
         if: always()
@@ -67,3 +82,4 @@ jobs:
             artifacts/*.log
             artifacts/kernels/Builds/*.apk
             artifacts/fight/Builds/*.apk
+            artifacts/ondemand/Builds/*.apk

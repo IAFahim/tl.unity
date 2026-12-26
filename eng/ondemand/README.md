@@ -25,6 +25,17 @@ grep ONDEMAND ondemand.txt
 
 The build first plays the games in the editor, where Unity checks what a job may hold. `BuildOnDemand.Windows`, `.WindowsCoreClr` and `.Android` build the other players. The last line must be `ONDEMAND RESULT PASS`. The player also fails when Burst did not compile the jobs.
 
+On an Android phone, with `OnDemand.apk` from the workflow "Android test apps" or from `BuildOnDemand.Android`:
+
+```bash
+adb install -r OnDemand.apk
+adb logcat -c
+adb logcat -s Unity > ondemand-phone.txt &
+adb shell am start -W -n tl.ondemand/com.unity3d.player.UnityPlayerGameActivity
+```
+
+Stop `adb logcat` when the `ONDEMAND RESULT` line is there. A phone measures only the first two sizes below.
+
 After the check it measures how long a tick and a read take, for `10000x40`, `100000x4` and `1000000x2` entities and timelines. `-shapes 10000x40` picks one, and `-shapes ""` only checks. The same measurement in .NET:
 
 ```bash
