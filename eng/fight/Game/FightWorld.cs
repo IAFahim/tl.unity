@@ -15,7 +15,7 @@ namespace FightFused
 namespace Fight
 #endif
 {
-    public sealed unsafe class FightWorld : IFight
+    public sealed unsafe partial class FightWorld : IFight
     {
         const int OrdersPerFighter = 32;
 

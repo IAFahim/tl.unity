@@ -1,0 +1,6 @@
+<!-- Auto generated alongside 'Tl.Unity.Plain.Tests.gen.csproj'. Do not edit. -->
+<Project>
+  <ItemGroup>
+    <Analyzer Include="/home/os/GitHub/ws/tlu-phone/com.tl.unity/Tests/Plain/Generator/Tl.Gen.Plain.dll" />
+  </ItemGroup>
+</Project>

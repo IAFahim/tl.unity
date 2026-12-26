@@ -49,6 +49,14 @@ A phone checks the states, plays 60 steps a second as a game does, times empty j
 
 A short run that only shows that the player is right takes `-fight "modes=check,measure runs=1 steps=300 warm=60"`. Every shape and route must print `same as .NET`, and the last line must be `FIGHT DONE failures=0`.
 
+Memory and going back are measured only when you ask for them:
+
+```bash
+adb shell am start -W -n tl.fight/com.unity3d.player.UnityPlayerGameActivity -e fight "'modes=check,memory,rewind shapes=duel,pack,arena,horde,raid,battle'"
+```
+
+For 1,000 steps the rewind buffer took 1.2 GB in the `battle` and 290 MB in the `raid` on a PC. A phone with little memory may stop the app there. `kept=200` keeps fewer steps.
+
 ## What one track costs
 
 `prepare.sh ... --tracks` also bakes the fight with one kind of track changed: `twice-glow` gives every timeline that has a glow track a second one that changes nothing in the fight, and `without-glow` leaves the glow tracks out. The kinds are those of `tracks` in tl's `benchmarks/Fight`.
@@ -65,7 +73,7 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 
 | Option | PC | Phone | |
 |---|---|---|---|
-| `modes` | `check,frames,jobs,measure` | `check,frames,jobs,measure,nonstop` | run in this order. `trace` prints the state hashes of every step of the first shape, in the form of `trace` in .NET. `tracks` is [above](#what-one-track-costs) |
+| `modes` | `check,frames,jobs,measure` | `check,frames,jobs,measure,nonstop` | run in this order. `trace` prints the state hashes of every step of the first shape, in the form of `trace` in .NET. `tracks` is [above](#what-one-track-costs). `memory` and `rewind` run only when named |
 | `shapes` | all six | `duel,pack,arena,horde` | 2, 24, 120, 500, 2,000 and 10,000 fighters: `duel`, `pack`, `arena`, `horde`, `raid`, `battle` |
 | `sizes` | none | none | fights of your own for `measure`, as `name_fighters_brawl_heroes_heroPassives_foePassives`, such as `sizes=mid_250_25_2_6_0 shapes=mid`. There are no .NET states to `check` them against |
 | `routes` | all three | all three | |
@@ -75,6 +83,7 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 | `paced`, `seconds` | `duel,pack,horde,battle`, 30 | `duel,pack,horde`, 30 | for `frames`, which plays each shape, route and worker count this long |
 | `hot`, `hotSeconds` | `horde`, 120 | `horde`, 120 | for `nonstop`, with all workers |
 | `frames` | 300 | 300 | for `jobs` |
+| `kept` | 1000 | 1000 | for `rewind`, the steps that the buffer holds. `memory` counts after `steps`, 300 when not given |
 
 ## Output
 
@@ -82,6 +91,8 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 - `RESULT`: `medianMs`, `p99Ms` and `slowestStepMs` are tl's cost for one step: sending the requests and hits, the tick, and the kind system. Each step's time is its median over the runs, and `slowestSeenMs` is the slowest single time. `gameMs` is the game's own code. `sendMs`, `tickMs` and `systemsMs` come from separate runs that wait for the jobs after each part. `packed` is the share of fighters whose row took the fast path. `managedBytes` is -1 where the player can't count allocations.
 - `JOBS`: what a chain of jobs that do nothing costs once per frame, to tell how much of a small fight is the job system. An empty loop is an `IJobParallelFor` with one turn per thread, the way tl hands out hits.
 - `TRACK`: `ms` is one step of tl with the change and `msBefore` without it, each the mean of all steps, with every step the median over the runs. `packed` and `libraryBytes` come in the same pairs.
+- `MEMORY`: `tlBytesPerFighter` is a fighter's share of its chunk (`inChunk`) and of the buffers that outgrew it (`inBuffers`), without the game's own components. The tables of the library and tl's lists for each thread are not in it. `processBytes` is the memory of the whole app, before and after.
+- `REWIND`: `stepMs` is a whole step of the game without a `TlRewind` buffer, `stepKeptMs` one with it, and `recordMs` what the buffer itself takes after each step. `bytes` is the full buffer. `back40Ms`, `return40Ms` and `replay40Ms` go back 40 steps, return, and go back and play them again; 1, 500 and 1,000 steps in the same way. `eachBackMs` is one of 100 steps back in a row. The numbers mean the same as in tl's `benchmarks/Memory -- rollback`. `exact=1` says that the fight ended in the same state as one without a buffer, else the run fails.
 - `FRAMES` and `NONSTOP`: one line for every 10 seconds. `tickScheduleMs` is only the time to hand the tick to the job system, and `systemsAndWaitMs` includes the wait for all jobs. Each line ends with Android's thermal status (0 is cool, -1 is unknown).
 
 ## The report in tl
@@ -107,7 +118,7 @@ bash eng/fight/arms.sh measure artifacts/fight-files <commit to compare with>
 
 ## Without Unity
 
-`check.sh` plays the fight in [`eng/standin`](../standin) and compares every state with .NET. It has no Burst and measures nothing, but it is done in under a minute:
+`check.sh` plays the fight in [`eng/standin`](../standin) and compares every state with .NET. It also goes back 1, 40 and 60 steps in the smaller fights, and plays them again. It has no Burst and measures nothing, but it is done in under a minute:
 
 ```bash
 bash eng/fight/check.sh

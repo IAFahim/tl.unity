@@ -35,5 +35,13 @@ namespace FightHost
         int Packed();
         int Live(out int most);
         string Hashes();
+        int KeptSteps { get; }
+        long KeptBytes { get; }
+        void Keep(int steps);
+        double Record();
+        bool Back(int steps);
+        void Return();
+        bool Replay(int steps, long[] at);
+        void Memory(out double chunk, out double buffers, out int game);
     }
 }

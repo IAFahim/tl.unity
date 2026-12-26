@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.IO;
 using Unity.Burst;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine;
@@ -41,6 +43,15 @@ namespace FightHost
         public static bool CountsAllocations => _counts;
 
         public static long Allocated() => _counts ? GC.GetAllocatedBytesForCurrentThread() : 0;
+
+        public static long ProcessBytes()
+        {
+            const string status = "/proc/self/status", field = "VmRSS:";
+            if (!File.Exists(status)) return -1;
+            foreach (var line in File.ReadAllLines(status))
+                if (line.StartsWith(field, StringComparison.Ordinal)) return long.Parse(line.Substring(field.Length).Replace("kB", "").Trim(), CultureInfo.InvariantCulture) * 1024;
+            return -1;
+        }
 
         public static int ThermalStatus()
         {

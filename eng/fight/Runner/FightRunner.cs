@@ -12,7 +12,7 @@ using Debug = UnityEngine.Debug;
 
 namespace FightHost
 {
-    public sealed class FightRunner : MonoBehaviour
+    public sealed partial class FightRunner : MonoBehaviour
     {
         const string FusedChanges = "twice-animation,twice-motion,twice-impulse,twice-blow,twice-window,twice-guard,twice-harm,twice-boon,twice-cost,twice-cue,twice-glow,without-animation,without-cue,without-glow";
         const string WrittenChanges = FusedChanges + ",twice-footstep,without-footstep";
@@ -111,8 +111,10 @@ namespace FightHost
                     "tracks" => Tracks(routes, shapes, workers, Number("runs", 3, 3), Number("steps", 600, 600), Number("warm", 300, 300)),
                     "frames" => Play(routes, paced, workers, Number("seconds", 30, 30), 60),
                     "jobs" => Jobs(workers, Number("frames", 300, 300)),
+                    "memory" => Memory(routes, shapes, Number("steps", 300, 300)),
+                    "rewind" => Rewind(quick, shapes, workers, Number("kept", 1000, 1000)),
                     "nonstop" => Play(quick, hot, new[] { _allWorkers }, Number("hotSeconds", 120, 120), 0),
-                    _ => throw new ArgumentException("No mode '" + mode + "'. The modes are trace, check, measure, tracks, frames, jobs and nonstop."),
+                    _ => throw new ArgumentException("No mode '" + mode + "'. The modes are trace, check, measure, tracks, frames, jobs, memory, rewind and nonstop."),
                 };
                 while (work.MoveNext()) yield return work.Current;
             }
