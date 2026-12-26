@@ -55,7 +55,7 @@ Memory and going back are measured only when you ask for them:
 adb shell am start -W -n tl.fight/com.unity3d.player.UnityPlayerGameActivity -e fight "'modes=check,memory,rewind shapes=duel,pack,arena,horde,raid,battle'"
 ```
 
-For 1,000 steps the rewind buffer took 1.2 GB in the `battle` and 290 MB in the `raid` on a PC. A phone with little memory may stop the app there. `kept=200` keeps fewer steps.
+For 1,000 steps the rewind buffer took 1,117 MB in the `battle` and 275 MB in the `raid` on a PC (MB of 1,048,576 bytes, as in tl's docs). A phone with little memory may stop the app there. `kept=200` keeps fewer steps.
 
 ## What one track costs
 
@@ -91,8 +91,8 @@ On a PC pass `-fight "name=value name=value"`, on a phone `-e fight "'name=value
 - `RESULT`: `medianMs`, `p99Ms` and `slowestStepMs` are tl's cost for one step: sending the requests and hits, the tick, and the kind system. Each step's time is its median over the runs, and `slowestSeenMs` is the slowest single time. `gameMs` is the game's own code. `sendMs`, `tickMs` and `systemsMs` come from separate runs that wait for the jobs after each part. `packed` is the share of fighters whose row took the fast path. `managedBytes` is -1 where the player can't count allocations.
 - `JOBS`: what a chain of jobs that do nothing costs once per frame, to tell how much of a small fight is the job system. An empty loop is an `IJobParallelFor` with one turn per thread, the way tl hands out hits.
 - `TRACK`: `ms` is one step of tl with the change and `msBefore` without it, each the mean of all steps, with every step the median over the runs. `packed` and `libraryBytes` come in the same pairs.
-- `MEMORY`: `tlBytesPerFighter` is a fighter's share of its chunk (`inChunk`) and of the buffers that outgrew it (`inBuffers`), without the game's own components. The tables of the library and tl's lists for each thread are not in it. `processBytes` is the memory of the whole app, before and after.
-- `REWIND`: `stepMs` is a whole step of the game without a `TlRewind` buffer, `stepKeptMs` one with it, and `recordMs` what the buffer itself takes after each step. `bytes` is the full buffer. `back40Ms`, `return40Ms` and `replay40Ms` go back 40 steps, return, and go back and play them again; 1, 500 and 1,000 steps in the same way. `eachBackMs` is one of 100 steps back in a row. The numbers mean the same as in tl's `benchmarks/Memory -- rollback`. `exact=1` says that the fight ended in the same state as one without a buffer, else the run fails.
+- `MEMORY`: `tlBytesPerFighter` is a fighter's share of its chunk (`inChunk`) and of the buffers that outgrew it (`inBuffers`), without the game's own components. Those are 166 bytes here and 222 in tl's docs, because the game keeps its `Fighter` of 56 bytes outside the entities. Empty places in half-full chunks, Unity's own notes about a chunk, the tables of the library and tl's lists for each thread are not in it. `processBytes` is the memory of the whole app, before and after.
+- `REWIND`: `stepMs` is a whole step of the game without a `TlRewind` buffer, `stepKeptMs` one with it, and `recordMs` what the buffer itself takes after each step. `bytes` is the full buffer. `back40Ms`, `return40Ms` and `replay40Ms` go back 40 steps, return, and go back and play them again; 1, 500 and 1,000 steps in the same way. `eachBackMs` is one of 100 steps back in a row. It plays like tl's `benchmarks/Memory -- rollback`, with these differences: `recordMs` includes starting the jobs, which may run on workers, `openedBytes` includes the first record, and playing steps again also copies the game's `Fighter` in and out. Only the route `automatic` has the kinds of the .NET fight. `fused-exact` is not measured. `exact=1` says that the fight ended in the same state as one without a buffer, else the run fails.
 - `FRAMES` and `NONSTOP`: one line for every 10 seconds. `tickScheduleMs` is only the time to hand the tick to the job system, and `systemsAndWaitMs` includes the wait for all jobs. Each line ends with Android's thermal status (0 is cool, -1 is unknown).
 
 ## The report in tl
@@ -113,6 +113,8 @@ Use `phone` in place of `pc` for a phone log, and `tracks` with all the logs of 
 bash eng/fight/arms.sh prepare artifacts/fight-files <commit to compare with>
 bash eng/fight/arms.sh measure artifacts/fight-files <commit to compare with>
 ```
+
+The player needs the rewind buffer, so the oldest commit on `main` that it can compare with is `4b17ed6`.
 
 `prepare` needs a .NET 10 SDK, and `measure` needs the newest Unity 7 and builds a Linux player for each commit. The workflow "fight in a built player" does both: `prepare` on GitHub's machine, `measure` on the project's.
 

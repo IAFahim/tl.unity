@@ -9,4 +9,5 @@ bash "$root/eng/fight/prepare.sh" "$root/external/tl-kinds" "$project" --package
 rm -rf "$fight/Runner" "$fight/Written/Packed.cs"
 cp -r "$root/eng/fight/Check" "$fight/Check"
 echo '{ "name": "FightCheck", "references": ["FightCommon", "FightWritten", "FightFused", "Tl.Unity", "Unity.Entities"], "allowUnsafeCode": true }' > "$fight/Check/FightCheck.asmdef"
-STANDIN_EXTRA="$fight" STANDIN_TARGETS=FightCheck FIGHT_FILES="$project/Assets/Resources" bash "$root/eng/standin/run.sh" "$root" Same -v
+STANDIN_LEAKS=1 STANDIN_EXTRA="$fight" STANDIN_TARGETS=FightCheck FIGHT_FILES="$project/Assets/Resources" bash "$root/eng/standin/run.sh" "$root" Same -v | tee "$project/check.txt"
+grep -q "no leaks" "$project/check.txt" || { echo "FAILED: the fight left memory behind" >&2; exit 1; }

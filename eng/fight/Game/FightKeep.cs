@@ -73,8 +73,7 @@ namespace Fight
             _keep = _world.CreateSystem<FightKeepSystem>();
             _world.Unmanaged.GetUnsafeSystemRef<FightKeepSystem>(_keep).State = _state;
             _record = _world.CreateSystem<TlRewindRecordSystem>();
-            _kept = TlRewindBuffer.Create(_entities, steps)
-                .Keep<Animated>().Keep<Body>().Keep<Weapon>().Keep<Combo>().Keep<Guarded>().Keep<Health>().Keep<Boons>().Keep<Purse>().Keep<Glow>().Keep<Heard>().Keep<KeptFighter>();
+            _kept = TlRewindBuffer.Create(_entities, steps).Keep<Combo>().Keep<KeptFighter>();
             Record();
         }
 

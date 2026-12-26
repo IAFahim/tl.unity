@@ -34,6 +34,7 @@ namespace FightHost
         IEnumerator Rewind(Route[] routes, Shape[] shapes, int[] workers, int kept)
         {
             const int warm = 200, turn = 50, near = 40;
+            if (routes.Length == 0) throw new ArgumentException("rewind measures the routes automatic and fused.");
             var at = new long[Phase.Count + 1];
             foreach (var shape in shapes)
                 foreach (var route in routes)
